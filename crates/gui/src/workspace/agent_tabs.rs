@@ -45,7 +45,7 @@ impl WorkspaceView {
     }
 
     /// Close the subagent tab at `ix`; the subagent goes on in its chat.
-    fn close_agent_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
+    pub(super) fn close_agent_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.agent_tabs.remove(ix);
         self.shown_agent = match self.shown_agent {
             Some(shown) if shown == ix => None,
@@ -81,6 +81,7 @@ impl WorkspaceView {
                         cx.notify();
                     }))
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_agent_tab(ix, cx)))
+                    .test_support()
                     .into_any_element()
             })
             .collect()

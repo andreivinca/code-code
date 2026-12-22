@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agent_chat_host::{Host, HostOptions};
+use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::project_threads::CreationState;
 use agent_chat_ui::store::{AppStore, StoreEvent};
 use bytes::Bytes;
@@ -27,7 +28,7 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity
 use loft_config::Paths;
 use loft_harness::{Capabilities, Harness, HarnessEvent, SessionCommand, SessionConfig, SessionHandle};
 use loft_client::Client;
-use loft_protocol::{ClientKind, DeltaChannel, HarnessId, ItemBody, ItemStatus, ThreadId, ThreadWorkspace, TurnStatus, WorkIn};
+use loft_protocol::{ClientKind, DeltaChannel, HarnessId, ItemBody, ItemId, ItemStatus, ThreadId, ThreadWorkspace, TurnStatus, WorkIn};
 use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 
 use super::Shell;
@@ -841,6 +842,29 @@ fn new_thread_shortcut_from_the_composer_opens_another_thread(cx: &mut TestAppCo
     fixture.until("the shortcut opens a new thread", cx, |this, cx| {
         this.shows_new_thread(&this.app, cx) && this.chat_thread(&this.app, cx).is_some_and(|id| id != first)
     });
+}
+
+#[gpui_kit::test]
+fn the_close_tab_key_closes_the_subagent_shown_and_not_the_file_behind_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let thread = fixture.new_thread(cx);
+    fixture.until_both_show(&thread, &fixture.app, cx);
+    let file = fixture.app.join("lib.rs");
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.shell.update(cx, |shell, cx| shell.open_chat_file(None, &fixture.app, file.clone(), window, cx));
+    })
+    .unwrap();
+    let open_files = |this: &Fixture| this.ide.read().current().unwrap().read().docs().len();
+    fixture.until("the file is open", cx, |this, _| open_files(this) == 1);
+    fixture.update(cx, |shell, cx| {
+        let subagent = cx.new(|cx| AgentView::new(store, thread, ItemId::new(), cx));
+        shell.current_view().unwrap().update(cx, |view, cx| view.show_subagent(subagent, cx));
+    });
+    assert!(fixture.shows(("agent-tab", 0_usize), cx));
+    cx.update_window(fixture.window, |_, window, cx| window.press("ctrl-f4", cx)).unwrap();
+    assert!(!fixture.shows(("agent-tab", 0_usize), cx));
+    assert_eq!(open_files(&fixture), 1);
 }
 
 #[gpui_kit::test]

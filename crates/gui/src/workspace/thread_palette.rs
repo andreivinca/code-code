@@ -10,7 +10,8 @@ use code_code_core::ide::ProjectRef;
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
-use super::{ProjectsPanel, WorkspaceView};
+use super::WorkspaceView;
+use crate::shell::ProjectsPanel;
 use crate::ui::palette::{PaletteEvent, PaletteLayout};
 
 struct ThreadPalette {

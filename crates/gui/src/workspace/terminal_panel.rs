@@ -6,7 +6,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::actions::{NewTerminal, ShowDebug};
+use super::actions::ShowDebug;
 use super::terminal_tabs::{self, TabHandlers};
 use super::{TabKind, TabStrip, WorkspaceView};
 use crate::ui::tabs::{self, TabColors};
@@ -25,7 +25,7 @@ impl WorkspaceView {
                 .child(Icon::new(gpui_kit::assets::IconName::Bug).xsmall().text_color(muted))
                 .child("Debug")
                 .tooltip(|window, cx| Tooltip::new("Debug").action(&ShowDebug, None).build(window, cx))
-                .on_click(cx.listener(|this, _, window, cx| this.on_show_debug(&ShowDebug, window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.send(Command::ShowDebugTab, window, cx)))
         });
         let terminals = workspace.terminal_tabs();
         let tabs: Vec<_> = terminals
@@ -67,7 +67,7 @@ impl WorkspaceView {
                             terminal_tabs::new_terminal_button(
                                 "new-terminal",
                                 "New Terminal (Ctrl+Shift+`)",
-                                cx.listener(|this, _, window, cx| this.on_new_terminal(&NewTerminal, window, cx)),
+                                cx.listener(|this, _, window, cx| this.send(Command::NewTerminalTab, window, cx)),
                                 cx,
                             ),
                         ),

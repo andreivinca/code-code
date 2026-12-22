@@ -144,6 +144,11 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// What passes the command `of` makes of an action on to the workspace.
+fn sends<A: Action>(of: fn(&A) -> Command, cx: &mut Context<WorkspaceView>) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, action, window, cx| this.send(of(action), window, cx))
+}
+
 /// The commands the command palette lists: a title for each action that does not
 /// need a particular row or editor to act on.
 fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
@@ -202,47 +207,47 @@ impl WorkspaceView {
             .capture_key_down(cx.listener(Self::on_thread_tab))
             .on_action(cx.listener(Self::on_open_project_file))
             .on_action(cx.listener(Self::on_close_project))
-            .on_action(cx.listener(Self::on_toggle_lead))
-            .on_action(cx.listener(Self::on_toggle_projects))
-            .on_action(cx.listener(Self::on_toggle_chat));
+            .on_action(cx.listener(|this, _: &ToggleLead, _, cx| this.toggle_lead(cx)))
+            .on_action(cx.listener(|this, _: &ToggleProjects, _, cx| this.toggle_projects(cx)))
+            .on_action(cx.listener(|this, _: &ToggleChat, _, cx| this.toggle_chat(cx)));
         if self.notice.is_some() {
             return root;
         }
         root.on_action(cx.listener(Self::on_open_file))
             .on_action(cx.listener(Self::on_go_to_file))
-            .on_action(cx.listener(Self::on_find_in_files))
-            .on_action(cx.listener(Self::on_next_search_result))
-            .on_action(cx.listener(Self::on_previous_search_result))
+            .on_action(cx.listener(|this, _: &FindInFiles, window, cx| this.find_in_files(window, cx)))
+            .on_action(cx.listener(|this, _: &NextSearchResult, _, cx| this.step_search_result(true, cx)))
+            .on_action(cx.listener(|this, _: &PreviousSearchResult, _, cx| this.step_search_result(false, cx)))
             .on_action(cx.listener(Self::on_show_explorer))
-            .on_action(cx.listener(Self::on_show_changes))
-            .on_action(cx.listener(Self::on_show_debug))
+            .on_action(cx.listener(|this, _: &ShowChanges, window, cx| this.show_right_tab(RightPanelTab::Changes, window, cx)))
+            .on_action(sends(|_: &ShowDebug| Command::ShowDebugTab, cx))
             .on_action(cx.listener(Self::on_save))
-            .on_action(cx.listener(Self::on_save_all))
+            .on_action(sends(|_: &SaveAll| Command::SaveAll, cx))
             .on_action(cx.listener(Self::on_close_tab))
             .on_action(cx.listener(Self::on_next_tab))
             .on_action(cx.listener(Self::on_previous_tab))
-            .on_action(cx.listener(Self::on_navigate_back))
-            .on_action(cx.listener(Self::on_navigate_forward))
-            .on_action(cx.listener(Self::on_start))
-            .on_action(cx.listener(Self::on_start_without_debugging))
-            .on_action(cx.listener(Self::on_stop))
-            .on_action(cx.listener(Self::on_restart))
-            .on_action(cx.listener(Self::on_break_all))
-            .on_action(cx.listener(Self::on_step_over))
-            .on_action(cx.listener(Self::on_step_into))
-            .on_action(cx.listener(Self::on_step_out))
-            .on_action(cx.listener(Self::on_toggle_breakpoint))
-            .on_action(cx.listener(Self::on_build_all))
-            .on_action(cx.listener(Self::on_rebuild_all))
-            .on_action(cx.listener(Self::on_build_startup))
-            .on_action(cx.listener(Self::on_toggle_terminal))
-            .on_action(cx.listener(Self::on_new_terminal))
-            .on_action(cx.listener(Self::on_toggle_right_panel))
-            .on_action(cx.listener(Self::on_toggle_editor_area))
-            .on_action(cx.listener(Self::on_reveal))
+            .on_action(sends(|_: &NavigateBack| Command::NavigateHistory { backward: true }, cx))
+            .on_action(sends(|_: &NavigateForward| Command::NavigateHistory { backward: false }, cx))
+            .on_action(sends(|_: &Start| Command::StartOrContinue, cx))
+            .on_action(sends(|_: &StartWithoutDebugging| Command::Start { debug: false }, cx))
+            .on_action(sends(|_: &Stop| Command::Stop, cx))
+            .on_action(sends(|_: &Restart| Command::Restart, cx))
+            .on_action(sends(|_: &BreakAll| Command::PauseDebugging, cx))
+            .on_action(sends(|_: &StepOver| Command::ContinueDebugging { step: Some(Step::Over) }, cx))
+            .on_action(sends(|_: &StepInto| Command::ContinueDebugging { step: Some(Step::Into) }, cx))
+            .on_action(sends(|_: &StepOut| Command::ContinueDebugging { step: Some(Step::Out) }, cx))
+            .on_action(sends(|_: &ToggleBreakpoint| Command::ToggleBreakpointAtCaret, cx))
+            .on_action(sends(|_: &BuildAll| Command::Build { scope: BuildScope::All, rebuild: false }, cx))
+            .on_action(sends(|_: &RebuildAll| Command::Build { scope: BuildScope::All, rebuild: true }, cx))
+            .on_action(sends(|_: &BuildStartup| Command::Build { scope: BuildScope::Startup, rebuild: false }, cx))
+            .on_action(sends(|_: &ToggleTerminal| Command::ToggleTerminalPanel, cx))
+            .on_action(sends(|_: &NewTerminal| Command::NewTerminalTab, cx))
+            .on_action(cx.listener(|this, _: &ToggleRightPanel, _, cx| this.toggle_right_panel(cx)))
+            .on_action(cx.listener(|this, _: &ToggleEditorArea, _, cx| this.toggle_editor_area(cx)))
+            .on_action(sends(|_: &RevealInExplorer| Command::RevealInExplorer { path: None }, cx))
             .on_action(cx.listener(Self::on_open_agent_instructions))
-            .on_action(cx.listener(Self::on_find_all_references))
-            .on_action(cx.listener(Self::on_go_to_implementation))
+            .on_action(cx.listener(|this, _: &FindAllReferences, window, cx| this.find_all_references(window, cx)))
+            .on_action(cx.listener(|this, _: &GoToImplementation, window, cx| this.go_to_implementation(window, cx)))
     }
 
     /// Open the command palette. A command chosen there runs as its key would in the
@@ -322,14 +327,6 @@ impl WorkspaceView {
         .detach();
     }
 
-    fn on_find_all_references(&mut self, _: &FindAllReferences, window: &mut Window, cx: &mut Context<Self>) {
-        self.find_all_references(window, cx);
-    }
-
-    fn on_go_to_implementation(&mut self, _: &GoToImplementation, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_to_implementation(window, cx);
-    }
-
     /// Open the suggestions the MCP server gives agents, a file of the code-code app.
     fn on_open_agent_instructions(&mut self, _: &OpenAgentInstructions, window: &mut Window, cx: &mut Context<Self>) {
         match agent_instructions::ensure() {
@@ -351,11 +348,12 @@ impl WorkspaceView {
         }
     }
 
-    fn on_save_all(&mut self, _: &SaveAll, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::SaveAll, window, cx);
-    }
-
+    /// Close the tab the editor area shows: a subagent's, or the active document's.
     fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.shown_agent {
+            self.close_agent_tab(ix, cx);
+            return;
+        }
         let active = self.model.read().docs().active().map(Document::id);
         if let Some(id) = active {
             self.close_doc(id, window, cx);
@@ -376,97 +374,8 @@ impl WorkspaceView {
         }
     }
 
-    pub(super) fn on_start(&mut self, _: &Start, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::StartOrContinue, window, cx);
-    }
-
-    fn on_navigate_back(&mut self, _: &NavigateBack, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::NavigateHistory { backward: true }, window, cx);
-    }
-
-    fn on_navigate_forward(&mut self, _: &NavigateForward, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::NavigateHistory { backward: false }, window, cx);
-    }
-
-    pub(super) fn on_start_without_debugging(&mut self, _: &StartWithoutDebugging, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::Start { debug: false }, window, cx);
-    }
-
-    pub(super) fn on_stop(&mut self, _: &Stop, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::Stop, window, cx);
-    }
-
-    pub(super) fn on_restart(&mut self, _: &Restart, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::Restart, window, cx);
-    }
-
-    pub(super) fn on_break_all(&mut self, _: &BreakAll, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::PauseDebugging, window, cx);
-    }
-
-    fn on_step_over(&mut self, _: &StepOver, window: &mut Window, cx: &mut Context<Self>) {
-        self.step(Step::Over, window, cx);
-    }
-
-    fn on_step_into(&mut self, _: &StepInto, window: &mut Window, cx: &mut Context<Self>) {
-        self.step(Step::Into, window, cx);
-    }
-
-    fn on_step_out(&mut self, _: &StepOut, window: &mut Window, cx: &mut Context<Self>) {
-        self.step(Step::Out, window, cx);
-    }
-
-    /// Take one step from where the app paused; nothing happens while it runs.
-    pub(super) fn step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::ContinueDebugging { step: Some(step) }, window, cx);
-    }
-
-    fn on_toggle_breakpoint(&mut self, _: &ToggleBreakpoint, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::ToggleBreakpointAtCaret, window, cx);
-    }
-
-    fn on_build_all(&mut self, _: &BuildAll, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::Build { scope: BuildScope::All, rebuild: false }, window, cx);
-    }
-
-    fn on_rebuild_all(&mut self, _: &RebuildAll, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::Build { scope: BuildScope::All, rebuild: true }, window, cx);
-    }
-
-    fn on_build_startup(&mut self, _: &BuildStartup, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::Build { scope: BuildScope::Startup, rebuild: false }, window, cx);
-    }
-
-    fn on_toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::ToggleTerminalPanel, window, cx);
-    }
-
-    pub(super) fn on_new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::NewTerminalTab, window, cx);
-    }
-
-    fn on_toggle_lead(&mut self, _: &ToggleLead, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_lead(cx);
-    }
-
-    fn on_toggle_projects(&mut self, _: &ToggleProjects, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_projects(cx);
-    }
-
     fn on_new_chat_thread(&mut self, _: &NewChatThread, _: &mut Window, cx: &mut Context<Self>) {
-        self.panels.projects.update(cx, super::ProjectsPanel::create_thread);
-    }
-
-    fn on_toggle_chat(&mut self, _: &ToggleChat, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_chat(cx);
-    }
-
-    fn on_toggle_right_panel(&mut self, _: &ToggleRightPanel, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_right_panel(cx);
-    }
-
-    fn on_toggle_editor_area(&mut self, _: &ToggleEditorArea, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_editor_area(cx);
+        self.panels.projects.update(cx, crate::shell::ProjectsPanel::create_thread);
     }
 
     /// Show the Lead panel, or hide it.
@@ -486,39 +395,6 @@ impl WorkspaceView {
         self.panels.chat.update(cx, |panel, cx| panel.toggle(cx));
     }
 
-    pub(super) fn on_reveal(&mut self, _: &RevealInExplorer, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::RevealInExplorer { path: None }, window, cx);
-    }
-
-    /// The Solution Explorer handles these itself, so the Changes tree leaves them alone.
-    pub(super) fn on_rename_in_explorer(&mut self, _: &RenameInExplorer, window: &mut Window, cx: &mut Context<Self>) {
-        self.rename_selected(window, cx);
-    }
-
-    pub(super) fn on_copy_in_explorer(&mut self, _: &CopyInExplorer, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy_selected(cx);
-    }
-
-    pub(super) fn on_paste_in_explorer(&mut self, _: &PasteInExplorer, window: &mut Window, cx: &mut Context<Self>) {
-        self.paste_selected(window, cx);
-    }
-
-    pub(super) fn on_delete_in_explorer(&mut self, _: &DeleteInExplorer, window: &mut Window, cx: &mut Context<Self>) {
-        self.delete_selected(window, cx);
-    }
-
-    fn on_find_in_files(&mut self, _: &FindInFiles, window: &mut Window, cx: &mut Context<Self>) {
-        self.find_in_files(window, cx);
-    }
-
-    fn on_next_search_result(&mut self, _: &NextSearchResult, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_search_result(true, cx);
-    }
-
-    fn on_previous_search_result(&mut self, _: &PreviousSearchResult, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_search_result(false, cx);
-    }
-
     fn on_show_explorer(&mut self, _: &ShowExplorer, window: &mut Window, cx: &mut Context<Self>) {
         self.show_right_tab(RightPanelTab::Explorer, window, cx);
         if self.model.read().plugin_tree().is_none() && self.explorer.naming.is_none() {
@@ -526,11 +402,4 @@ impl WorkspaceView {
         }
     }
 
-    fn on_show_changes(&mut self, _: &ShowChanges, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_right_tab(RightPanelTab::Changes, window, cx);
-    }
-
-    pub(super) fn on_show_debug(&mut self, _: &ShowDebug, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::ShowDebugTab, window, cx);
-    }
 }

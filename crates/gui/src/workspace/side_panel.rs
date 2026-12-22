@@ -10,12 +10,14 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use code_code_core::git::{Change, ChangeKind};
 use code_code_core::state::RightPanelTab;
+use code_code_core::workspace::Command;
 
 use super::WorkspaceView;
 use super::actions::{FindInFiles, ShowChanges, ShowExplorer};
 use crate::theme;
-use crate::ui::tabs;
+use crate::ui::{prompts, tabs};
 
 /// How narrow and how wide the right panel can be dragged.
 pub(super) const RIGHT_PANEL_WIDTHS: std::ops::Range<Pixels> = px(180.)..px(900.);
@@ -141,6 +143,27 @@ impl WorkspaceView {
         self.set_right_tab(RightPanelTab::Changes);
         self.changes.update(cx, |changes, cx| changes.show_change(path, cx));
         cx.notify();
+    }
+
+    /// Revert `changes` once the user says so, then read the changes again.
+    pub(super) fn revert_changes(&mut self, changes: Vec<Change>, window: &mut Window, cx: &mut Context<Self>) {
+        let name = match changes.as_slice() {
+            [change] => format!("'{}'", change.rel.rsplit('/').next().unwrap_or(&change.rel)),
+            changes => format!("{} files", changes.len()),
+        };
+        let deletes = changes.iter().any(|change| matches!(change.kind, ChangeKind::Added | ChangeKind::Untracked | ChangeKind::Renamed));
+        let answer = prompts::confirm_revert(&name, deletes, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if !answer.await {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.send_then(Command::RevertGitChanges { changes }, window, cx, |this, _, _, cx| {
+                    this.changes.update(cx, |changes, cx| changes.refresh(cx));
+                });
+            });
+        })
+        .detach();
     }
 
     /// Make `tab` the one shown, with the panel, and remember it: saved with the next

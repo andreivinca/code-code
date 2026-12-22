@@ -10,6 +10,8 @@ pub const STOP: &str = "Make stop";
 const NAMES: [&str; 3] = ["GNUmakefile", "makefile", "Makefile"];
 pub(crate) const MARKERS: [Marker; 3] = [Marker::Name(NAMES[0]), Marker::Name(NAMES[1]), Marker::Name(NAMES[2])];
 const START: [&str; 4] = ["dev", "run", "start", "up"];
+/// The targets listed first after those of [`START`].
+const COMMON: [&str; 3] = ["build", "test", "lint"];
 const LIMIT: u64 = 1024 * 1024;
 
 #[derive(Default)]
@@ -104,7 +106,7 @@ fn parse(text: &str) -> Vec<String> {
         }
     }
     let mut targets: Vec<_> = names.into_iter().collect();
-    targets.sort_by_key(|s| START.iter().chain(["build", "test", "lint", "clean"].iter()).position(|&n| n == s).unwrap_or(usize::MAX));
+    targets.sort_by_key(|s| START.iter().chain(&COMMON).chain(&["clean"]).position(|&n| n == s).unwrap_or(usize::MAX));
     targets
 }
 
@@ -161,7 +163,8 @@ impl Make {
         }
         tasks.extend(self.targets.iter().map(|name| RunChoice { id: name.clone(), label: format!("make {name}"), checked: Some(name.as_str()) == task }));
         let mut menu = native.unwrap_or_else(|| RunMenu { label: "Choose a task".into(), detail: "Make".into(), sections: vec![] });
-        menu.sections.push(RunSection::single(TASK, tasks));
+        let featured = [""].iter().chain(&START).chain(&COMMON).map(ToString::to_string).collect();
+        menu.sections.push(RunSection { featured, ..RunSection::single(TASK, tasks) });
         if let Some(task) = task {
             menu.label = format!("make {task}");
             let stop = self.stops.get(task);

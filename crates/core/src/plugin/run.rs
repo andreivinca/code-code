@@ -35,12 +35,19 @@ pub struct RunMenu {
     pub sections: Vec<RunSection>,
 }
 
+/// How many choices of a section with featured ones a menu lists.
+const MENU_CHOICES: usize = 8;
+
 /// A titled part of the run menu ("Startup", "Configuration").
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RunSection {
     pub title: String,
     /// Groups of choices, with a separator between groups.
     pub groups: Vec<Vec<RunChoice>>,
+    /// The ids of the choices a menu lists when there are too many to list them all
+    /// ([`RunSection::is_long`]); empty in a section that always lists all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub featured: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -54,16 +61,27 @@ pub struct RunChoice {
 impl RunSection {
     /// A section whose choices are one group.
     pub fn single(title: &str, choices: Vec<RunChoice>) -> Self {
-        Self { title: title.into(), groups: vec![choices] }
+        Self { title: title.into(), groups: vec![choices], featured: Vec::new() }
     }
 
     /// A section of several groups of choices; the empty ones are left out.
     pub fn grouped(title: &str, groups: impl IntoIterator<Item = Vec<RunChoice>>) -> Self {
-        Self { title: title.into(), groups: groups.into_iter().filter(|group| !group.is_empty()).collect() }
+        Self { title: title.into(), groups: groups.into_iter().filter(|group| !group.is_empty()).collect(), featured: Vec::new() }
     }
 
     pub fn choices(&self) -> impl Iterator<Item = &RunChoice> {
         self.groups.iter().flatten()
+    }
+
+    /// Whether a menu lists only its [`RunSection::short_list`], beside a way to search
+    /// all its choices.
+    pub fn is_long(&self) -> bool {
+        !self.featured.is_empty() && self.choices().count() > MENU_CHOICES
+    }
+
+    /// The featured choices, and the one chosen.
+    pub fn short_list(&self) -> impl Iterator<Item = &RunChoice> {
+        self.choices().filter(|choice| choice.checked || self.featured.contains(&choice.id))
     }
 }
 

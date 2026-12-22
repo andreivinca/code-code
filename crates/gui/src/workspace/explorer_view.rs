@@ -18,7 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::WorkspaceView;
-use super::actions::{OpenInExplorer, RevealInExplorer};
+use super::actions::{CopyInExplorer, DeleteInExplorer, OpenInExplorer, PasteInExplorer, RenameInExplorer};
 use super::explorer_edit::{DraggedEntry, Naming};
 use crate::theme;
 use crate::ui::{buttons, icons, menus, panel_header, tree_row};
@@ -139,11 +139,12 @@ impl WorkspaceView {
         let here = self.model.location().is_none();
         v_flex()
             .size_full()
+            // The Solution Explorer handles these itself, so the Changes tree leaves them alone.
             .on_action(cx.listener(Self::on_open_in_explorer))
-            .on_action(cx.listener(Self::on_rename_in_explorer))
-            .on_action(cx.listener(Self::on_copy_in_explorer))
-            .on_action(cx.listener(Self::on_paste_in_explorer))
-            .on_action(cx.listener(Self::on_delete_in_explorer))
+            .on_action(cx.listener(|this, _: &RenameInExplorer, window, cx| this.rename_selected(window, cx)))
+            .on_action(cx.listener(|this, _: &CopyInExplorer, _, cx| this.copy_selected(cx)))
+            .on_action(cx.listener(|this, _: &PasteInExplorer, window, cx| this.paste_selected(window, cx)))
+            .on_action(cx.listener(|this, _: &DeleteInExplorer, window, cx| this.delete_selected(window, cx)))
             .child(
                 panel_header::header(cx)
                     .justify_end()
@@ -151,7 +152,7 @@ impl WorkspaceView {
                     .gap_0p5()
                     .child(
                         buttons::icon_button("sync-explorer", gpui_kit::assets::IconName::Locate, "Sync with Active Document (Ctrl+[)", cx)
-                            .on_click(cx.listener(|this, _, window, cx| this.on_reveal(&RevealInExplorer, window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.send(Command::RevealInExplorer { path: None }, window, cx))),
                     )
                     .child(
                         buttons::icon_button("refresh-explorer", IconName::RefreshCw, "Refresh", cx)
