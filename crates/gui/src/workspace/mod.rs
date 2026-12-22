@@ -14,7 +14,6 @@ mod editor_area;
 mod editors;
 mod explorer_edit;
 mod explorer_view;
-mod grid_view;
 mod image_tab;
 mod implementations;
 mod layout;
@@ -22,6 +21,7 @@ mod main_menu;
 mod markdown_preview;
 mod overlays;
 mod plugin_tree;
+mod plugin_views;
 mod query_bar;
 mod query_results;
 mod run_toolbar;
@@ -64,10 +64,10 @@ use crate::ui::status_bar::PopupAnchor;
 use crate::ui::tabs::StripScroll;
 use editors::Editors;
 use explorer_view::ExplorerTree;
-use grid_view::GridUis;
 use layout::ColumnWidth;
 use overlays::{OpenPalette, StatusPopup};
 use plugin_tree::PluginTreeView;
+use plugin_views::PluginViews;
 use run_toolbar::ToolbarFit;
 
 /// The key context of a workspace's view, for the keys that act on the workspace.
@@ -113,8 +113,8 @@ pub struct WorkspaceView {
     explorer: ExplorerTree,
     /// The tree the project's plugin shows in place of the explorer (a server's databases).
     plugin_tree: PluginTreeView,
-    /// What the window keeps of the plugin's grids: the cell selected, the cell typed in.
-    grids: GridUis,
+    /// The views the project's plugin shows, in a tab or as a query's results.
+    plugin_views: PluginViews,
     /// The contexts the plugin runs documents in (the databases), once asked for.
     contexts: Option<Vec<String>>,
     doc_tabs_scroll: StripScroll<DocumentId>,
@@ -207,7 +207,7 @@ impl WorkspaceView {
             terminals: HashMap::new(),
             explorer: ExplorerTree::new(cx),
             plugin_tree: PluginTreeView::new(window, cx),
-            grids: GridUis::default(),
+            plugin_views: PluginViews::default(),
             contexts: None,
             doc_tabs_scroll: StripScroll::new(),
             toolbar_fit: ToolbarFit::default(),
@@ -338,8 +338,7 @@ impl WorkspaceView {
         self.sync_terminals(cx);
         self.sync_explorer(cx);
         self.sync_plugin_tree(window, cx);
-        let targets = self.view_targets();
-        self.grids.sync(&targets, cx);
+        self.sync_plugin_views(window, cx);
         self.sync_contexts(window, cx);
         let marks_revision = self.model.read().marks_revision();
         if marks_revision != self.marks_revision {

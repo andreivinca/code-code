@@ -4,4 +4,5 @@
 pub mod changes;
 pub mod debug;
 pub mod find_bar;
+pub mod plugin_view;
 pub mod search;

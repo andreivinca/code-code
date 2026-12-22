@@ -34,6 +34,7 @@ use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 
 use super::Shell;
 
+mod data;
 mod program;
 
 /// How long the window may take to show what the host or the engine did.

@@ -41,7 +41,7 @@ impl WorkspaceView {
                         .child(tabs::strip("result-tabs", strip).flex_1().min_w_0().children(tabs))
                         .child(div().flex_none().child(close)),
                 )
-                .child(div().flex_1().min_h_0().child(self.render_view(ViewTarget::Result(shown), cx)))
+                .child(div().flex_1().min_h_0().children(self.plugin_views.at(ViewTarget::Result(shown))))
                 .into_any_element(),
         )
     }

@@ -121,7 +121,7 @@ impl WorkspaceView {
                         v_flex().size_full().children(find_bar).child(div().flex_1().min_h_0().child(with_rem_size(theme::DIFF_REM_SIZE, diff))),
                     )
                 }
-                DocView::View(target) => el.child(self.render_view(*target, cx)),
+                DocView::View(target) => el.children(self.plugin_views.at(*target)),
                 DocView::Image(picture) => el.child(self.render_picture(&path, picture, cx)),
             })
             .into_any_element();
