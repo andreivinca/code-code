@@ -21,7 +21,7 @@ pub enum Step {
 }
 
 impl Step {
-    fn command(self) -> &'static str {
+    pub(super) fn command(self) -> &'static str {
         match self {
             Step::Over => "next",
             Step::Into => "stepIn",
@@ -154,10 +154,7 @@ impl Workspace {
     /// Go on from where the app paused: to the next breakpoint, or one step.
     pub fn continue_debugging(&mut self, step: Option<Step>) -> anyhow::Result<()> {
         anyhow::ensure!(self.debug.is_paused(), "Not paused; see get_debug_state");
-        match step {
-            Some(step) => self.resume(step.command()),
-            None => self.resume("continue"),
-        }
+        self.resume(step);
         Ok(())
     }
 

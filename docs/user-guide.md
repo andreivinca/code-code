@@ -478,6 +478,9 @@ After a failed build, double-click an error line in the Build tab to jump to it.
   panel shows the paused app. The small tabs at its bottom switch between the **Call Stack**, the
   **Locals** and **Watch**. Click a frame to see its statement, locals and watch values; click a
   variable with an arrow to expand its members.
+- When several apps are paused, the panel shows the one that paused last. Continue and the steps
+  act on that app only; once it goes on or ends, the panel and the editor show the next one that
+  is still paused.
 - In **Watch**, type a C# expression and press Enter to watch it; it is evaluated in the chosen
   frame every time the app pauses. Hover a watch and click its cross to remove it. Watches are
   remembered per solution.

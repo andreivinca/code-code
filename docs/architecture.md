@@ -318,6 +318,8 @@ request. For .NET, each app runs under its own netcoredbg:
    process exit, so the run state follows the same path as without the debugger.
 4. On `stopped`, `stackTrace` fills the workspace's `DebugView`; it asks for scopes and
    variables, and opens and marks the frame to show. The Debug tab of a frontend draws it.
+   With several apps, the one in focus shows: the last that paused, then, once it goes on or
+   ends, another that is still paused. A step keeps the focus, as its app pauses again.
 
 Breakpoints and the current statement live in the workspace's `DebugMarks`; each editor of the
 desktop app draws its file's share through a line decoration provider. Frame and variable ids

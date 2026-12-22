@@ -260,7 +260,7 @@ impl Tool {
             Tool::Continue => json!({
                 "name": name,
                 "title": "Continue (F5)",
-                "description": "Let the paused app run on to the next breakpoint. Returns the debug state once it pauses again, ends, or the timeout passes (then it still runs).",
+                "description": "Let the paused app run on to the next breakpoint. Returns the debug state once it pauses again, ends, or the timeout passes (then it still runs). When another app is still paused, returns at once with that one, which `continue`, `step` and `evaluate` then act on.",
                 "inputSchema": schema(json!({ "project": project(), "depth": depth(), "wait": wait("the app pauses again or ends", true), "timeout_seconds": timeout(defaults::DEBUG_TIMEOUT) }), &[]),
             }),
             Tool::Step => json!({

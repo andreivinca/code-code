@@ -147,7 +147,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `set_breakpoints` | `project`, `path` (required), `lines` (required, 1-based; empty removes) | Replaces the file's breakpoints; running debuggers get them at once. Returns all breakpoints. |
 | `list_breakpoints` | `project` | Each file with breakpoints and its lines. |
 | `get_debug_state` | `project`, `frame` (default 0), `depth` (default 1), `wait` (default false), `timeout_seconds` (default 30) | Debug state (below). With `wait`, returns once an app pauses or debugging ends, or at the timeout. |
-| `continue` | `project`, `depth`, `wait` (default true), `timeout_seconds` (default 30) | F5 while paused; returns the debug state once it pauses again or ends (or still runs at the timeout). |
+| `continue` | `project`, `depth`, `wait` (default true), `timeout_seconds` (default 30) | F5 while paused; returns the debug state once it pauses again or ends (or still runs at the timeout). When another app is still paused, that one is the paused app from then on, and the call returns at once with it. |
 | `step` | `project`, `kind` (`over`, `into`, `out`; default over), `depth`, `wait`, `timeout_seconds` | F10 / F11 / Shift+F11; returns the debug state where it stops. |
 | `pause` | `project`, `depth`, `wait`, `timeout_seconds` | Break All; returns the debug state once paused. |
 | `evaluate` | `project`, `expression` (required), `frame`, `depth` | Value, type and members of an expression, in the paused app's language, in a frame of the paused app. |

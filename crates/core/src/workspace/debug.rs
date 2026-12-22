@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
+use self::control::Step;
 use super::Workspace;
 use crate::debugger::{self, AdapterServer, AdapterSession, DapClient, DapMessage, StackFrame, Stopped};
 use crate::plugin::DebugSetup;
@@ -90,7 +91,8 @@ pub(super) struct DebugSession {
     /// Apps still waiting for the debugger (its download) or for MSBuild before they start.
     starting: usize,
     next_id: usize,
-    /// The app that paused last: the one stepping and the Debug panel act on.
+    /// The app that paused last: the one stepping and the Debug panel act on. Once it
+    /// goes on or ends, another that is still paused.
     focus: Option<usize>,
 }
 
@@ -260,11 +262,9 @@ impl Workspace {
                 }
             }
             "continued" => {
-                if let Some(target) = self.debug.target_mut(id) {
-                    target.stopped = None;
-                }
-                if self.debug.focus == Some(id) {
-                    self.clear_stop();
+                let went_on = self.debug.target_mut(id).and_then(|target| target.stopped.take()).is_some();
+                if went_on && self.debug.focus == Some(id) {
+                    self.show_next_stop();
                 }
             }
             "exited" => {
@@ -353,24 +353,40 @@ impl Workspace {
             let status = stop_status(&stopped, exception.as_ref());
             let _ = this.update(|this| {
                 // It may have gone on (or ended) while the stack was on its way.
-                if this.debug.focus != Some(id) {
+                let Some(pause) = this.debug.target_mut(id).and_then(|target| target.stopped.as_mut()) else {
                     return;
+                };
+                pause.reason = status;
+                pause.frames = Some(frames);
+                if this.debug.focus == Some(id) {
+                    this.show_pause();
                 }
-                let Some(target) = this.debug.target_mut(id) else {
-                    return;
-                };
-                let skipped_scopes = target.adapter.skipped_scopes.clone();
-                let Some(pause) = target.stopped.as_mut() else {
-                    return;
-                };
-                pause.reason = status.clone();
-                pause.frames = Some(frames.clone());
-                this.status = status;
-                this.show_stop(client, skipped_scopes, frames);
-                this.show_debug_tab();
             });
         })
         .detach();
+    }
+
+    /// Show where the app in focus is paused, once the debugger has sent its call stack.
+    fn show_pause(&mut self) {
+        let Some(target) = self.debug.paused() else {
+            return;
+        };
+        let Some(Pause { reason, frames: Some(frames), .. }) = &target.stopped else {
+            return;
+        };
+        let (client, skipped_scopes, frames) = (target.client.clone(), target.adapter.skipped_scopes.clone(), frames.clone());
+        self.status = reason.clone();
+        self.show_stop(client, skipped_scopes, frames);
+        self.show_debug_tab();
+    }
+
+    /// The app in focus went on or ended: show another that is still paused, if any.
+    fn show_next_stop(&mut self) {
+        self.clear_stop();
+        if let Some(paused) = self.debug.targets.iter().find(|target| target.stopped.is_some()).map(|target| target.id) {
+            self.debug.focus = Some(paused);
+            self.show_pause();
+        }
     }
 
     /// The Debug tab chose a frame: show its statement.
@@ -386,13 +402,16 @@ impl Workspace {
     /// F5: start under the debugger, or go on when the debugger has paused.
     pub fn start_or_continue(&mut self) {
         if self.debug.is_paused() {
-            self.resume("continue");
+            self.resume(None);
         } else {
             let _ = self.start(true);
         }
     }
 
-    pub(super) fn resume(&mut self, command: &'static str) {
+    /// Let the app in focus go on: one `step`, after which it pauses again and stays in
+    /// focus, or to its next breakpoint, which shows another app that is still paused.
+    pub(super) fn resume(&mut self, step: Option<Step>) {
+        let command = step.map_or("continue", Step::command);
         let Some(id) = self.debug.focus else {
             return;
         };
@@ -403,7 +422,10 @@ impl Workspace {
             return;
         };
         let request = target.client.request(command, json!({ "threadId": thread }));
-        self.clear_stop();
+        match step {
+            Some(_) => self.clear_stop(),
+            None => self.show_next_stop(),
+        }
         let this = self.this.clone();
         runtime::spawn(async move {
             if let Err(error) = request.await {
@@ -445,11 +467,18 @@ impl Workspace {
         let Some(target) = self.remove_debug_session(id) else {
             return;
         };
-        if target.root == id {
+        let is_app = target.root == id;
+        if is_app {
             let others: Vec<usize> = self.debug.targets.iter().filter(|t| t.root == id).map(|t| t.id).collect();
             for other in others {
                 self.remove_debug_session(other);
             }
+        }
+        if self.debug.focus.is_some_and(|focus| self.debug.target(focus).is_none()) {
+            self.debug.focus = None;
+            self.show_next_stop();
+        }
+        if is_app {
             let exit = target.exit_code.map(Exit::Code).unwrap_or(Exit::Killed);
             let output = target.output;
             // Ends the adapter's server, and the programs it debugs with it.
@@ -465,10 +494,6 @@ impl Workspace {
         let ix = self.debug.targets.iter().position(|t| t.id == id)?;
         let target = self.debug.targets.remove(ix);
         target.client.kill();
-        if self.debug.focus == Some(id) {
-            self.debug.focus = None;
-            self.clear_stop();
-        }
         Some(target)
     }
 
@@ -505,3 +530,6 @@ fn set_breakpoints(client: &DapClient, path: &Path, rows: impl Iterator<Item = u
     let breakpoints: Vec<Value> = rows.map(|row| json!({ "line": row + 1 })).collect();
     client.request("setBreakpoints", json!({ "source": { "path": path }, "breakpoints": breakpoints }))
 }
+
+#[cfg(test)]
+mod tests;
