@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use code_code_core::explorer::dir_id;
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
-    App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProjectFolder, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu,
-    Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, save_text, saved_text, unknown_section,
+    App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProgramChoice, ProjectFolder, ProjectModel, RowAction, RowCommand,
+    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan,
 };
 use code_code_core::{explorer, paths};
 use serde_json::{Value, json};
@@ -21,9 +21,6 @@ use crate::{delve, gopls, toolchain};
 
 /// Built for the debugger: no optimizations, nothing inlined.
 const DEBUG: Configuration = Configuration::Debug;
-
-/// What the chosen main package is saved under.
-const STARTUP_KEY: &str = "startup";
 
 /// Where `go build` discards what it builds when a single main package would be written out.
 const NULL_DEVICE: &str = if cfg!(windows) {
@@ -37,9 +34,8 @@ pub struct GoProject {
     /// The module's path in `go.mod`, when it has one.
     module: Option<String>,
     packages: MainPackages,
-    /// The main package the user chose for F5, by its [`MainPackage::rel`]; it may since have gone.
-    startup: Option<String>,
-    configuration: Configuration,
+    /// The main package chosen for F5, by its [`MainPackage::rel`], and its configuration.
+    run: ProgramChoice,
 }
 
 impl GoProject {
@@ -48,13 +44,13 @@ impl GoProject {
         let folder = ProjectFolder::open(path)?;
         let mut packages = MainPackages::default();
         packages.refresh(&folder.dir);
-        Ok(Self { module: module_path(&folder.dir), folder, packages, startup: None, configuration: DEBUG })
+        Ok(Self { module: module_path(&folder.dir), folder, packages, run: ProgramChoice::default() })
     }
 
     /// The main package F5 starts: the chosen one while it is still there, else the module's own, else the first.
     fn startup(&self) -> Option<&MainPackage> {
         let list = &self.packages.list;
-        let chosen = self.startup.as_deref().and_then(|rel| list.iter().find(|p| p.rel == rel));
+        let chosen = self.run.startup.as_deref().and_then(|rel| list.iter().find(|p| p.rel == rel));
         chosen.or_else(|| list.first())
     }
 
@@ -65,6 +61,12 @@ impl GoProject {
         } else {
             package.rel.clone()
         }
+    }
+
+    /// The choice id of the main package `choice` names, as the run menu or its folder does.
+    fn package_named(&self, choice: &str) -> anyhow::Result<String> {
+        let found = self.packages.list.iter().find(|p| p.rel == choice || self.label(p).eq_ignore_ascii_case(choice));
+        found.map(|package| package.rel.clone()).ok_or_else(|| anyhow::anyhow!("{} has no main package '{choice}'", self.folder.name))
     }
 
     /// The main package an explorer row stands for: its folder.
@@ -84,7 +86,7 @@ impl GoProject {
     /// `go build` with the configuration's flags, and `rest`.
     fn go_build(&self, go: &Path, rest: &[String]) -> BuildPlan {
         let mut args = vec!["build".to_string()];
-        if self.configuration == DEBUG {
+        if self.run.configuration == DEBUG {
             args.extend(["-gcflags".to_string(), "all=-N -l".to_string()]);
         }
         args.extend_from_slice(rest);
@@ -149,15 +151,11 @@ impl ProjectModel for GoProject {
     }
 
     fn restore(&mut self, saved: &Settings) {
-        self.startup = saved_text(saved, STARTUP_KEY).map(str::to_string);
-        if let Some(configuration) = Configuration::restore(saved) {
-            self.configuration = configuration;
-        }
+        self.run.restore(saved);
     }
 
     fn save(&self, settings: &mut Settings) {
-        save_text(settings, STARTUP_KEY, self.startup.as_deref());
-        self.configuration.save(settings);
+        self.run.save(settings);
     }
 
     fn run_menu(&self) -> Option<RunMenu> {
@@ -170,34 +168,13 @@ impl ProjectModel for GoProject {
             .collect();
         Some(RunMenu {
             label: selected.map_or_else(|| "No main package".to_string(), |package| self.label(package)),
-            detail: self.configuration.name().to_string(),
-            sections: vec![RunSection::single(STARTUP_TITLE, packages), self.configuration.section()],
+            detail: self.run.configuration.name().to_string(),
+            sections: vec![RunSection::single(STARTUP_TITLE, packages), self.run.configuration.section()],
         })
     }
 
     fn select(&mut self, choices: &[(String, String)]) -> anyhow::Result<()> {
-        let (mut startup, mut configuration) = (None, None);
-        for (section, choice) in choices {
-            if section.eq_ignore_ascii_case(STARTUP_TITLE) {
-                let package = self
-                    .packages
-                    .list
-                    .iter()
-                    .find(|p| p.rel == *choice || self.label(p).eq_ignore_ascii_case(choice))
-                    .ok_or_else(|| anyhow::anyhow!("{} has no main package '{choice}'", self.folder.name))?;
-                startup = Some(package.rel.clone());
-            } else if section.eq_ignore_ascii_case(Configuration::TITLE) {
-                configuration = Some(Configuration::named(choice)?);
-            } else {
-                return Err(unknown_section(section, &[STARTUP_TITLE, Configuration::TITLE]));
-            }
-        }
-        if let Some(startup) = startup {
-            self.startup = Some(startup);
-        }
-        if let Some(configuration) = configuration {
-            self.configuration = configuration;
-        }
+        self.run = self.run.choosing(choices, |choice| self.package_named(choice))?;
         Ok(())
     }
 
@@ -275,7 +252,7 @@ impl ProjectModel for GoProject {
             "module": self.module,
             "main_packages": packages,
             "startup": self.startup().map(|p| p.rel.clone()),
-            "configuration": self.configuration.name(),
+            "configuration": self.run.configuration.name(),
             "go": toolchain::find_go(),
         })
     }

@@ -15,7 +15,7 @@ use crate::reports;
 
 /// Rename the symbol at a place wherever it is used, in every file.
 pub(super) async fn rename_symbol(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (line, column) = place_of_call(args)?;
+    let (line, column) = args.required_place()?;
     let new_name = args.required_text("new_name")?;
     let save = args.boolean("save", true)?;
     let (path, workspace) = path_with_current_text(target, args).await?;
@@ -50,18 +50,11 @@ pub(super) async fn apply_code_action(target: &Target, args: &ToolArgs) -> anyho
     Ok(answer)
 }
 
-/// The call's `line` and `column`, both required.
-fn place_of_call(args: &ToolArgs) -> anyhow::Result<(usize, usize)> {
-    let line = args.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
-    let column = args.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
-    Ok((line, column))
-}
-
 /// The call's `path`, the workspace of its project and the code actions offered from
 /// its `line` and `column` to its `end_line` and `end_column` (the same place when not
 /// given). The server is first asked for the file's problems, which its quick fixes fix.
 async fn code_actions_of_call(target: &Target, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>, Vec<CodeAction>)> {
-    let start = place_of_call(args)?;
+    let start = args.required_place()?;
     let end = (args.count("end_line").unwrap_or(start.0), args.count("end_column").unwrap_or(start.1));
     let (path, workspace) = path_with_current_text(target, args).await?;
     let answers = workspace.update(|w| w.refresh_live_diagnostics(Some(&path)))?;

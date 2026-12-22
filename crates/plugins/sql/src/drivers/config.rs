@@ -2,19 +2,37 @@
 //! how the connection is protected. The password is not part of it: it is kept apart and
 //! handed to [`connect`](crate::drivers::connect) when connecting.
 
+use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::drivers::dialect::Dialect;
 
 /// The kind of SQL server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Engine {
+    #[default]
     Postgres,
     SqlServer,
 }
 
 impl Engine {
+    /// Every engine, in the order a form offers them.
+    pub const ALL: [Self; 2] = [Self::Postgres, Self::SqlServer];
+
+    /// What a form and the settings call it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::SqlServer => "sql_server",
+        }
+    }
+
+    /// The engine a form calls `id`.
+    pub fn of_id(id: &str) -> Result<Self> {
+        Self::ALL.into_iter().find(|engine| engine.id() == id).with_context(|| format!("{id} is not a server type (have: {})", Self::ALL.map(Self::id).join(", ")))
+    }
+
     /// The port the engine listens on unless told otherwise.
     pub fn default_port(self) -> u16 {
         match self {
@@ -59,6 +77,34 @@ pub enum Encryption {
     Preferred,
     /// Encrypted, or no connection.
     Required,
+}
+
+impl Encryption {
+    /// Every one, in the order a form offers them.
+    pub const ALL: [Self; 3] = [Self::Preferred, Self::Required, Self::Off];
+
+    /// What a form and the settings call it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Preferred => "preferred",
+            Self::Required => "required",
+        }
+    }
+
+    /// What people call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Preferred => "When the server offers it",
+            Self::Required => "Required",
+        }
+    }
+
+    /// The one a form calls `id`.
+    pub fn of_id(id: &str) -> Result<Self> {
+        Self::ALL.into_iter().find(|encryption| encryption.id() == id).with_context(|| format!("{id} is not an encryption (have: {})", Self::ALL.map(Self::id).join(", ")))
+    }
 }
 
 /// A SQL server: everything needed to connect to it but its password.

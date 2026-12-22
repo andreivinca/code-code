@@ -24,7 +24,7 @@ use code_code_core::workspace::{Workspace, WorkspaceState};
 use loft_protocol::ChatRole;
 use serde_json::Value;
 
-use crate::tools::Feature;
+use crate::tools::{Feature, Shown};
 
 /// The key of a request's `_meta` that says the folder its caller works in, which the
 /// stdio bridge adds.
@@ -162,15 +162,14 @@ impl Calling {
 
 /// What the project of `workspace` has that tools need.
 pub(crate) fn features_of(workspace: &Workspace) -> Vec<Feature> {
-    let has = |feature: &Feature| match feature {
-        Feature::Files => workspace.plugin_tree().is_none(),
-        Feature::Runs => workspace.run_menu().is_some(),
-        Feature::Tree => workspace.plugin_tree().is_some(),
-        Feature::Queries => workspace.text_runner().is_some(),
-        Feature::Views => workspace.plugin_tree().is_some() || workspace.text_runner().is_some(),
-        Feature::Terminals => workspace.has_terminals(),
-    };
-    Feature::ALL.into_iter().filter(has).collect()
+    let tree = workspace.plugin_tree().is_some();
+    Feature::of(Shown {
+        files: !tree,
+        run_menu: workspace.run_menu().is_some(),
+        terminals: workspace.has_terminals(),
+        tree,
+        queries: workspace.text_runner().is_some(),
+    })
 }
 
 /// The project of this machine an agent works in.

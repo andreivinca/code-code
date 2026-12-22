@@ -69,7 +69,7 @@ pub enum Request {
     /// Run a tool.
     Tool(Box<ToolCall>),
     /// Say who a caller from `origin` is and which project it works for
-    /// ([`Caller::of`](super::caller::Caller::of)).
+    /// ([`Calling::of`](super::caller::Calling::of)).
     Caller { origin: Origin, reply: Sender<Result<Calling, String>> },
 }
 
@@ -233,9 +233,10 @@ mod tests {
 
     use super::{Calling, Origin, PluginTool, Request, Role, Router, ToolCall, ToolId, handle_payload};
     use crate::caller::Caller;
-    use crate::tools::Feature;
+    use crate::tools::{Feature, Scope};
     use serde_json::json;
     use smol::channel::Receiver;
+    use strum::IntoEnumIterator as _;
 
     /// The next tool call the router hands the engine.
     fn next_call(rx: &Receiver<Request>) -> ToolCall {
@@ -252,7 +253,7 @@ mod tests {
             PluginTool::project("sql", json!({ "name": "explain_plan", "inputSchema": { "type": "object", "properties": {} } })),
             PluginTool::project("dotnet", json!({ "name": "create_startup_configuration", "inputSchema": { "type": "object", "properties": {} } })),
         ];
-        let router = Router::new(tx, plugin_tools, Vec::new(), Feature::ALL.to_vec());
+        let router = Router::new(tx, plugin_tools, Vec::new(), Feature::iter().collect());
         let worker = std::thread::spawn(move || {
             for _ in 0..2 {
                 let Ok(Request::Caller { origin, reply }) = rx.recv_blocking() else {
@@ -291,7 +292,7 @@ mod tests {
     #[test]
     fn an_unavailable_chat_host_does_not_give_a_thread_the_generic_catalog() {
         let (tx, rx) = smol::channel::unbounded::<Request>();
-        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::iter().collect());
         let worker = std::thread::spawn(move || {
             for _ in 0..2 {
                 let Request::Caller { reply, .. } = rx.recv_blocking().unwrap() else {
@@ -313,7 +314,7 @@ mod tests {
     #[test]
     fn answers_protocol_messages_without_the_engine() {
         let (tx, _rx) = smol::channel::unbounded();
-        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::iter().collect());
         let init = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}), &router).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert!(handle_payload(json!({"jsonrpc":"2.0","method":"notifications/initialized"}), &router).is_none());
@@ -326,13 +327,13 @@ mod tests {
     #[test]
     fn the_handshake_ends_with_the_users_suggestions() {
         let (tx, _rx) = smol::channel::unbounded();
-        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::iter().collect());
         let init = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &router).unwrap();
         let instructions = init["result"]["instructions"].as_str().unwrap();
         assert!(instructions.starts_with(super::INSTRUCTIONS));
         assert!(instructions.ends_with(&code_code_core::agent_instructions::read()));
-        assert!(!crate::Tool::GetAgentInstructions.acts_on_project());
-        assert!(!crate::Tool::OpenAgentInstructions.acts_on_project());
+        assert_eq!(crate::Tool::GetAgentInstructions.scope(), Scope::Global);
+        assert_eq!(crate::Tool::OpenAgentInstructions.scope(), Scope::Global);
     }
 
     #[test]
@@ -351,7 +352,7 @@ mod tests {
     #[test]
     fn navigation_tools_are_listed_and_routed_with_project_scope() {
         let (tx, rx) = smol::channel::unbounded::<Request>();
-        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::iter().collect());
         let worker = std::thread::spawn(move || {
             for expected in [crate::Tool::NavigateBack, crate::Tool::NavigateForward] {
                 let call = next_call(&rx);
@@ -380,7 +381,7 @@ mod tests {
             "name": "create_startup_configuration",
             "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] },
         });
-        let router = Router::new(tx, vec![PluginTool::project("dotnet", definition)], Vec::new(), Feature::ALL.to_vec());
+        let router = Router::new(tx, vec![PluginTool::project("dotnet", definition)], Vec::new(), Feature::iter().collect());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         let create = tools.iter().find(|tool| tool["name"] == "create_startup_configuration").unwrap();
@@ -421,7 +422,7 @@ mod tests {
     #[test]
     fn worktree_switch_is_a_separate_tool_with_explicit_replacement_semantics() {
         let (tx, rx) = smol::channel::unbounded::<Request>();
-        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::iter().collect());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         let switch = tools.iter().find(|tool| tool["name"] == "switch_worktree").unwrap();
@@ -453,7 +454,7 @@ mod tests {
         use crate::Tool;
 
         let (tx, rx) = smol::channel::unbounded::<Request>();
-        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::iter().collect());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         for (name, required) in [

@@ -10,11 +10,7 @@ use serde_json::{Value, json};
 use super::{AGENTS, Target};
 use crate::ToolArgs;
 use crate::reports;
-
-/// Levels of the tree `list_files` returns when the call does not say.
-const DEFAULT_DEPTH: u64 = 3;
-/// Matches `search_files` returns when the call does not say.
-const DEFAULT_MAX_MATCHES: usize = 200;
+use crate::tools::defaults;
 
 pub(super) fn list_files(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
@@ -27,7 +23,7 @@ pub(super) fn list_files(target: &Target, args: &ToolArgs) -> anyhow::Result<Val
         }
         None => root,
     };
-    Ok(json!({ "tree": node_json(&workspace, top, args.number("depth").unwrap_or(DEFAULT_DEPTH)) }))
+    Ok(json!({ "tree": node_json(&workspace, top, args.number("depth").unwrap_or(defaults::EXPLORER_DEPTH)) }))
 }
 
 /// Do what an entry of an explorer row's menu does, as choosing it there does.
@@ -54,7 +50,7 @@ pub(super) async fn search_files(target: &Target, args: &ToolArgs) -> anyhow::Re
         whole_word: args.boolean("whole_word", false)?,
         regex: args.boolean("regex", false)?,
     };
-    let max = args.count("max_matches").unwrap_or(DEFAULT_MAX_MATCHES);
+    let max = args.count("max_matches").unwrap_or(defaults::SEARCH_MATCHES);
     let search = workspace.update(|w| w.apply(*AGENTS, Command::Search { query, options }));
     let Reply::Search(results) = search.await? else {
         anyhow::bail!("Searching answered something else");

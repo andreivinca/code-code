@@ -14,10 +14,8 @@ use code_code_core::workspace::{GridEdit, Unsaved, ViewTarget, Workspace, Worksp
 use serde_json::{Value, json};
 
 use super::{AGENTS, Target, timeout, wait_until};
+use crate::tools::{defaults, field_text};
 use crate::{Tool, ToolArgs};
-
-/// The rows of a grid an answer holds unless the call asks for others.
-const DEFAULT_ROWS: usize = 100;
 
 /// The children of `item` (the top items when none is named), read the first time.
 pub(super) async fn get_tree(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
@@ -26,7 +24,7 @@ pub(super) async fn get_tree(target: &Target, args: &ToolArgs) -> anyhow::Result
     if let Some(item) = &item {
         workspace.update(|w| w.expand_tree_item(item))?;
     }
-    wait_for_tree(&workspace, item.as_deref(), timeout(args, 30)).await;
+    wait_for_tree(&workspace, item.as_deref(), timeout(args, defaults::TREE_TIMEOUT)).await;
     tree_json(&workspace.read(), item.as_deref())
 }
 
@@ -35,7 +33,7 @@ pub(super) async fn refresh_tree(target: &Target, args: &ToolArgs) -> anyhow::Re
     let workspace = target.workspace()?;
     let item = args.text("item").map(str::to_string);
     workspace.update(|w| w.refresh_tree_item(item.as_deref()));
-    wait_for_tree(&workspace, item.as_deref(), timeout(args, 30)).await;
+    wait_for_tree(&workspace, item.as_deref(), timeout(args, defaults::TREE_TIMEOUT)).await;
     tree_json(&workspace.read(), item.as_deref())
 }
 
@@ -45,7 +43,7 @@ pub(super) async fn run_tree_action(target: &Target, args: &ToolArgs) -> anyhow:
     let (item, action) = (args.required_text("item")?, args.required_text("action")?);
     let before = view_targets(&workspace.read());
     workspace.update(|w| w.run_item_action(item, action))?;
-    let done = wait_for_plugin(&workspace, timeout(args, 120)).await;
+    let done = wait_for_plugin(&workspace, timeout(args, defaults::VIEW_TIMEOUT)).await;
     let w = workspace.read();
     let opened: Vec<Value> = view_targets(&w).into_iter().filter(|target| !before.contains(target)).filter_map(|target| view_summary(&w, target)).collect();
     Ok(json!({ "done": done, "error": w.plugin_work().error, "opened": opened, "active_document": w.docs().active().map(|doc| doc.title.clone()), "status": w.status() }))
@@ -69,9 +67,9 @@ pub(super) async fn run_query(target: &Target, args: &ToolArgs) -> anyhow::Resul
             workspace.update(|w| w.open_scratch(title, None, text, context, true))?
         }
     };
-    let done = wait_for_plugin(&workspace, timeout(args, 300)).await;
+    let done = wait_for_plugin(&workspace, timeout(args, defaults::QUERY_TIMEOUT)).await;
     let w = workspace.read();
-    let (offset, limit) = (0, args.count("max_rows").unwrap_or(DEFAULT_ROWS));
+    let (offset, limit) = (0, args.count("max_rows").unwrap_or(defaults::VIEW_ROWS));
     let doc = w.document(source).ok_or_else(|| anyhow::anyhow!("The query was closed"))?;
     let results: Vec<Value> = doc.results().iter().map(|result| view_json(&result.view, ViewTarget::Result(result.id), offset, limit)).collect();
     Ok(json!({ "done": done, "error": w.plugin_work().error, "document": doc.title, "results": results }))
@@ -125,7 +123,7 @@ pub(super) async fn get_query_completions(target: &Target, args: &ToolArgs) -> a
         w.completions(id, args.count("offset").unwrap_or(length))
     };
     let completions = completions.await?;
-    let limit = args.count("limit").unwrap_or(DEFAULT_ROWS);
+    let limit = args.count("limit").unwrap_or(defaults::VIEW_ROWS);
     Ok(json!({ "completions": completions.iter().take(limit).map(|c| json!({ "label": c.label, "kind": c.kind, "detail": c.detail, "insert": c.insert })).collect::<Vec<_>>(), "total": completions.len() }))
 }
 
@@ -143,7 +141,7 @@ pub(super) fn get_view(target: &Target, args: &ToolArgs) -> anyhow::Result<Value
     let w = workspace.read();
     let target = view_target(&*w, args.required_text("view")?)?;
     let view = w.view(target)?;
-    Ok(view_json(view, target, args.count("offset").unwrap_or(0), args.count("limit").unwrap_or(DEFAULT_ROWS)))
+    Ok(view_json(view, target, args.count("offset").unwrap_or(0), args.count("limit").unwrap_or(defaults::VIEW_ROWS)))
 }
 
 /// Change cells, add and delete rows of an editable grid, or revert it; nothing is
@@ -153,10 +151,15 @@ pub(super) fn edit_view(target: &Target, args: &ToolArgs) -> anyhow::Result<Valu
     let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     let edits = args.value("edits").and_then(Value::as_array).ok_or_else(|| anyhow::anyhow!("`edits` is required: a list of edits"))?;
     for edit in edits {
-        workspace.update(|w| apply_edit(w, target, edit))?;
+        workspace.update(|w| {
+            for edit in grid_edits(grid_of(w.view(target)?)?, edit)? {
+                w.edit_grid(target, edit)?;
+            }
+            anyhow::Ok(())
+        })?;
     }
     let w = workspace.read();
-    let grid = w.view(target)?.grid().ok_or_else(|| anyhow::anyhow!("The view shows text"))?;
+    let grid = grid_of(w.view(target)?)?;
     Ok(json!({ "view": view_name(&w, target), "rows": grid.rows.len(), "changed_rows": grid.change_count() }))
 }
 
@@ -173,7 +176,7 @@ pub(super) async fn apply_view_changes(target: &Target, args: &ToolArgs) -> anyh
     let workspace = target.workspace()?;
     let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| w.apply_changes(target))?;
-    let done = wait_for_plugin(&workspace, timeout(args, 120)).await;
+    let done = wait_for_plugin(&workspace, timeout(args, defaults::VIEW_TIMEOUT)).await;
     let w = workspace.read();
     if let Some(error) = &w.plugin_work().error {
         anyhow::bail!("Nothing was applied: {error}");
@@ -185,7 +188,7 @@ pub(super) async fn refresh_view(target: &Target, args: &ToolArgs) -> anyhow::Re
     let workspace = target.workspace()?;
     let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| w.refresh_view(target))?;
-    let done = wait_for_plugin(&workspace, timeout(args, 120)).await;
+    let done = wait_for_plugin(&workspace, timeout(args, defaults::VIEW_TIMEOUT)).await;
     let w = workspace.read();
     Ok(json!({ "done": done, "error": w.plugin_work().error, "view": view_summary(&w, target) }))
 }
@@ -314,36 +317,40 @@ fn action_json(action: &ItemAction) -> Value {
     json!({ "id": action.id, "label": action.label, "default": action.default })
 }
 
-/// Apply one edit of edit_view's `edits` to the grid of view `target`.
-fn apply_edit(w: &mut Workspace, target: ViewTarget, edit: &Value) -> anyhow::Result<()> {
+/// The grid `view` shows, for the tools that edit one.
+fn grid_of(view: &View) -> anyhow::Result<&Grid> {
+    view.grid().ok_or_else(|| anyhow::anyhow!("The view shows text"))
+}
+
+/// What `edit`, one of edit_view's `edits`, does to `grid`.
+fn grid_edits(grid: &Grid, edit: &Value) -> anyhow::Result<Vec<GridEdit>> {
     if let Some(set) = edit.get("set") {
         let row = set.get("row").and_then(Value::as_u64).ok_or_else(|| anyhow::anyhow!("`set` needs its `row`"))? as usize;
-        let column = column_index(w.view(target)?, set.get("column"))?;
-        let value = set.get("value").and_then(Value::as_str).map(str::to_string);
-        return w.edit_grid(target, GridEdit::SetCell { row, column, value });
+        let column = column_index(grid, set.get("column"))?;
+        let value = set.get("value").ok_or_else(|| anyhow::anyhow!("`set` needs its `value`: null for a missing one"))?;
+        return Ok(vec![GridEdit::SetCell { row, column, value: field_text(value) }]);
     }
     if let Some(values) = edit.get("add_row") {
-        w.edit_grid(target, GridEdit::AddRow)?;
-        let row = w.view(target)?.grid().map_or(0, |grid| grid.rows.len().saturating_sub(1));
+        let row = grid.rows.len();
+        let mut edits = vec![GridEdit::AddRow];
         for (name, value) in values.as_object().into_iter().flatten() {
-            let column = column_index(w.view(target)?, Some(&json!(name)))?;
-            w.edit_grid(target, GridEdit::SetCell { row, column, value: value.as_str().map(str::to_string) })?;
+            let column = column_index(grid, Some(&json!(name)))?;
+            edits.push(GridEdit::SetCell { row, column, value: field_text(value) });
         }
-        return Ok(());
+        return Ok(edits);
     }
     if let Some(rows) = edit.get("delete_rows").and_then(Value::as_array) {
         let rows = rows.iter().filter_map(Value::as_u64).map(|row| row as usize).collect();
-        return w.edit_grid(target, GridEdit::DeleteRows { rows });
+        return Ok(vec![GridEdit::DeleteRows { rows }]);
     }
     if edit.get("revert").is_some() {
-        return w.edit_grid(target, GridEdit::Revert);
+        return Ok(vec![GridEdit::Revert]);
     }
     anyhow::bail!("Unknown edit {edit}; use set, add_row, delete_rows or revert")
 }
 
-/// The column a call names, by its name or its index.
-fn column_index(view: &View, column: Option<&Value>) -> anyhow::Result<usize> {
-    let grid = view.grid().ok_or_else(|| anyhow::anyhow!("The view shows text"))?;
+/// The column of `grid` a call names, by its name or its index.
+fn column_index(grid: &Grid, column: Option<&Value>) -> anyhow::Result<usize> {
     match column {
         Some(Value::Number(index)) => index.as_u64().map(|index| index as usize).filter(|index| *index < grid.columns.len()).ok_or_else(|| anyhow::anyhow!("No column {index}")),
         Some(Value::String(name)) => grid.columns.iter().position(|c| c.name.eq_ignore_ascii_case(name)).ok_or_else(|| anyhow::anyhow!("No column {name}")),
@@ -453,5 +460,43 @@ fn cell_json(cell: &code_code_core::plugin::view::Cell) -> Value {
     match cell.null {
         true => Value::Null,
         false => json!(cell.text),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use code_code_core::plugin::view::{Cell, Grid, GridColumn, GridRow};
+    use code_code_core::workspace::GridEdit;
+    use serde_json::{Value, json};
+
+    use super::grid_edits;
+
+    /// What `edit` does to a grid of one row, of the columns Name, Age and Active.
+    fn edits(edit: Value) -> anyhow::Result<Vec<GridEdit>> {
+        let columns = [("Name", "text"), ("Age", "integer"), ("Active", "boolean")].map(|(name, kind)| GridColumn { editable: true, ..GridColumn::new(name, kind) });
+        let row = GridRow::new(["Ada", "36", "true"].map(Cell::text).to_vec());
+        grid_edits(&Grid { columns: columns.to_vec(), rows: vec![row], truncated: false, editable: true }, &edit)
+    }
+
+    /// A cell of `row` set to `text`; `None` for no value.
+    fn set(row: usize, column: usize, text: Option<&str>) -> GridEdit {
+        GridEdit::SetCell { row, column, value: text.map(str::to_string) }
+    }
+
+    #[test]
+    fn a_cell_takes_numbers_and_booleans_and_only_null_empties_it() {
+        assert_eq!(edits(json!({ "set": { "row": 0, "column": "age", "value": 42 } })).unwrap(), [set(0, 1, Some("42"))]);
+        assert_eq!(edits(json!({ "set": { "row": 0, "column": 2, "value": false } })).unwrap(), [set(0, 2, Some("false"))]);
+        assert_eq!(edits(json!({ "set": { "row": 0, "column": "Name", "value": "x" } })).unwrap(), [set(0, 0, Some("x"))]);
+        assert_eq!(edits(json!({ "set": { "row": 0, "column": "Name", "value": null } })).unwrap(), [set(0, 0, None)]);
+        assert!(edits(json!({ "set": { "row": 0, "column": "Name" } })).unwrap_err().to_string().contains("`value`"));
+    }
+
+    #[test]
+    fn an_added_row_takes_its_values_after_the_others() {
+        let added = edits(json!({ "add_row": { "Name": "Grace", "Age": 85 } })).unwrap();
+        assert_eq!(added[0], GridEdit::AddRow);
+        assert!(added.contains(&set(1, 0, Some("Grace"))) && added.contains(&set(1, 1, Some("85"))), "{added:?}");
+        assert!(edits(json!({ "add_row": { "Nope": 1 } })).is_err());
     }
 }

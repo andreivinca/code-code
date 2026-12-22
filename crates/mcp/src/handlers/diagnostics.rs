@@ -9,13 +9,14 @@ use serde_json::Value;
 use super::{Target, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
+use crate::tools::defaults;
 
 /// The problems the language server finds now in a file, a folder or the whole
 /// project, once it has caught up with the last changes (or the timeout passed:
 /// then it answers with what the server told so far, and says so).
 pub(super) async fn get_diagnostics(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let filter = reports::LiveFilter::named(args.text("severity").unwrap_or("problems"))?;
-    let max_diagnostics = args.count("max_diagnostics").unwrap_or(100);
+    let max_diagnostics = args.count("max_diagnostics").unwrap_or(defaults::LIVE_DIAGNOSTICS);
     let (scope, workspace) = match args.text("path") {
         Some(_) => {
             let (path, workspace) = target.file(args)?;
@@ -25,7 +26,7 @@ pub(super) async fn get_diagnostics(target: &Target, args: &ToolArgs) -> anyhow:
         None => (None, target.workspace()?),
     };
     let scope = scope.as_deref();
-    let deadline = Instant::now() + timeout(args, 120);
+    let deadline = Instant::now() + timeout(args, defaults::LANGUAGE_SERVER_TIMEOUT);
     match scope.filter(|path| path.is_file()) {
         Some(file) => workspace.update(|w| w.start_language_server_for(file))?,
         None => workspace.update(Workspace::start_project_language_server)?,

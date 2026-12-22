@@ -2,6 +2,8 @@
 //! and the arguments of a call. `handlers` runs them.
 
 mod args;
+mod class;
+pub(crate) mod defaults;
 mod definitions;
 mod id;
 mod plugin;
@@ -11,18 +13,19 @@ use serde_json::{Value, json};
 use strum::{EnumIter, EnumString, IntoEnumIterator as _, IntoStaticStr};
 
 pub use args::ToolArgs;
+pub(crate) use args::field_text;
+pub use class::{Feature, Scope, Shown};
 pub(crate) use id::ToolId;
 pub(crate) use plugin::PluginTool;
 
+use class::Class;
 use schema::machine;
-
-use code_code_core::plugin::Capabilities;
 
 use crate::caller::Caller;
 
 /// Every tool of the server, in the order `tools/list` reports them; a tool's name is
 /// its variant's in snake_case. Adding a variant makes the compiler ask for its
-/// description in `definitions`, whether it acts on a project, and its handler in `handlers`.
+/// [`Class`], its description in `definitions` and its handler in `handlers`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, EnumString, IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum Tool {
@@ -154,41 +157,56 @@ impl Tool {
         name.parse().ok()
     }
 
-    /// What the tool acts on, which decides where a call of it is routed.
-    pub fn scope(self) -> Scope {
+    /// What the tool acts on, what it needs there and whether it is a UI tool.
+    fn class(self) -> Class {
         match self {
             Tool::ListProjects | Tool::OpenProject | Tool::ListMachines | Tool::RemoveMachine | Tool::GetAgentInstructions
-            | Tool::OpenAgentInstructions | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::PublishArtifact
-            | Tool::ListArtifacts | Tool::GetArtifact | Tool::CopyToClipboard => Scope::Global,
-            Tool::CloseProject | Tool::MoveProject => Scope::Entry,
-            Tool::ListWorktrees | Tool::SwitchWorktree | Tool::EditProject | Tool::ListChatThreads | Tool::ListThreadWorkspaces
-            | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread | Tool::ListChatModels
-            | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn | Tool::GetChatAgentInfo => Scope::Owner,
-            Tool::GetStatus | Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart
-            | Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
-            | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal
-            | Tool::MoveTerminal | Tool::SelectTerminalText | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility
-            | Tool::SetRunOptions | Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer
-            | Tool::SetBreakpoints | Tool::ListBreakpoints | Tool::GetDebugState | Tool::Continue | Tool::Step | Tool::Pause
-            | Tool::Evaluate | Tool::AddWatch | Tool::RemoveWatch | Tool::GetWatches | Tool::CreateFile | Tool::CreateFolder
-            | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete | Tool::GoToDefinition | Tool::GoToImplementation
-            | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::GetSymbol | Tool::EditSymbol
-            | Tool::RenameSymbol | Tool::GetCodeActions | Tool::ApplyCodeAction | Tool::GetDiagnostics | Tool::ReadFile
-            | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll | Tool::CloseFile | Tool::ReloadFile
-            | Tool::MoveFileTab | Tool::SetFileView | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
-            | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents
-            | Tool::GetEditorContext | Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction | Tool::OpenQuery | Tool::RunQuery
-            | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext | Tool::GetQueryCompletions | Tool::ListViews
-            | Tool::GetView | Tool::EditView | Tool::GetViewChanges | Tool::ApplyViewChanges | Tool::RefreshView | Tool::SelectView
-            | Tool::CloseView => Scope::Workspace,
-            Tool::ExportView => Scope::Replica,
+            | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::PublishArtifact | Tool::ListArtifacts
+            | Tool::GetArtifact | Tool::CopyToClipboard => Class::GLOBAL,
+            Tool::OpenAgentInstructions => Class::GLOBAL.ui(),
+            Tool::CloseProject => Class::ENTRY,
+            Tool::MoveProject => Class::ENTRY.ui(),
+            Tool::ListChatThreads | Tool::ListThreadWorkspaces | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat
+            | Tool::SetChatThread | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
+            | Tool::GetChatAgentInfo | Tool::EditProject => Class::PROJECT,
+            Tool::ListWorktrees | Tool::SwitchWorktree => Class::CHECKOUTS,
+            Tool::GetStatus | Tool::SaveFile | Tool::SaveAll | Tool::CloseFile | Tool::WaitForEvents | Tool::GetEditorContext => Class::WORKSPACE,
+            Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete | Tool::GoToDefinition
+            | Tool::GoToImplementation | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols
+            | Tool::GetSymbol | Tool::EditSymbol | Tool::RenameSymbol | Tool::GetCodeActions | Tool::ApplyCodeAction | Tool::GetDiagnostics
+            | Tool::ReadFile | Tool::EditFile | Tool::WriteFile | Tool::ReloadFile | Tool::SearchFiles | Tool::ListFiles
+            | Tool::RunExplorerAction | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch => Class::FILES,
+            Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer | Tool::MoveFileTab | Tool::SetFileView => Class::FILES.ui(),
+            Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart | Tool::SetRunOptions | Tool::SetBreakpoints
+            | Tool::ListBreakpoints | Tool::GetDebugState | Tool::Continue | Tool::Step | Tool::Pause | Tool::Evaluate | Tool::AddWatch
+            | Tool::RemoveWatch | Tool::GetWatches => Class::RUNS,
+            Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::CloseTerminal | Tool::ExecuteTerminalCommand
+            | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal | Tool::GetTerminalSelection => Class::TERMINALS,
+            Tool::SelectTerminal | Tool::MoveTerminal | Tool::SelectTerminalText | Tool::SetBottomPanelVisibility => Class::TERMINALS.ui(),
+            Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction => Class::TREE,
+            Tool::OpenQuery | Tool::RunQuery | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext
+            | Tool::GetQueryCompletions => Class::QUERIES,
+            Tool::ListViews | Tool::GetView | Tool::EditView | Tool::GetViewChanges | Tool::ApplyViewChanges | Tool::RefreshView
+            | Tool::CloseView => Class::VIEWS,
+            Tool::SelectView => Class::VIEWS.ui(),
+            Tool::ExportView => Class::SHOWN_VIEWS,
         }
     }
 
-    /// Whether the tool acts on one project (the one `project` names, else the one the
-    /// caller works for, else the active one) rather than on the list of projects.
-    pub fn acts_on_project(self) -> bool {
-        self.scope() != Scope::Global
+    /// What the tool acts on, which decides where a call of it is routed.
+    pub fn scope(self) -> Scope {
+        self.class().scope
+    }
+
+    /// What a project needs for the tool to act on it; `None` when every project can.
+    pub fn needs(self) -> Option<Feature> {
+        self.class().needs
+    }
+
+    /// Whether the tool only changes what a person sees of the project (the tab shown,
+    /// the order of tabs, a highlight), which the work itself never needs.
+    pub fn is_ui(self) -> bool {
+        self.class().ui
     }
 
     /// Whether a call naming a `machine` runs there: a tool that acts on a project, or
@@ -203,56 +221,6 @@ impl Tool {
         matches!(self, Tool::PublishArtifact | Tool::ListArtifacts)
     }
 
-    /// What a project needs for the tool to act on it; `None` when every project can.
-    pub fn needs(self) -> Option<Feature> {
-        match self {
-            Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart | Tool::SetRunOptions | Tool::SetBreakpoints
-            | Tool::ListBreakpoints | Tool::GetDebugState | Tool::Continue | Tool::Step | Tool::Pause | Tool::Evaluate | Tool::AddWatch
-            | Tool::RemoveWatch | Tool::GetWatches => Some(Feature::Runs),
-            Tool::ListWorktrees | Tool::SwitchWorktree | Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer
-            | Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete | Tool::GoToDefinition
-            | Tool::GoToImplementation | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::GetSymbol | Tool::EditSymbol | Tool::RenameSymbol | Tool::GetCodeActions | Tool::ApplyCodeAction | Tool::GetDiagnostics | Tool::ReadFile
-            | Tool::EditFile | Tool::WriteFile | Tool::ReloadFile | Tool::MoveFileTab | Tool::SetFileView | Tool::SearchFiles
-            | Tool::ListFiles | Tool::RunExplorerAction | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch => Some(Feature::Files),
-            Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction => Some(Feature::Tree),
-            Tool::OpenQuery | Tool::RunQuery | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext
-            | Tool::GetQueryCompletions => Some(Feature::Queries),
-            Tool::ListViews | Tool::GetView | Tool::EditView | Tool::GetViewChanges | Tool::ApplyViewChanges | Tool::RefreshView
-            | Tool::SelectView | Tool::CloseView | Tool::ExportView => Some(Feature::Views),
-            Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
-            | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal | Tool::MoveTerminal
-            | Tool::SelectTerminalText | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility => Some(Feature::Terminals),
-            Tool::ListProjects | Tool::GetStatus | Tool::OpenProject
-            | Tool::SaveFile | Tool::SaveAll | Tool::CloseFile | Tool::CloseProject | Tool::MoveProject | Tool::ListMachines
-            | Tool::RemoveMachine | Tool::WaitForEvents | Tool::GetEditorContext | Tool::GetAgentInstructions | Tool::OpenAgentInstructions
-            | Tool::ListChatThreads | Tool::ListThreadWorkspaces | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
-            | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn | Tool::GetChatAgentInfo
-            | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::EditProject | Tool::PublishArtifact
-            | Tool::ListArtifacts | Tool::GetArtifact | Tool::CopyToClipboard => None,
-        }
-    }
-
-    /// Whether the tool only changes what a person sees of the project (the tab shown,
-    /// the order of tabs, a highlight), which the work itself never needs.
-    pub fn is_ui(self) -> bool {
-        matches!(
-            self,
-            Tool::OpenFile
-                | Tool::NavigateBack
-                | Tool::NavigateForward
-                | Tool::RevealInExplorer
-                | Tool::SelectTerminal
-                | Tool::MoveTerminal
-                | Tool::SelectTerminalText
-                | Tool::SetBottomPanelVisibility
-                | Tool::MoveFileTab
-                | Tool::SetFileView
-                | Tool::MoveProject
-                | Tool::OpenAgentInstructions
-                | Tool::SelectView
-        )
-    }
-
     /// What `tools/list` says of the tool: its definition, with the `machine` argument
     /// when it runs on a machine, marked when it is a UI tool.
     fn listed(self) -> Value {
@@ -264,78 +232,6 @@ impl Tool {
             ui_tool(definition)
         } else {
             definition
-        }
-    }
-}
-
-/// What a tool acts on ([`Tool::scope`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
-    /// No project: the list of projects, machines, settings, artifacts.
-    Global,
-    /// A project's entry in this machine's list (closing it, moving it), wherever the
-    /// project runs.
-    Entry,
-    /// A project as its chat and its configuration know it: the original, whichever
-    /// workspace the caller's thread works in. A remote project's machine runs the call.
-    Owner,
-    /// One of a project's workspaces: the one the caller's thread works in, else the
-    /// original. A remote project's machine runs the call.
-    Workspace,
-    /// What one of a project's workspaces shows, read here: a remote project's from
-    /// its copy on this machine.
-    Replica,
-}
-
-impl Scope {
-    /// Whether a call for a remote project runs on that project's machine.
-    pub fn runs_where_its_project_does(self) -> bool {
-        matches!(self, Scope::Owner | Scope::Workspace)
-    }
-}
-
-/// What a project has that some tools need ([`Tool::needs`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
-pub enum Feature {
-    /// Files, in the explorer.
-    Files,
-    /// A run menu: it builds, runs and debugs.
-    Runs,
-    /// A tree in place of the files (a server's databases).
-    Tree,
-    /// Texts that run (queries).
-    Queries,
-    /// Its plugin's grids and texts (rows, designs, results).
-    Views,
-    /// Terminals, in the bottom panel.
-    Terminals,
-}
-
-impl Feature {
-    /// Every feature.
-    pub const ALL: [Feature; 6] = [Feature::Files, Feature::Runs, Feature::Tree, Feature::Queries, Feature::Views, Feature::Terminals];
-
-    /// What some project can have, when the plugins registered can show `capabilities`
-    /// besides files: every project of files has files, a run menu and terminals.
-    pub fn offered(capabilities: Capabilities) -> Vec<Feature> {
-        let has = |feature: &Feature| match feature {
-            Feature::Files | Feature::Runs | Feature::Terminals => true,
-            Feature::Tree => capabilities.tree,
-            Feature::Queries => capabilities.runs_text,
-            Feature::Views => capabilities.tree || capabilities.runs_text,
-        };
-        Feature::iter().filter(has).collect()
-    }
-
-    /// What a project lacking it lacks, as an error says it.
-    pub fn noun(self) -> &'static str {
-        match self {
-            Feature::Files => "files",
-            Feature::Runs => "run menu",
-            Feature::Tree => "tree in place of files",
-            Feature::Queries => "documents that run",
-            Feature::Views => "views",
-            Feature::Terminals => "terminals",
         }
     }
 }
@@ -372,11 +268,15 @@ mod tests {
     use serde_json::json;
     use strum::IntoEnumIterator as _;
 
-    use super::Tool;
+    use super::{Feature, Tool};
+
+    fn all_features() -> Vec<Feature> {
+        Feature::iter().collect()
+    }
 
     #[test]
     fn every_tool_is_listed_under_its_own_name() {
-        let listed: Vec<String> = super::catalog(&[], &[], None, &super::Feature::ALL).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
+        let listed: Vec<String> = super::catalog(&[], &[], None, &all_features()).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         let names: Vec<&str> = Tool::iter().map(Tool::name).collect();
         assert_eq!(listed, names);
         for tool in Tool::iter() {
@@ -409,7 +309,7 @@ mod tests {
             "export_view", "edit_project", "publish_artifact", "list_artifacts", "get_artifact",
             "copy_to_clipboard",
         ];
-        let listed: Vec<String> = super::catalog(&[], &[], None, &super::Feature::ALL).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
+        let listed: Vec<String> = super::catalog(&[], &[], None, &all_features()).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(listed, expected);
     }
 
@@ -429,7 +329,7 @@ mod tests {
     #[test]
     fn ui_tools_say_so_and_the_others_do_not() {
         let window_tool = json!({ "name": "select_right_panel_tab", "description": "Show a tab." });
-        let listed = super::catalog(&[], &[window_tool], None, &super::Feature::ALL);
+        let listed = super::catalog(&[], &[window_tool], None, &all_features());
         let find = |name: &str| listed.iter().find(|t| t["name"] == name).cloned().unwrap_or_default();
         for name in ["select_right_panel_tab", "open_file", "reveal_in_explorer", "set_file_view"] {
             assert!(find(name)["description"].as_str().unwrap_or_default().starts_with("UI tool: "), "{name}");

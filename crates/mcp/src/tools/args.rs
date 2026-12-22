@@ -52,11 +52,7 @@ impl ToolArgs {
         self.path(key).ok_or_else(|| anyhow::anyhow!("`{key}` is required"))
     }
 
-    pub fn flag(&self, key: &str, default: bool) -> bool {
-        self.0.get(key).and_then(Value::as_bool).unwrap_or(default)
-    }
-
-    /// Like [`Self::flag`], but an error when the argument is not a boolean.
+    /// A true or false argument; an error when it is something else.
     pub fn boolean(&self, key: &str, default: bool) -> anyhow::Result<bool> {
         match self.0.get(key) {
             None => Ok(default),
@@ -83,6 +79,13 @@ impl ToolArgs {
         self.count(key).ok_or_else(|| anyhow::anyhow!("`{key}` is required: a zero-based {what}"))
     }
 
+    /// The required `line` and `column` of a place in a file.
+    pub fn required_place(&self) -> anyhow::Result<(usize, usize)> {
+        let line = self.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
+        let column = self.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
+        Ok((line, column))
+    }
+
     /// An argument that may be of several types, as sent.
     pub fn value(&self, key: &str) -> Option<&Value> {
         self.0.get(key)
@@ -106,5 +109,15 @@ impl ToolArgs {
                 Ok((section.clone(), choice.to_string()))
             })
             .collect()
+    }
+}
+
+/// `value` as the text of a field or a cell: a string as it is, a number or a boolean as
+/// JSON writes it; `None` for null.
+pub fn field_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        other => Some(other.to_string()),
     }
 }

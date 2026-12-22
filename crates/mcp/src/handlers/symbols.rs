@@ -12,6 +12,7 @@ use super::editing::line_feeds;
 use super::{AGENTS, Target, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
+use crate::tools::defaults;
 
 /// The symbols a file declares, once the language server has loaded the project
 /// (or the timeout passed: then it answers with what it knows).
@@ -24,7 +25,7 @@ pub(super) async fn get_file_outline(target: &Target, args: &ToolArgs) -> anyhow
 
 /// What the symbol at a place of a file is: its signature, type and documentation.
 pub(super) async fn get_hover(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (line, column) = place(args)?;
+    let (line, column) = args.required_place()?;
     let (path, workspace) = path_with_language_server(target, args).await?;
     let request = workspace.read().hover_at(&path, line, column)?;
     Ok(json!({ "contents": request.await? }))
@@ -33,7 +34,7 @@ pub(super) async fn get_hover(target: &Target, args: &ToolArgs) -> anyhow::Resul
 /// Where a symbol is defined, once the language server has loaded the project
 /// (or the timeout passed: then it answers with what it knows).
 pub(super) async fn go_to_definition(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (line, column) = place(args)?;
+    let (line, column) = args.required_place()?;
     let (path, workspace) = path_with_language_server(target, args).await?;
     let request = workspace.read().definitions_at(&path, line, column)?;
     let links = request.await?;
@@ -43,7 +44,7 @@ pub(super) async fn go_to_definition(target: &Target, args: &ToolArgs) -> anyhow
 /// What implements a symbol, once the language server has loaded the project (or
 /// the timeout passed: then it answers with what it knows).
 pub(super) async fn go_to_implementation(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (line, column) = place(args)?;
+    let (line, column) = args.required_place()?;
     let (path, workspace) = path_with_language_server(target, args).await?;
     let request = workspace.read().implementations_at(&path, line, column)?;
     let links = request.await?;
@@ -54,7 +55,7 @@ pub(super) async fn go_to_implementation(target: &Target, args: &ToolArgs) -> an
 /// Where a symbol is used, once the language server has loaded the project (or the
 /// timeout passed: then it answers with what it knows).
 pub(super) async fn find_references(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (line, column) = place(args)?;
+    let (line, column) = args.required_place()?;
     let (path, workspace) = path_with_language_server(target, args).await?;
     let request = workspace.read().references_at(&path, line, column)?;
     let locations = request.await?;
@@ -62,23 +63,16 @@ pub(super) async fn find_references(target: &Target, args: &ToolArgs) -> anyhow:
     Ok(json!({ "count": references.len(), "references": references }))
 }
 
-/// The `line` and `column` of a call about the symbol at a place.
-fn place(args: &ToolArgs) -> anyhow::Result<(usize, usize)> {
-    let line = args.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
-    let column = args.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
-    Ok((line, column))
-}
-
 /// The project's symbols whose name matches the query.
 pub(super) async fn search_symbols(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let query = args.required_text("query")?;
     let workspace = target.workspace()?;
     workspace.update(Workspace::start_project_language_server)?;
-    wait_until(timeout(args, 120), || workspace.read().language_server_settled()).await;
+    wait_until(timeout(args, defaults::LANGUAGE_SERVER_TIMEOUT), || workspace.read().language_server_settled()).await;
     let request = workspace.read().symbols_matching(query)?;
     let mut symbols = request.await?;
     let total = symbols.len();
-    let max_results = args.count("max_results").unwrap_or(50);
+    let max_results = args.count("max_results").unwrap_or(defaults::FOUND_SYMBOLS);
     symbols.truncate(max_results);
     Ok(reports::found_symbols_json(&workspace.read().describe_found_symbols(symbols), total, total > max_results))
 }
@@ -132,7 +126,7 @@ async fn symbol_of_call(target: &Target, args: &ToolArgs) -> anyhow::Result<(Pat
 /// editor has it now, the changes on the disk taken: the places it answers are of that text.
 pub(super) async fn path_with_current_text(target: &Target, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
     let (path, workspace) = path_with_language_server(target, args).await?;
-    wait_until(timeout(args, 120), || !workspace.read().disk_changes_pending()).await;
+    wait_until(timeout(args, defaults::LANGUAGE_SERVER_TIMEOUT), || !workspace.read().disk_changes_pending()).await;
     workspace.read().hand_current_text(&path)?;
     Ok((path, workspace))
 }
@@ -142,6 +136,6 @@ pub(super) async fn path_with_current_text(target: &Target, args: &ToolArgs) -> 
 pub(super) async fn path_with_language_server(target: &Target, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
     let (path, workspace) = target.file(args)?;
     workspace.update(|w| w.start_language_server_for(&path))?;
-    wait_until(timeout(args, 120), || workspace.read().language_server_settled()).await;
+    wait_until(timeout(args, defaults::LANGUAGE_SERVER_TIMEOUT), || workspace.read().language_server_settled()).await;
     Ok((path, workspace))
 }

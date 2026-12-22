@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use super::target::Target;
 use super::timeout;
 use crate::ToolArgs;
+use crate::tools::defaults;
 
 pub(super) async fn list_chat_threads(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Value> {
     let chat = chat_of(ide, target)?;
@@ -131,7 +132,7 @@ pub(super) async fn get_chat_thread(ide: &Model<Ide>, target: &Target, args: &To
         other => anyhow::bail!("transcript is none, summary or full, not {other}"),
     };
     if args.boolean("wait", false)? {
-        threads::wait(open_here()?, chat.clone(), thread.clone(), timeout(args, 600)).await?;
+        threads::wait(open_here()?, chat.clone(), thread.clone(), timeout(args, defaults::CHAT_TIMEOUT)).await?;
     }
     threads::read(open_here()?, chat, thread, transcript).await
 }
@@ -280,11 +281,9 @@ fn question_answers(answers: &Value) -> anyhow::Result<Vec<QuestionAnswer>> {
 
 #[cfg(test)]
 mod tests {
-    use code_code_chat::bindings::{self, PersonThread, Proposal};
     use code_code_chat::threads::NewThread;
     use code_code_core::Ide;
     use code_code_core::plugin::fixture::{self, NotebookPlugin};
-    use code_code_core::plugin::view::FormValues;
     use code_code_core::plugin::{Plugins, Provisioning};
     use code_code_core::runtime::{self, Model};
     use code_code_core::testing::{Scratch, git};
@@ -341,77 +340,6 @@ mod tests {
             let error = send(refused.clone()).unwrap_err();
             assert!(format!("{error:#}").contains("`workspace` is for a new thread"), "{refused}: {error:#}");
         }
-    }
-
-    #[test]
-    fn a_pending_proposal_follows_a_reordered_project_but_not_a_reopened_one() {
-        let first = Scratch::new("proposal-first");
-        let second = Scratch::new("proposal-second");
-        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
-        let ix = ide.update(|ide| ide.open_project(first.0.clone())).unwrap().index;
-        let other = ide.update(|ide| ide.open_project(second.0.clone())).unwrap().index;
-        let owner = ide.read().projects()[ix].reference();
-        let pending = bindings::person_thread(&ide, ix).unwrap();
-        ide.update(|ide| ide.move_project(ix, other));
-        let Proposal::Made(made) = runtime::block_on(pending).unwrap() else {
-            panic!("a folder should use the default workspace");
-        };
-        assert_eq!(made.binding.project_path, owner.path.to_string_lossy());
-
-        let ix = ide.read().index_of(&owner).unwrap();
-        let pending = bindings::person_thread(&ide, ix).unwrap();
-        ide.update(|ide| ide.close_local_project(ix, true)).unwrap();
-        ide.update(|ide| ide.open_project(first.0.clone())).unwrap();
-        assert!(runtime::block_on(pending).is_err());
-    }
-
-    #[test]
-    fn a_persons_new_thread_of_a_git_project_works_in_it_pinned_and_unpinned_without_a_branch() {
-        let scratch = Scratch::new("person");
-        git(&scratch.0, &["init", "-q", "-b", "develop"]);
-        git(&scratch.0, &["commit", "-q", "--allow-empty", "-m", "first"]);
-        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
-        let ix = ide.update(|ide| ide.open_project(scratch.0.clone())).unwrap().index;
-        let proposed = || match runtime::block_on(bindings::person_thread(&ide, ix).unwrap()).unwrap() {
-            Proposal::Made(made) => made,
-            Proposal::Asks(choices) => panic!("a Git project's + asked among {choices:?}"),
-        };
-
-        let made = proposed();
-        assert_eq!((made.binding.choice.as_str(), made.binding.provisioning.as_str(), made.pinned), ("local", loft_protocol::REUSE_ORIGINAL, true));
-        assert!(made.binding.request_id.is_empty());
-
-        git(&scratch.0, &["checkout", "-q", "--detach"]);
-        let made = proposed();
-        assert_eq!((made.binding.choice.as_str(), made.pinned), ("local", false));
-    }
-
-    /// A person's + of a project whose plugin offers workspaces of its own asks which;
-    /// the one chosen is checked and set up as its plugin says, its required settings
-    /// first, never another one in its place.
-    #[test]
-    fn a_persons_new_thread_of_a_plugins_project_is_chosen_and_set_up_as_asked() {
-        let scratch = Scratch::new("person-notebook");
-        std::fs::write(scratch.0.join(fixture::MARKER), "").unwrap();
-        let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
-        let ix = ide.update(|ide| ide.open_project(scratch.0.clone())).unwrap().index;
-
-        let Proposal::Asks(choices) = runtime::block_on(bindings::person_thread(&ide, ix).unwrap()).unwrap() else {
-            panic!("a plugin with settings started a thread without asking");
-        };
-        assert_eq!(choices.chooser().unwrap().fields[0].value, fixture::SCRATCH);
-        let configure = |choice: &str, values: FormValues| runtime::block_on(bindings::configure_thread(&ide, ix, choice.into(), values).unwrap());
-        let missing = configure(fixture::SANDBOX, FormValues::new()).unwrap_err();
-        assert!(format!("{missing:#}").contains("Label is required"), "{missing:#}");
-        assert!(configure("worktree", FormValues::new()).is_err());
-        let values = FormValues::from([(fixture::LABEL_FIELD.to_string(), "mine".to_string()), (fixture::KEY_FIELD.to_string(), "s3cret".to_string())]);
-        let prepared = configure(fixture::SANDBOX, values).unwrap();
-        assert_eq!((prepared.choice.as_str(), prepared.provisioning, prepared.pinned), (fixture::SANDBOX, Provisioning::NewInstance, false));
-        let made = PersonThread::of(&prepared);
-        for snapshot in [serde_json::to_string(&prepared).unwrap(), serde_json::to_string(&made.binding).unwrap()] {
-            assert!(!snapshot.contains("s3cret"), "a password went into {snapshot}");
-        }
-        assert_eq!((made.binding.label.as_deref(), made.binding.settings.map(|settings| settings.value)), (Some("mine"), Some("mine".to_string())));
     }
 
     #[test]

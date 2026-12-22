@@ -38,8 +38,8 @@ pub use folder::{FolderProject, ProjectFolder};
 pub use maker::ProjectMaker;
 pub use registry::Plugins;
 pub use run::{
-    App, BuildPlan, BuildScope, CommandLine, Configuration, DebugAdapter, DebugLaunch, DebugSetup, Diagnostic, RunChoice, RunMenu, RunSection, STARTUP_TITLE,
-    StartPlan, save_text, saved_text, unknown_section,
+    App, BuildPlan, BuildScope, CommandLine, Configuration, DebugAdapter, DebugLaunch, DebugSetup, Diagnostic, ProgramChoice, RunChoice, RunMenu, RunSection,
+    STARTUP_TITLE, StartPlan, save_text, saved_text, unknown_section,
 };
 pub use thread_workspace::{ConfiguredThread, PreparedThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadContext, ThreadSettings};
 

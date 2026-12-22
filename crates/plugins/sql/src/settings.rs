@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use code_code_core::paths;
-use code_code_core::plugin::view::FormValues;
+use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
 use crate::drivers::{Auth, ConnectionString, Encryption, Engine, ServerConfig};
 use serde::{Deserialize, Serialize};
 
@@ -42,20 +42,14 @@ impl ServerSettings {
             Some(connection_string) => ConnectionString::parse(&connection_string)?,
             None => ConnectionString::default(),
         };
-        let engine = match text("engine").as_str() {
-            "sql_server" => Engine::SqlServer,
-            _ => Engine::Postgres,
-        };
+        let engine = field("engine").map(|id| Engine::of_id(&id)).transpose()?.unwrap_or_default();
         let port = match (parsed.port, field("port")) {
             (Some(port), _) => port,
             (None, Some(port)) => port.parse().with_context(|| format!("{port} is not a port"))?,
             (None, None) => engine.default_port(),
         };
-        let encryption = parsed.encryption.unwrap_or(match text("encryption").as_str() {
-            "off" => Encryption::Off,
-            "required" => Encryption::Required,
-            _ => Encryption::Preferred,
-        });
+        let encryption = field("encryption").map(|id| Encryption::of_id(&id)).transpose()?.unwrap_or_default();
+        let encryption = parsed.encryption.unwrap_or(encryption);
         let trust_certificate = parsed.trust_certificate.unwrap_or(text("trust_certificate") == "true");
         let host = parsed.host.or_else(|| field("host")).context("Host is required: give a connection string, or the host under Advanced")?;
         let user = parsed.user.or_else(|| field("user")).context("User is required: give a connection string, or the user under Advanced")?;
@@ -69,21 +63,12 @@ impl ServerSettings {
     /// What the creation form holds for these settings and `password`, to edit them: the
     /// connection string, and apart what it does not say.
     pub(crate) fn form_values(&self, password: &str) -> FormValues {
-        let engine = match self.config.engine {
-            Engine::Postgres => "postgres",
-            Engine::SqlServer => "sql_server",
-        };
-        let encryption = match self.config.encryption {
-            Encryption::Off => "off",
-            Encryption::Preferred => "preferred",
-            Encryption::Required => "required",
-        };
         let values = [
-            ("engine", engine.to_string()),
+            ("engine", self.config.engine.id().to_string()),
             ("name", self.name.clone()),
             ("connection_string", ConnectionString::write(&self.config)),
             ("password", password.to_string()),
-            ("encryption", encryption.to_string()),
+            ("encryption", self.config.encryption.id().to_string()),
             ("trust_certificate", self.config.trust_certificate.to_string()),
         ];
         values.into_iter().map(|(id, value)| (id.to_string(), value)).collect()
@@ -117,6 +102,31 @@ impl ServerSettings {
         self.save(&dir, password)?;
         Ok(dir)
     }
+}
+
+/// The form of a server, titled `title`, its button `submit`, its fields holding `values`
+/// (else their defaults).
+pub(crate) fn server_form(title: &str, submit: &str, values: &FormValues) -> Form {
+    let engines = Engine::ALL.map(|engine| (engine.id().to_string(), engine.label().to_string())).to_vec();
+    let encryptions = Encryption::ALL.map(|encryption| (encryption.id().to_string(), encryption.label().to_string())).to_vec();
+    let mut fields = vec![
+        FormField::new("engine", "Server type", FieldKind::Dropdown(engines)).value(Engine::default().id()),
+        FormField::new("name", "Name", FieldKind::Text).placeholder("host:port"),
+        FormField::new("connection_string", "Connection string", FieldKind::Text).placeholder("postgres://user:password@host/database or Server=host;User Id=..."),
+        FormField::new("host", "Host", FieldKind::Text).placeholder("localhost").advanced(),
+        FormField::new("port", "Port", FieldKind::Number).placeholder("5432 or 1433").advanced(),
+        FormField::new("user", "User", FieldKind::Text).advanced(),
+        FormField::new("password", "Password", FieldKind::Password).advanced(),
+        FormField::new("database", "Database", FieldKind::Text).placeholder("the server's default").advanced(),
+        FormField::new("encryption", "Encryption", FieldKind::Choice(encryptions)).value(Encryption::default().id()).advanced(),
+        FormField::new("trust_certificate", "Trust the server's certificate", FieldKind::Checkbox).value("false").advanced(),
+    ];
+    for field in &mut fields {
+        if let Some(value) = values.get(&field.id) {
+            field.value = value.clone();
+        }
+    }
+    Form { title: title.into(), fields, submit: submit.into(), test: Some("Test Connection".into()) }
 }
 
 /// The password kept in the folder `dir`; empty when none was.
@@ -157,6 +167,17 @@ mod tests {
         assert_eq!(settings.config.engine, Engine::SqlServer);
         assert_eq!(settings.config.encryption, Encryption::Required);
         assert_eq!(password, "pw");
+    }
+
+    #[test]
+    fn a_server_type_or_encryption_that_does_not_exist_is_refused() {
+        let with = |id: &str, value: &str| {
+            let values: FormValues = [("host", "db"), ("user", "sa"), (id, value)].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            ServerSettings::from_form(&values).map(|(settings, _)| (settings.config.engine, settings.config.encryption))
+        };
+        assert_eq!(with("name", "CRM").unwrap(), (Engine::Postgres, Encryption::Preferred));
+        assert!(with("engine", "mssql").unwrap_err().to_string().contains("postgres, sql_server"));
+        assert!(with("encryption", "require").unwrap_err().to_string().contains("preferred, required, off"));
     }
 
     #[test]

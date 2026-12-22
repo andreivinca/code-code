@@ -2,13 +2,14 @@
 //! server), closing and switching worktrees.
 
 use code_code_core::plugin::view::{FieldKind, FormValues};
-use code_code_core::runtime::Model;
+use code_code_core::runtime::{self, Model};
 use code_code_core::{Ide, git, paths};
 use serde_json::{Value, json};
 
 use super::Target;
 use crate::ToolArgs;
 use crate::reports;
+use crate::tools::field_text;
 
 pub(super) fn list_projects(ide: &Model<Ide>) -> Value {
     reports::projects_json(&ide.read())
@@ -79,16 +80,7 @@ pub(super) fn list_project_forms(ide: &Model<Ide>) -> Value {
 /// The `values` argument of the form tools: each field's value by its id.
 fn form_values(args: &ToolArgs) -> anyhow::Result<FormValues> {
     let values = args.value("values").and_then(Value::as_object).ok_or_else(|| anyhow::anyhow!("`values` is required: the fields' values by their ids"))?;
-    Ok(values
-        .iter()
-        .map(|(id, value)| {
-            let text = match value {
-                Value::String(text) => text.clone(),
-                other => other.to_string(),
-            };
-            (id.clone(), text)
-        })
-        .collect())
+    Ok(values.iter().map(|(id, value)| (id.clone(), field_text(value).unwrap_or_default())).collect())
 }
 
 /// Try the values of a form (connect to a SQL server) without adding the project.
@@ -124,15 +116,22 @@ pub(super) fn edit_project(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -
     })
 }
 
-pub(super) fn list_worktrees(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Value> {
+/// The worktrees of the project's repository, each with the project of this machine open in it.
+pub(super) async fn list_worktrees(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Value> {
+    let dir = {
+        let ide = ide.read();
+        ide.projects()[target.index(&ide)?].dir().to_path_buf()
+    };
+    let worktrees = runtime::background(move || {
+        let root = git::repo_root(&dir).ok_or_else(|| anyhow::anyhow!("{} is not in a git repository", dir.display()))?;
+        anyhow::Ok(git::worktrees(&root))
+    })
+    .await?;
     let ide = ide.read();
-    let ix = target.index(&ide)?;
-    let dir = ide.projects()[ix].dir().to_path_buf();
-    let root = git::repo_root(&dir).ok_or_else(|| anyhow::anyhow!("{} is not in a git repository", dir.display()))?;
-    let worktrees: Vec<_> = git::worktrees(&root)
+    let worktrees: Vec<_> = worktrees
         .into_iter()
         .map(|w| {
-            let open = ide.projects().iter().find(|p| paths::relative_to(p.path(), &w.path).is_some()).map(|p| p.path().to_path_buf());
+            let open = ide.projects().iter().find(|p| !p.is_remote() && paths::relative_to(p.path(), &w.path).is_some()).map(|p| p.path().to_path_buf());
             json!({
                 "path": w.path,
                 "branch": w.branch,

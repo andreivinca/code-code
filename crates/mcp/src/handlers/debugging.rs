@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::{Target, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
+use crate::tools::defaults;
 
 pub(super) fn set_breakpoints(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
@@ -102,8 +103,8 @@ pub(super) async fn get_watches(target: &Target, args: &ToolArgs) -> anyhow::Res
 /// or the timeout passed; at once when the call does not wait (`wait` by default).
 async fn debug_state_when_settled(workspace: Model<Workspace>, args: &ToolArgs, wait: bool) -> anyhow::Result<Value> {
     let (frame, depth) = frame_and_depth(args);
-    if args.flag("wait", wait) {
-        wait_until(timeout(args, 30), || workspace.read().debug_settled()).await;
+    if args.boolean("wait", wait)? {
+        wait_until(timeout(args, defaults::DEBUG_TIMEOUT), || workspace.read().debug_settled()).await;
     }
     let (status, watches, values) = {
         let workspace = workspace.read();

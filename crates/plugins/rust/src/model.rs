@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use code_code_core::explorer::{dir_id, file_id};
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
-    App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProjectFolder, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu,
-    Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, save_text, saved_text, unknown_section,
+    App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProgramChoice, ProjectFolder, ProjectModel, RowAction, RowCommand,
+    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan,
 };
 use code_code_core::{explorer, paths};
 use serde_json::{Value, json};
@@ -18,16 +18,14 @@ use crate::cargo::{Fingerprint, Package, Program, ProgramKind, Workspace};
 use crate::diagnostics::parse_diagnostic;
 use crate::{codelldb, rust_analyzer, toolchain};
 
-/// Cargo's `dev` profile, with debug information.
-const DEBUG: Configuration = Configuration::Debug;
 /// Cargo's `release` profile (`--release`).
 const RELEASE: Configuration = Configuration::Release;
 
-/// What the chosen program is saved under.
-const STARTUP_KEY: &str = "startup";
-
 /// Where Cargo builds to, which the explorer and the watcher leave out.
 const TARGET: &str = "target";
+
+/// The file that makes a folder a package or a workspace.
+const MANIFEST: &str = "Cargo.toml";
 
 /// Run menu choice ids of examples start with it; those of binaries are `package/binary`.
 const EXAMPLE_CHOICE: &str = "example:";
@@ -37,9 +35,8 @@ pub struct RustProject {
     workspace: Workspace,
     /// What [`Workspace::fingerprint`] was when the workspace was read.
     fingerprint: Fingerprint,
-    /// The program the user chose for F5, by its choice id; it may since have gone.
-    startup: Option<String>,
-    configuration: Configuration,
+    /// The program chosen for F5, by its choice id, and its configuration.
+    run: ProgramChoice,
 }
 
 /// The programs F5 can start, each with the package it belongs to.
@@ -61,7 +58,7 @@ impl RustProject {
         let folder = ProjectFolder::open(path)?;
         let workspace = Workspace::read(&folder.dir)?;
         let fingerprint = workspace.fingerprint();
-        Ok(Self { folder, workspace, fingerprint, startup: None, configuration: DEBUG })
+        Ok(Self { folder, workspace, fingerprint, run: ProgramChoice::default() })
     }
 
     /// The programs F5 can start, with the package each belongs to, binaries first.
@@ -97,10 +94,17 @@ impl RustProject {
     /// own binary in the opened folder, else the first binary.
     fn startup(&self) -> Option<(&Package, &Program)> {
         let programs = self.programs();
-        let chosen = self.startup.as_deref().and_then(|id| programs.all().find(|(package, program)| Self::choice_id(package, program) == id));
+        let chosen = self.run.startup.as_deref().and_then(|id| programs.all().find(|(package, program)| Self::choice_id(package, program) == id));
         let here = || programs.binaries.iter().copied().find(|(package, _)| paths::same_path(package.dir(), &self.folder.dir));
         let first = || programs.binaries.first().copied();
         chosen.or_else(here).or_else(first)
+    }
+
+    /// The choice id of the program `choice` names, as the run menu or Cargo does.
+    fn program_named(&self, choice: &str) -> anyhow::Result<String> {
+        let named = |package: &Package, program: &Program| Self::choice_id(package, program) == choice || self.label(package, program).eq_ignore_ascii_case(choice) || program.name == choice;
+        let found = self.programs().all().find(|(package, program)| named(package, program)).map(|(package, program)| Self::choice_id(package, program));
+        found.ok_or_else(|| anyhow::anyhow!("{} has no binary or example '{choice}'", self.folder.name))
     }
 
     /// The program an explorer row stands for: its `main` file.
@@ -110,7 +114,7 @@ impl RustProject {
 
     /// Where Cargo builds `program` to with the configuration's profile.
     fn program_path(&self, program: &Program) -> PathBuf {
-        let profile = if self.configuration == RELEASE {
+        let profile = if self.run.configuration == RELEASE {
             "release"
         } else {
             "debug"
@@ -126,7 +130,7 @@ impl RustProject {
     fn cargo_build(&self, rest: &[String]) -> anyhow::Result<BuildPlan> {
         let cargo = toolchain::require_cargo()?;
         let mut args = vec!["build".to_string(), "--message-format=short".to_string()];
-        if self.configuration == RELEASE {
+        if self.run.configuration == RELEASE {
             args.push("--release".into());
         }
         args.extend_from_slice(rest);
@@ -181,10 +185,11 @@ impl ProjectModel for RustProject {
         &[TARGET]
     }
 
-    /// The workspace is read again (with `cargo metadata`) when a manifest, or a place
-    /// Cargo finds programs in, changed.
-    fn refresh(&mut self, _changed: &[PathBuf]) -> Option<Refresh> {
-        if self.workspace.fingerprint() == self.fingerprint {
+    /// The workspace is read again (with `cargo metadata`) when a manifest, also one of a
+    /// package it does not know yet, or a place Cargo finds programs in, changed.
+    fn refresh(&mut self, changed: &[PathBuf]) -> Option<Refresh> {
+        let manifest_changed = changed.iter().any(|path| path.file_name().is_some_and(|name| name == MANIFEST));
+        if !manifest_changed && self.workspace.fingerprint() == self.fingerprint {
             return None;
         }
         let dir = self.folder.dir.clone();
@@ -202,15 +207,11 @@ impl ProjectModel for RustProject {
     }
 
     fn restore(&mut self, saved: &Settings) {
-        self.startup = saved_text(saved, STARTUP_KEY).map(str::to_string);
-        if let Some(configuration) = Configuration::restore(saved) {
-            self.configuration = configuration;
-        }
+        self.run.restore(saved);
     }
 
     fn save(&self, settings: &mut Settings) {
-        save_text(settings, STARTUP_KEY, self.startup.as_deref());
-        self.configuration.save(settings);
+        self.run.save(settings);
     }
 
     fn run_menu(&self) -> Option<RunMenu> {
@@ -225,33 +226,13 @@ impl ProjectModel for RustProject {
         let examples: Vec<RunChoice> = programs.examples.iter().map(choice).collect();
         Some(RunMenu {
             label: startup.map_or_else(|| "No binaries".to_string(), |(package, program)| self.label(package, program)),
-            detail: self.configuration.name().to_string(),
-            sections: vec![RunSection::grouped(STARTUP_TITLE, [binaries, examples]), self.configuration.section()],
+            detail: self.run.configuration.name().to_string(),
+            sections: vec![RunSection::grouped(STARTUP_TITLE, [binaries, examples]), self.run.configuration.section()],
         })
     }
 
     fn select(&mut self, choices: &[(String, String)]) -> anyhow::Result<()> {
-        let (mut startup, mut configuration) = (None, None);
-        for (section, choice) in choices {
-            if section.eq_ignore_ascii_case(STARTUP_TITLE) {
-                let found = self
-                    .programs()
-                    .all()
-                    .find(|(package, program)| Self::choice_id(package, program) == *choice || self.label(package, program).eq_ignore_ascii_case(choice) || program.name == *choice)
-                    .map(|(package, program)| Self::choice_id(package, program));
-                startup = Some(found.ok_or_else(|| anyhow::anyhow!("{} has no binary or example '{choice}'", self.folder.name))?);
-            } else if section.eq_ignore_ascii_case(Configuration::TITLE) {
-                configuration = Some(Configuration::named(choice)?);
-            } else {
-                return Err(unknown_section(section, &[STARTUP_TITLE, Configuration::TITLE]));
-            }
-        }
-        if let Some(startup) = startup {
-            self.startup = Some(startup);
-        }
-        if let Some(configuration) = configuration {
-            self.configuration = configuration;
-        }
+        self.run = self.run.choosing(choices, |choice| self.program_named(choice))?;
         Ok(())
     }
 
@@ -345,8 +326,38 @@ impl ProjectModel for RustProject {
             "target_dir": self.workspace.target_dir,
             "packages": packages,
             "startup": self.startup().map(|(package, program)| Self::choice_id(package, program)),
-            "configuration": self.configuration.name(),
+            "configuration": self.run.configuration.name(),
             "cargo": toolchain::find_cargo(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use code_code_core::plugin::ProjectModel as _;
+    use code_code_core::testing::Scratch;
+
+    use super::RustProject;
+
+    #[test]
+    fn a_package_added_to_the_workspace_is_seen_at_once() {
+        let scratch = Scratch::new("cargo-members");
+        let add_package = |name: &str| {
+            let dir = scratch.0.join("crates").join(name);
+            std::fs::create_dir_all(dir.join("src")).unwrap();
+            std::fs::write(dir.join("Cargo.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")).unwrap();
+            std::fs::write(dir.join("src").join("main.rs"), "fn main() {}\n").unwrap();
+            dir.join("Cargo.toml")
+        };
+        std::fs::write(scratch.0.join("Cargo.toml"), "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n").unwrap();
+        add_package("first");
+        let mut project = RustProject::open(&scratch.0).unwrap();
+        assert!(project.refresh(&[scratch.0.join("notes.txt")]).is_none());
+
+        let manifest = add_package("second");
+        let read_again = project.refresh(&[manifest]).unwrap();
+        project.take_refresh(read_again());
+        let names: Vec<&str> = project.workspace.packages.iter().map(|package| package.name.as_str()).collect();
+        assert_eq!(names, ["first", "second"]);
     }
 }

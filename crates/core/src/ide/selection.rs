@@ -2,11 +2,20 @@
 //! it, and what the window's Chat panel is asked to open with it. Everything that changes
 //! what shows goes through here.
 
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use super::entries::describe;
 use super::{Ide, ProjectRef, ResolvedWorkspace, ThreadBinding, WorkspaceKey, WorkspaceRequest};
 use crate::handle::WorkspaceHandle;
-use crate::runtime::Model;
+use crate::plugin::remote::{Connection, RemoteWorkspace};
+use crate::runtime::{self, Model};
 use crate::workspace::{Focus, Workspace};
+
+/// How long [`Ide::show_remote`] waits for the machine at most.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
+/// How often it looks whether the machine answered.
+const CONNECT_POLL: Duration = Duration::from_millis(20);
 
 /// One-shot handoff to the panel of the active owner. Open and Resume need workspace resolution.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,6 +251,24 @@ impl Ide {
         self.activate(ix)?;
         self.remember_selection(ix);
         Ok(())
+    }
+
+    /// Show the remote project whose original workspace is `workspace` and wait until it is
+    /// connected, so that its machine knows this window's editors.
+    pub async fn show_remote(ide: &Model<Ide>, workspace: &Rc<dyn RemoteWorkspace>) -> anyhow::Result<()> {
+        ide.update(|ide| {
+            let ix = ide.projects.iter().position(|project| project.remote().is_some_and(|remote| Rc::ptr_eq(remote, workspace)));
+            ide.show_original(ix.ok_or_else(|| anyhow::anyhow!("The project was closed"))?)
+        })?;
+        let deadline = Instant::now() + CONNECT_TIMEOUT;
+        while workspace.connection() == Connection::Connecting {
+            anyhow::ensure!(Instant::now() < deadline, "Still connecting to {}", workspace.location());
+            runtime::sleep(CONNECT_POLL).await;
+        }
+        match workspace.connection() {
+            Connection::Offline(reason) => anyhow::bail!("{reason}"),
+            Connection::Idle | Connection::Connecting | Connection::Online => Ok(()),
+        }
     }
 
     /// The thread shown with the project shown; `None` while it shows its original

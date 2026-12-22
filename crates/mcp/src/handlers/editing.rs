@@ -12,9 +12,7 @@ use serde_json::{Value, json};
 
 use super::{AGENTS, Target};
 use crate::ToolArgs;
-
-/// Lines `read_file` returns when the call does not say.
-const DEFAULT_LINE_COUNT: usize = 2000;
+use crate::tools::defaults;
 
 pub(super) async fn read_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = target.file(args)?;
@@ -33,7 +31,7 @@ pub(super) async fn read_file(target: &Target, args: &ToolArgs) -> anyhow::Resul
     let (text, unsaved) = workspace.read().file_text(&path)?;
     let lines: Vec<&str> = text.lines().collect();
     let start = args.count("start_line").unwrap_or(1).max(1);
-    let count = args.count("line_count").unwrap_or(DEFAULT_LINE_COUNT);
+    let count = args.count("line_count").unwrap_or(defaults::FILE_LINES);
     let shown: Vec<&str> = lines.iter().skip(start - 1).take(count).copied().collect();
     Ok(json!({
         "path": path,

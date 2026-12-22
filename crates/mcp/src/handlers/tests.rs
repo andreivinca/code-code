@@ -1,0 +1,340 @@
+//! Where calls go and what they may touch: projects of several machines, the workspace a
+//! thread's agent works in, and files outside it.
+
+use std::path::{Path, PathBuf};
+
+use code_code_chat::bindings::ThreadRecord;
+use code_code_core::Ide;
+use code_code_core::ide::{BindingState, ThreadBinding, ThreadCheckout, WorkspaceKey};
+use code_code_core::plugin::remote::AgentTools as _;
+use code_code_core::plugin::{Plugins, Provisioning};
+use code_code_core::runtime::{self, Model};
+use code_code_core::testing::{RemoteStub, Scratch, git};
+use serde_json::{Value, json};
+
+use loft_protocol::ChatRole;
+
+use super::{Asker, RemoteCalls, answer, call_tool};
+use crate::caller::{Origin, Threads};
+use crate::{Tool, ToolArgs, ToolId};
+
+/// Where `write_file` of `path`, naming no project, runs.
+fn write_file(ide: &Model<Ide>, path: &str) -> anyhow::Result<Value> {
+    let args = ToolArgs::new(json!({ "path": path, "text": "example" }));
+    runtime::block_on(call_tool(ide, None, ToolId::Server(Tool::WriteFile), &args, Asker::Free { home: None }, None))
+}
+
+#[test]
+fn a_path_in_projects_of_several_machines_needs_the_call_to_say_which() {
+    let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+    let projects = vec![RemoteStub::project("alpha", "/src/project"), RemoteStub::project("beta", "/src/project"), RemoteStub::project("beta", "/src/beta-only")];
+    ide.update(|ide| ide.add_remote_projects("sample", projects)).unwrap();
+    assert_eq!(ide.read().active(), Some(0));
+    let ambiguous = write_file(&ide, "/src/project/main.rs").unwrap_err().to_string();
+    assert!(ambiguous.contains("alpha") && ambiguous.contains("beta"), "{ambiguous}");
+    assert_eq!(write_file(&ide, "/src/beta-only/main.rs").unwrap(), json!({ "ran_on": "beta" }));
+    ide.update(|ide| ide.move_project(2, 0));
+    assert!(write_file(&ide, "/src/project/main.rs").is_err());
+    assert_eq!(write_file(&ide, "/src/beta-only/main.rs").unwrap(), json!({ "ran_on": "beta" }));
+}
+
+#[test]
+fn a_call_from_a_projects_folder_acts_on_that_project() {
+    let scratch = Scratch::new("caller");
+    let (chat, shown) = (scratch.0.join("chat"), scratch.0.join("shown"));
+    std::fs::create_dir_all(chat.join("src")).unwrap();
+    std::fs::create_dir_all(&shown).unwrap();
+    let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+    let chat = ide.update(|ide| ide.add_project(chat)).unwrap().index;
+    let shown = ide.update(|ide| ide.open_project(shown)).unwrap().index;
+    let (chat, shown) = (ide.read().projects()[chat].path().to_path_buf(), ide.read().projects()[shown].path().to_path_buf());
+    let threads = Threads::kept(Vec::new());
+    let status_of = |args: Value, folder: &PathBuf| {
+        let origin = Origin { thread: None, folder: Some(folder.clone()) };
+        runtime::block_on(answer(&ide, None, &threads, ToolId::Server(Tool::GetStatus), ToolArgs::new(args), &origin)).map(|status| PathBuf::from(status["project"].as_str().unwrap()))
+    };
+    let in_chat = chat.join("src");
+    assert_eq!(status_of(json!({}), &in_chat).unwrap(), chat);
+    assert!(status_of(json!({ "project": "@lead" }), &in_chat).unwrap_err().to_string().contains("The Lead is a chat"));
+    assert_eq!(status_of(json!({ "path": "/elsewhere/file.rs" }), &in_chat).unwrap(), shown);
+    assert_eq!(status_of(json!({}), &scratch.0).unwrap(), shown);
+}
+
+/// The project `app` of a Git repository, open beside the project shown, and the agent
+/// of its thread `t1`, which works in a worktree of its own.
+struct WorktreeAgent {
+    ide: Model<Ide>,
+    threads: Threads,
+    origin: Origin,
+    /// The original project's folder.
+    app: PathBuf,
+    /// The project shown, which the thread's agent never acts on unless it names it.
+    shown: PathBuf,
+    /// The project's folder in the thread's worktree.
+    mine: PathBuf,
+    _scratch: Scratch,
+}
+
+impl WorktreeAgent {
+    fn new() -> Self {
+        let scratch = Scratch::new("thread-calls");
+        let (repo, shown) = (scratch.0.join("repo"), scratch.0.join("shown"));
+        std::fs::create_dir_all(repo.join("app")).unwrap();
+        std::fs::create_dir_all(&shown).unwrap();
+        std::fs::write(repo.join("app").join("lib.rs"), "original\n").unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["config", "core.autocrlf", "false"]);
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "first"]);
+        let worktree = scratch.0.join("worktrees").join("cedar");
+        git(&repo, &["worktree", "add", "-q", "-b", "code-code/cedar", worktree.to_str().unwrap()]);
+        let worktree = code_code_core::paths::canonical(&worktree).unwrap();
+
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let app = ide.update(|ide| ide.add_project(repo.join("app"))).unwrap().index;
+        let app = ide.read().projects()[app].path().to_path_buf();
+        let shown = ide.update(|ide| ide.open_project(shown)).unwrap().index;
+        let shown = ide.read().projects()[shown].path().to_path_buf();
+
+        let checkout = ThreadCheckout { name: "cedar".into(), worktree: worktree.clone(), branch: "code-code/cedar".into(), base_branch: "main".into(), base_oid: String::new() };
+        let binding = ThreadBinding {
+            thread: "t1".into(),
+            project: app.clone(),
+            kind: "folder".into(),
+            choice: "worktree".into(),
+            provisioning: Provisioning::MappedCheckout,
+            settings: None,
+            label: None,
+            cwd: worktree.join("app"),
+            checkout: Some(checkout),
+            state: BindingState::Ready,
+            revision: 1,
+        };
+        let threads = Threads::kept(vec![ThreadRecord { thread: "t1".into(), role: Some(ChatRole::Project), cwd: worktree.join("app"), binding: Some(binding) }]);
+        let origin = Origin { thread: Some("t1".into()), folder: Some(worktree.join("app")) };
+        Self { ide, threads, origin, app, shown, mine: worktree.join("app"), _scratch: scratch }
+    }
+
+    /// A call of `tool` with `args` by the thread's agent.
+    fn call(&self, tool: Tool, args: Value) -> anyhow::Result<Value> {
+        runtime::block_on(answer(&self.ide, None, &self.threads, ToolId::Server(tool), ToolArgs::new(args), &self.origin))
+    }
+
+    /// A call of `tool` with `args` by a client of no thread.
+    fn call_as_another(&self, tool: Tool, args: Value) -> anyhow::Result<Value> {
+        runtime::block_on(call_tool(&self.ide, None, ToolId::Server(tool), &ToolArgs::new(args), Asker::Free { home: None }, None))
+    }
+
+    /// The files of `folder`, by name.
+    fn listing(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+}
+
+#[test]
+fn a_threads_agent_works_in_its_own_worktree_while_another_project_shows() {
+    let agent = WorktreeAgent::new();
+    let shown_before = agent.ide.read().current().unwrap().id();
+    let status = agent.call(Tool::GetStatus, json!({})).unwrap();
+    assert!(code_code_core::paths::same_path(Path::new(status["project"].as_str().unwrap()), &agent.mine), "{status}");
+    let mine = agent.mine.join("lib.rs");
+    agent.call(Tool::WriteFile, json!({ "path": mine, "text": "the thread's\n" })).unwrap();
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "the thread's\n");
+    let theirs = agent.call(Tool::WriteFile, json!({ "path": agent.app.join("lib.rs"), "text": "not the thread's\n" })).unwrap_err();
+    assert!(format!("{theirs:#}").contains("not in the worktree"), "{theirs:#}");
+    assert_eq!(std::fs::read_to_string(agent.app.join("lib.rs")).unwrap(), "original\n");
+
+    assert_eq!(agent.ide.read().current().unwrap().id(), shown_before);
+    assert_eq!(agent.ide.read().projects().len(), 2);
+    let explicit = agent.call(Tool::GetStatus, json!({ "project": agent.shown })).unwrap();
+    assert_eq!(Path::new(explicit["project"].as_str().unwrap()), agent.shown);
+}
+
+#[test]
+fn a_remote_thread_call_writes_only_in_its_bound_workspace() {
+    let agent = WorktreeAgent::new();
+    let tools = RemoteCalls::new(&agent.ide, Vec::new());
+    let record = runtime::block_on(agent.threads.of(&agent.origin)).unwrap().unwrap();
+    let binding = record.binding.unwrap();
+    let write = |args| runtime::block_on(tools.call_in_thread(binding.clone(), Tool::WriteFile.name().into(), args));
+    let mine = agent.mine.join("lib.rs");
+    write(json!({ "project": agent.app, "path": mine, "text": "remote" })).unwrap();
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "remote");
+    assert_eq!(std::fs::read_to_string(agent.app.join("lib.rs")).unwrap(), "original\n");
+    let other = agent.shown.join("other.rs");
+    let refused = write(json!({ "project": agent.shown, "path": other, "text": "wrong" })).unwrap_err();
+    assert!(refused.contains("another project"), "{refused}");
+    let refused = write(json!({ "machine": "other", "path": other, "text": "wrong" })).unwrap_err();
+    assert!(refused.contains("cannot name a machine"), "{refused}");
+    assert!(!other.exists());
+}
+
+#[test]
+fn exporting_a_view_checks_the_destination_before_reading_the_grid() {
+    let agent = WorktreeAgent::new();
+    let args = json!({ "project": agent.app, "path": agent.app.join("rows.csv"), "format": "csv", "view": "rows" });
+    let binding = runtime::block_on(agent.threads.of(&agent.origin)).unwrap().unwrap().binding;
+    let args = ToolArgs::new(args);
+    let route = runtime::block_on(super::Route::of(&agent.ide, &ToolId::Server(Tool::ExportView), &args, Asker::of(binding, None))).unwrap();
+    let super::Route::Here(target) = route else {
+        panic!("the view must be read here");
+    };
+    let refused = runtime::block_on(super::views::export_view(&target, &args)).unwrap_err();
+    assert!(refused.to_string().contains("not in the worktree"), "{refused:#}");
+}
+
+#[test]
+fn a_thread_whose_project_closed_acts_on_no_other() {
+    let agent = WorktreeAgent::new();
+    agent.call(Tool::GetStatus, json!({})).unwrap();
+    agent.ide.update(|ide| ide.close_local_project(0, false)).unwrap();
+    for tool in [Tool::GetStatus, Tool::Build, Tool::Stop, Tool::ReadFile] {
+        let refused = agent.call(tool, json!({ "path": agent.mine.join("lib.rs") })).unwrap_err();
+        assert!(format!("{refused:#}").contains("which is not open in code-code"), "{}: {refused:#}", tool.name());
+    }
+    let shown = agent.call_as_another(Tool::GetStatus, json!({})).unwrap();
+    assert_eq!(Path::new(shown["project"].as_str().unwrap()), agent.shown);
+    assert_eq!(shown["status"], json!("Ready"));
+}
+
+#[test]
+fn image_reads_preserve_binary_bytes_and_respect_the_threads_worktree() {
+    let agent = WorktreeAgent::new();
+    let mine = agent.mine.join("icon.PNG");
+    std::fs::write(&mine, [0x89, 0x50, 0x4e, 0x47, 0, 0xff]).unwrap();
+    let read = |path| agent.call(Tool::ReadFile, json!({ "path": path, "image": true }));
+    assert_eq!(read(mine.clone()).unwrap()["image_base64"], "iVBORwD/");
+    assert!(read(agent.mine.join("lib.rs")).is_err());
+    let refused = read(agent.app.join("icon.png")).unwrap_err();
+    assert!(format!("{refused:#}").contains("not in the worktree"), "{refused:#}");
+    std::fs::File::create(&mine).unwrap().set_len(16 * 1024 * 1024 + 1).unwrap();
+    assert!(read(mine).unwrap_err().to_string().contains("16 MiB"));
+}
+
+#[test]
+fn a_threads_unsaved_change_is_what_its_project_reads_and_nothing_else_changes() {
+    let agent = WorktreeAgent::new();
+    let mine = agent.mine.join("lib.rs");
+    agent.call(Tool::WriteFile, json!({ "path": mine, "text": "edited", "save": false })).unwrap();
+    let qualified = agent.call(Tool::ReadFile, json!({ "project": agent.app, "path": mine })).unwrap();
+    let unqualified = agent.call(Tool::ReadFile, json!({ "path": mine })).unwrap();
+    assert_eq!((&qualified["text"], &qualified["unsaved"]), (&json!("edited"), &json!(true)));
+    assert_eq!(qualified, unqualified);
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "original\n");
+    assert_eq!(std::fs::read_to_string(agent.app.join("lib.rs")).unwrap(), "original\n");
+
+    let status = agent.call(Tool::GetStatus, json!({ "project": agent.mine })).unwrap();
+    assert_eq!(status["open_files"], json!([{ "path": mine, "unsaved": true }]));
+    let original = agent.ide.update(|ide| ide.loaded_workspace(0)).unwrap().read().id();
+    assert_eq!(agent.ide.read().owner_of(original), Some((0, WorkspaceKey::Original)));
+    let original = agent.call_as_another(Tool::GetStatus, json!({ "project": agent.app })).unwrap();
+    assert_eq!(original["open_files"], json!([]));
+    let shown = agent.call_as_another(Tool::GetStatus, json!({ "project": agent.shown })).unwrap();
+    assert_eq!(shown["open_files"], json!([]));
+    assert_eq!(agent.ide.read().selected_thread(), None);
+}
+
+#[test]
+fn copying_or_moving_out_of_a_threads_worktree_is_refused_before_anything_changes() {
+    let agent = WorktreeAgent::new();
+    let mine = agent.mine.join("lib.rs");
+    let (theirs, ours) = (WorktreeAgent::listing(&agent.app), WorktreeAgent::listing(&agent.mine));
+    for tool in [Tool::CopyFile, Tool::Move] {
+        let refused = agent.call(tool, json!({ "project": agent.app, "path": mine, "to_folder": agent.app })).unwrap_err();
+        assert!(format!("{refused:#}").contains("not in the worktree"), "{}: {refused:#}", tool.name());
+    }
+    #[cfg(unix)]
+    {
+        let escape = agent.mine.join("escape");
+        std::os::unix::fs::symlink(&agent.app, &escape).unwrap();
+        let refused = agent.call(Tool::CopyFile, json!({ "path": mine, "to_folder": escape })).unwrap_err();
+        assert!(format!("{refused:#}").contains("not in the worktree"), "{refused:#}");
+        std::fs::remove_file(&escape).unwrap();
+    }
+    let climbing = format!("{}/../../../repo/app", agent.mine.display());
+    assert!(agent.call(Tool::CopyFile, json!({ "path": mine, "to_folder": climbing })).is_err());
+    assert_eq!((WorktreeAgent::listing(&agent.app), WorktreeAgent::listing(&agent.mine)), (theirs, ours));
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "original\n");
+}
+
+#[test]
+fn opening_a_file_of_a_threads_worktree_shows_its_project_with_the_thread() {
+    let agent = WorktreeAgent::new();
+    let mine = agent.mine.join("lib.rs");
+    agent.call(Tool::WriteFile, json!({ "path": mine, "text": "edited", "save": false })).unwrap();
+    assert_eq!((agent.ide.read().active(), agent.ide.read().selected_thread()), (Some(1), None));
+    let opened = agent.call(Tool::OpenFile, json!({ "path": mine })).unwrap();
+    assert_eq!(opened["project"], json!("app"));
+    assert_eq!((agent.ide.read().active(), agent.ide.read().selected_thread()), (Some(0), Some("t1")));
+    let status = agent.call(Tool::GetStatus, json!({})).unwrap();
+    assert_eq!(status["active_file"], json!(mine));
+}
+
+#[test]
+fn a_threads_wait_hears_of_its_own_workspace_only() {
+    let agent = WorktreeAgent::new();
+    let (mine, theirs) = (agent.mine.join("lib.rs"), agent.app.join("lib.rs"));
+    agent.call_as_another(Tool::GetStatus, json!({ "project": agent.app })).unwrap();
+    let next = agent.call(Tool::WaitForEvents, json!({ "timeout_seconds": 1 })).unwrap()["next"].clone();
+    agent.call_as_another(Tool::WriteFile, json!({ "path": theirs, "text": "theirs", "save": false })).unwrap();
+    agent.call(Tool::WriteFile, json!({ "path": mine, "text": "mine", "save": false })).unwrap();
+    let edited = |events: &Value| -> Vec<PathBuf> { events["events"].as_array().unwrap().iter().filter_map(|event| event["path"].as_str()).map(PathBuf::from).collect() };
+    let heard = agent.call(Tool::WaitForEvents, json!({ "since": next, "events": ["file_edited"], "timeout_seconds": 5 })).unwrap();
+    assert_eq!(edited(&heard), vec![mine.clone()], "{heard}");
+    assert_eq!(heard["closed"], json!(false));
+    let heard = agent.call_as_another(Tool::WaitForEvents, json!({ "project": agent.app, "since": next, "events": ["file_edited"], "timeout_seconds": 5 })).unwrap();
+    assert_eq!(edited(&heard), vec![theirs], "{heard}");
+}
+
+#[test]
+fn a_wait_distinguishes_two_plugin_instances_at_the_same_path() {
+    use code_code_core::plugin::fixture::{self, NotebookPlugin};
+
+    let scratch = Scratch::new("notebook-events");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let dir = code_code_core::paths::canonical(&scratch.0).unwrap();
+    std::fs::write(dir.join(fixture::MARKER), "").unwrap();
+    let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
+    ide.update(|ide| ide.open_project(dir.clone())).unwrap();
+    let tools = RemoteCalls::new(&ide, Vec::new());
+    let call = |thread: &str, tool: Tool, args| {
+        let binding = ThreadBinding {
+            thread: thread.into(),
+            project: dir.clone(),
+            kind: fixture::KIND.into(),
+            choice: fixture::SCRATCH.into(),
+            provisioning: Provisioning::NewInstance,
+            settings: None,
+            label: None,
+            cwd: dir.clone(),
+            checkout: None,
+            state: BindingState::Ready,
+            revision: 1,
+        };
+        runtime::block_on(tools.call_in_thread(binding, tool.name().into(), args)).unwrap()
+    };
+    let file = dir.join("note.txt");
+    std::fs::write(&file, "original").unwrap();
+    let since = ide.read().activity().read().next_seq();
+    for thread in ["a", "b"] {
+        call(thread, Tool::WriteFile, json!({ "path": file, "text": thread, "save": false }));
+    }
+    let wait = json!({ "since": since, "events": ["file_edited"], "timeout_seconds": 2 });
+    let a = call("a", Tool::WaitForEvents, wait.clone());
+    let b = call("b", Tool::WaitForEvents, wait);
+    assert_eq!(a["events"].as_array().unwrap().len(), 1, "{a}");
+    assert_eq!(b["events"].as_array().unwrap().len(), 1, "{b}");
+    assert_ne!(a["events"], b["events"]);
+}
+
+#[test]
+fn opening_a_file_from_another_thread_also_routes_its_chat() {
+    let agent = WorktreeAgent::new();
+    agent.ide.update(|ide| ide.show_chat(Some(0), Some("t2".into()))).unwrap();
+    assert_eq!(agent.ide.update(Ide::take_chat_selection), Some(code_code_core::ide::ChatSelection::Open("t2".into())));
+    agent.call(Tool::OpenFile, json!({"path":agent.mine.join("lib.rs")})).unwrap();
+    assert_eq!(agent.ide.read().selected_thread(), Some("t1"));
+    assert_eq!(agent.ide.update(Ide::take_chat_selection), Some(code_code_core::ide::ChatSelection::Reveal("t1".into())));
+}

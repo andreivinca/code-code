@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::{Target, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
+use crate::tools::defaults;
 
 /// Wait until something happens in the workspace a call acts in (or has, since `since`),
 /// or it closes, and report it; for [`LEAD`](super::target::LEAD), what happens in no
@@ -39,7 +40,7 @@ pub(super) async fn wait_for_events(ide: &Model<Ide>, target: &Target, args: &To
     };
     let closed = || watched.is_some_and(|watched| ide.read().owner_of(watched).is_none());
     let mut events = Vec::new();
-    wait_until(timeout(args, 60), || {
+    wait_until(timeout(args, defaults::EVENTS_TIMEOUT), || {
         events = matching();
         !events.is_empty() || closed()
     })

@@ -153,6 +153,56 @@ impl Configuration {
     }
 }
 
+/// What F5 starts in a project of programs built in a [`Configuration`]: what its run menu
+/// has chosen, kept with the project.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProgramChoice {
+    /// The program the user chose, by its choice id; it may since have gone.
+    pub startup: Option<String>,
+    pub configuration: Configuration,
+}
+
+impl Default for ProgramChoice {
+    fn default() -> Self {
+        Self { startup: None, configuration: Configuration::Debug }
+    }
+}
+
+impl ProgramChoice {
+    /// What the chosen program is saved under.
+    const KEY: &'static str = "startup";
+
+    /// What was saved with the project; the configuration stays as it is when none was.
+    pub fn restore(&mut self, saved: &Settings) {
+        self.startup = saved_text(saved, Self::KEY).map(str::to_string);
+        if let Some(configuration) = Configuration::restore(saved) {
+            self.configuration = configuration;
+        }
+    }
+
+    /// Save it with the project.
+    pub fn save(&self, settings: &mut Settings) {
+        save_text(settings, Self::KEY, self.startup.as_deref());
+        self.configuration.save(settings);
+    }
+
+    /// It with `choices` of the run menu made, all or none ([`super::ProjectModel::select`]);
+    /// `program` finds the choice id of the program a choice names.
+    pub fn choosing(&self, choices: &[(String, String)], program: impl Fn(&str) -> anyhow::Result<String>) -> anyhow::Result<Self> {
+        let mut chosen = self.clone();
+        for (section, choice) in choices {
+            if section.eq_ignore_ascii_case(STARTUP_TITLE) {
+                chosen.startup = Some(program(choice)?);
+            } else if section.eq_ignore_ascii_case(Configuration::TITLE) {
+                chosen.configuration = Configuration::named(choice)?;
+            } else {
+                return Err(unknown_section(section, &[STARTUP_TITLE, Configuration::TITLE]));
+            }
+        }
+        Ok(chosen)
+    }
+}
+
 /// What a build covers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BuildScope {
@@ -245,4 +295,33 @@ pub struct Diagnostic {
     pub is_error: bool,
     pub code: String,
     pub message: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `run` with `choices` made, in a project whose one program is `app`.
+    fn choosing(run: &ProgramChoice, choices: &[(&str, &str)]) -> anyhow::Result<ProgramChoice> {
+        let choices: Vec<_> = choices.iter().map(|(section, choice)| (section.to_string(), choice.to_string())).collect();
+        run.choosing(&choices, |name| {
+            anyhow::ensure!(name == "app", "no program '{name}'");
+            Ok("app/app".to_string())
+        })
+    }
+
+    #[test]
+    fn a_programs_choices_are_made_all_or_none_and_saved() {
+        let run = ProgramChoice::default();
+        let release = choosing(&run, &[("startup", "app"), ("Configuration", "release")]).unwrap();
+        assert_eq!(release, ProgramChoice { startup: Some("app/app".into()), configuration: Configuration::Release });
+        assert!(choosing(&run, &[("Configuration", "Release"), ("Startup", "other")]).is_err());
+        assert!(choosing(&run, &[("Profile", "x")]).unwrap_err().to_string().contains("have: Startup, Configuration"));
+
+        let mut settings = Settings::new();
+        release.save(&mut settings);
+        let mut restored = ProgramChoice::default();
+        restored.restore(&settings);
+        assert_eq!(restored, release);
+    }
 }

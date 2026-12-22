@@ -169,15 +169,16 @@ fn alter_column(dialect: Dialect, table: &ObjectName, from: &ColumnDesign, to: &
                 statements.push(format!("ALTER TABLE {qualified} ALTER COLUMN {name} {change}"));
             }
         }
+        // SQL Server changes no column's type while the column has a default: the old one goes first.
         Dialect::SqlServer => {
+            if from.default != to.default {
+                statements.push(drop_default(table, &to.name));
+            }
             if from.data_type != to.data_type || from.nullable != to.nullable {
                 statements.push(format!("ALTER TABLE {qualified} ALTER COLUMN {name} {} {}", to.data_type, null_or_not(to.nullable)));
             }
-            if from.default != to.default {
-                statements.push(drop_default(table, &to.name));
-                if let Some(default) = &to.default {
-                    statements.push(format!("ALTER TABLE {qualified} ADD DEFAULT {default} FOR {name}"));
-                }
+            if let Some(default) = to.default.as_ref().filter(|_| from.default != to.default) {
+                statements.push(format!("ALTER TABLE {qualified} ADD DEFAULT {default} FOR {name}"));
             }
         }
     }
@@ -288,6 +289,16 @@ mod tests {
         let sql_server = statements(Dialect::SqlServer, &table, &grid).unwrap();
         assert_eq!(sql_server[0], "EXEC sp_rename N'[public].[items].[owner]', N'owner_id', N'COLUMN'");
         assert_eq!(sql_server[1], "ALTER TABLE [public].[items] ALTER COLUMN [owner_id] integer NOT NULL");
+    }
+
+    #[test]
+    fn sql_server_drops_the_old_default_before_the_type_changes() {
+        let column = |data_type: &str, default: &str| ColumnDesign { name: "owner".into(), data_type: data_type.into(), nullable: true, default: Some(default.into()) };
+        let changes = alter_column(Dialect::SqlServer, &ObjectName::new("dbo", "items"), &column("int", "0"), &column("nvarchar(20)", "N'none'"));
+        assert_eq!(changes.len(), 3);
+        assert!(changes[0].contains("DROP CONSTRAINT"), "{}", changes[0]);
+        assert_eq!(changes[1], "ALTER TABLE [dbo].[items] ALTER COLUMN [owner] nvarchar(20) NULL");
+        assert_eq!(changes[2], "ALTER TABLE [dbo].[items] ADD DEFAULT N'none' FOR [owner]");
     }
 
     #[test]

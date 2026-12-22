@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::{POLL, Target, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
+use crate::tools::defaults;
 
 pub(super) fn get_build_errors(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
@@ -21,7 +22,8 @@ pub(super) async fn build(target: &Target, args: &ToolArgs) -> anyhow::Result<Va
         Some(target) if target.eq_ignore_ascii_case("startup") => BuildScope::Startup,
         _ => BuildScope::All,
     };
-    workspace.update(|w| w.build(scope, args.flag("rebuild", false)))?;
+    let rebuild = args.boolean("rebuild", false)?;
+    workspace.update(|w| w.build(scope, rebuild))?;
     after_build(workspace, args).await
 }
 
@@ -39,9 +41,9 @@ pub(super) async fn restart(target: &Target, args: &ToolArgs) -> anyhow::Result<
 async fn start_apps(restart: bool, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
     let options = args.run_options()?;
+    let debug = args.boolean("debug", false)?;
     workspace.update(|w| {
         w.select_run_options(&options)?;
-        let debug = args.flag("debug", false);
         let result = if restart {
             w.restart_with(debug)
         } else {
@@ -91,10 +93,10 @@ pub(super) fn plugin_tool(kind: &str, name: &str, target: &Target, args: &ToolAr
 /// Report a build that was just started, after it ends unless the call says not to wait.
 /// The first look comes one [`POLL`] after the build started, and that wait is part of the timeout.
 async fn after_build(workspace: Model<Workspace>, args: &ToolArgs) -> anyhow::Result<Value> {
-    if !args.flag("wait", true) {
+    if !args.boolean("wait", true)? {
         return Ok(reports::status_json(&workspace.read()));
     }
-    let timeout = timeout(args, 600);
+    let timeout = timeout(args, defaults::BUILD_TIMEOUT);
     runtime::sleep(POLL).await;
     let built = wait_until(timeout.saturating_sub(POLL), || workspace.read().run_state() != RunState::Building).await;
     anyhow::ensure!(built, "Still building after {}s; check again with get_build_errors", timeout.as_secs());
@@ -102,8 +104,8 @@ async fn after_build(workspace: Model<Workspace>, args: &ToolArgs) -> anyhow::Re
 }
 
 /// The build report, listing the diagnostics the call asks for: those of its
-/// `severity` (default all), `max_diagnostics` of them at most (default 200).
+/// `severity` (default all), `max_diagnostics` of them at most.
 fn build_report(workspace: &Workspace, args: &ToolArgs) -> anyhow::Result<Value> {
     let severity = reports::Severity::named(args.text("severity").unwrap_or("all"))?;
-    Ok(reports::build_json(workspace, severity, args.count("max_diagnostics").unwrap_or(200)))
+    Ok(reports::build_json(workspace, severity, args.count("max_diagnostics").unwrap_or(defaults::BUILD_DIAGNOSTICS)))
 }

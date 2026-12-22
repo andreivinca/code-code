@@ -45,7 +45,7 @@ pub struct PluginWork {
 }
 
 /// How a change of an edited grid is asked for.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum GridEdit {
     /// Set a cell; `None` is no value.
     SetCell { row: usize, column: usize, value: Option<String> },

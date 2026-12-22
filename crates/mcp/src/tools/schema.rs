@@ -2,11 +2,13 @@
 
 use serde_json::{Value, json};
 
+use super::defaults;
+
 /// The `project` argument most tools take.
 pub(super) fn project() -> Value {
     json!({
         "type": "string",
-        "description": "Project name, git branch or canonical project path returned by open_project/list_projects. Windows paths accept either slash style, case differences, trailing separators and dot segments. Defaults to the project shown in the IDE. \"@lead\" is this machine's Lead, the chat of the left panel (in no project, its agents in the home folder) where the agents leading the work here run, for the chat tools and wait_for_events."
+        "description": "Project name, git branch or canonical project path returned by open_project/list_projects. Windows paths accept either slash style, case differences, trailing separators and dot segments. Defaults to the project whose chat you work for, else the project shown in the IDE. \"@lead\" is this machine's Lead, the chat of the left panel (in no project, its agents in the home folder) where the agents leading the work here run, for the chat tools and wait_for_events."
     })
 }
 
@@ -94,7 +96,7 @@ pub(super) fn severity() -> Value {
 
 /// The `max_diagnostics` argument of the tools that answer with the build report.
 pub(super) fn max_diagnostics() -> Value {
-    json!({ "type": "integer", "minimum": 1, "description": "Diagnostics to list at most, errors first (default 200); `truncated` says whether some were left out.", "default": 200 })
+    json!({ "type": "integer", "minimum": 1, "description": format!("Diagnostics to list at most, errors first (default {}); `truncated` says whether some were left out.", defaults::BUILD_DIAGNOSTICS), "default": defaults::BUILD_DIAGNOSTICS })
 }
 
 /// The `severity` argument of the tool that answers with the language server's diagnostics.
@@ -104,7 +106,7 @@ pub(super) fn live_severity() -> Value {
 
 /// The `max_diagnostics` argument of the tool that answers with the language server's diagnostics.
 pub(super) fn max_live_diagnostics() -> Value {
-    json!({ "type": "integer", "minimum": 1, "description": "Diagnostics to list at most, the worst first (default 100); `truncated` says whether some were left out.", "default": 100 })
+    json!({ "type": "integer", "minimum": 1, "description": format!("Diagnostics to list at most, the worst first (default {}); `truncated` says whether some were left out.", defaults::LIVE_DIAGNOSTICS), "default": defaults::LIVE_DIAGNOSTICS })
 }
 
 /// The `frame` argument of the debugging tools.

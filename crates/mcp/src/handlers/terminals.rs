@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::Target;
 use crate::reports;
 use crate::ToolArgs;
+use crate::tools::defaults;
 
 /// How a call names a tab: nothing (the tab shown), a terminal's index, or a tab's id or title.
 fn selector(which: Option<&Value>) -> anyhow::Result<TabSelector<'_>> {
@@ -36,7 +37,7 @@ fn terminal(workspace: &Workspace, args: &ToolArgs) -> anyhow::Result<PanelTab> 
 pub(super) fn get_terminal_output(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
     let tail = match args.value("tail_lines") {
-        None => 200,
+        None => defaults::TERMINAL_LINES,
         Some(_) => args.count("tail_lines").ok_or_else(|| anyhow::anyhow!("tail_lines must be a non-negative integer"))?,
     };
     let workspace = workspace.read();
