@@ -183,10 +183,10 @@ pub struct SwitchRow<T> {
     pub key: String,
 }
 
-/// The phone's button of the active threads, whose `dots` it shows, standing alone: it
-/// opens their drawer.
-pub fn drawer_button(dots: &[DotState], p: &Palette) -> Button {
-    opens_drawer(SwitchLook::of(p).dots("active-threads", dots, false, 1, p))
+/// The phone's button of the active threads, whose `dots` it shows, more of them `loading`,
+/// standing alone: it opens their drawer.
+pub fn drawer_button(dots: &[DotState], loading: bool, p: &Palette) -> Button {
+    opens_drawer(SwitchLook::of(p).dots("active-threads", dots, loading, 1, p))
 }
 
 fn opens_drawer(button: Button) -> Button {

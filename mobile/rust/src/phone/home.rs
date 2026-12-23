@@ -73,6 +73,8 @@ pub(super) struct HomeScreen {
     agents: Entity<AgentWatch>,
     /// How the active threads of all the machines stand, in the drawer's order.
     dots: Vec<DotState>,
+    /// Whether machines have yet to say which threads they have, besides those that stay away.
+    dots_loading: bool,
     /// Where the list is scrolled to, kept while other screens are above it.
     scroll: ScrollHandle,
 }
@@ -129,7 +131,7 @@ impl HomeScreen {
         })
         .detach();
         cx.observe(&agents, |_, _, cx| cx.notify()).detach();
-        Self { fleet, root, collapsed: HashSet::new(), error: None, connecting: None, visible: false, agents, dots: Vec::new(), scroll: ScrollHandle::new() }
+        Self { fleet, root, collapsed: HashSet::new(), error: None, connecting: None, visible: false, agents, dots: Vec::new(), dots_loading: false, scroll: ScrollHandle::new() }
     }
 
     /// Whether it lists `machine` alone.
@@ -137,10 +139,12 @@ impl HomeScreen {
         self.root.as_ref() == Some(machine)
     }
 
-    /// Show `dots`, those of the active threads of all the machines, in the header.
-    pub(super) fn set_thread_dots(&mut self, dots: Vec<DotState>, cx: &mut Context<Self>) {
-        if self.dots != dots {
+    /// Show `dots`, those of the active threads of all the machines, in the header, more of
+    /// them `loading`.
+    pub(super) fn set_thread_dots(&mut self, dots: Vec<DotState>, loading: bool, cx: &mut Context<Self>) {
+        if self.dots != dots || self.dots_loading != loading {
             self.dots = dots;
+            self.dots_loading = loading;
             cx.notify();
         }
     }
@@ -243,10 +247,10 @@ impl HomeScreen {
     }
 
     /// The dots of the active threads of all the machines, which open their drawer; `None`
-    /// while there are none.
+    /// while there are none and none are loading.
     fn threads_button(&self, cx: &App) -> Option<AnyElement> {
         let drawn_as_in_chat = agent_chat_ui::theme::Palette::of(cx);
-        (!self.dots.is_empty()).then(|| with_rem_size(CHAT_REM_SIZE, drawer_button(&self.dots, &drawn_as_in_chat)).into_any_element())
+        (self.dots_loading || !self.dots.is_empty()).then(|| with_rem_size(CHAT_REM_SIZE, drawer_button(&self.dots, self.dots_loading, &drawn_as_in_chat)).into_any_element())
     }
 
     /// `machine`'s band: the computer it is, a green dot while online, its name

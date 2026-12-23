@@ -296,6 +296,11 @@ impl Machine {
         self.kinds.iter().find(|known| known.kind == kind).map(|known| known.capabilities).unwrap_or_default()
     }
 
+    /// Whether it could not be reached even when tried again: it may be off for long.
+    pub fn stays_away(&self) -> bool {
+        self.failures > 1
+    }
+
     /// Where chats find the agents' host of this machine: through whichever
     /// connection is up when they open.
     pub fn place(&self) -> Where {

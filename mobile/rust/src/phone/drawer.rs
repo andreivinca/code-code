@@ -181,7 +181,8 @@ impl Phone {
         }
         if let Some(home) = &home {
             let dots = active.iter().map(|row| row.thread.state).collect();
-            home.update(cx, |home, cx| home.set_thread_dots(dots, cx));
+            let loading = self.agents.read(cx).loading(cx).any(|machine| !machine.stays_away());
+            home.update(cx, |home, cx| home.set_thread_dots(dots, loading, cx));
         }
         if !listed {
             return;

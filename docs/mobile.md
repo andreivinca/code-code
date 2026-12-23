@@ -152,7 +152,8 @@ thread on screen stays as it was opened. The current
 thread comes first. The header shows up to six dots and counts the rest
 as +N. While the conversation's machine is being reached, the button stays, with a
 spinner in place of that machine's dots, and the drawer starts with a loading row
-for each machine being reached. Tap the dots to open the drawer. In the flat list the first rows
+for each machine being reached. The button of Projects does so for all the machines, except
+one that was not reached when tried again. Tap the dots to open the drawer. In the flat list the first rows
 match the dots from left to right, followed by the threads counted in +N.
 The + button starts a conversation in the current project or Lead chat.
 

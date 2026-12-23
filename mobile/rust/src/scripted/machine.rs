@@ -119,6 +119,9 @@ struct State {
     /// code-code from before them.
     #[cfg(test)]
     omit_versions: bool,
+    /// Whether it is off: nobody reaches it.
+    #[cfg(test)]
+    off: bool,
     /// Whether `list_files` knows no row by its id, as a code-code from before
     /// it took one.
     #[cfg(test)]
@@ -163,6 +166,8 @@ impl ScriptedMachine {
             server: Server::default(),
             #[cfg(test)]
             omit_versions: false,
+            #[cfg(test)]
+            off: false,
             #[cfg(test)]
             ignore_row_ids: false,
         };
@@ -222,6 +227,15 @@ impl ScriptedMachine {
         state.connections.abort_all();
         state.watchers.clear();
         state.machine_watchers.clear();
+    }
+
+    /// The machine is turned off, ending every connection to it, or on again.
+    #[cfg(test)]
+    pub fn set_off(&self, off: bool) {
+        self.inner.lock().off = off;
+        if off {
+            self.hang_up();
+        }
     }
 
     /// The machine doesn't know the phone's key: it lets the phone in once
@@ -322,6 +336,8 @@ impl ScriptedMachine {
     /// another key, before any password goes to it.
     fn sign_in(&self, pinned: Option<String>, given: Option<&str>) -> Result<()> {
         let mut state = self.inner.lock();
+        #[cfg(test)]
+        anyhow::ensure!(!state.off, "No route to host");
         let fingerprint = state.host_key.clone();
         if let Some(pinned) = pinned
             && pinned != fingerprint

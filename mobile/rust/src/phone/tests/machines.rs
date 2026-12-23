@@ -106,6 +106,28 @@ fn projects_has_the_dots_of_the_active_threads_beside_adding_a_machine(cx: &mut 
     assert_eq!(fixture.screens(cx), 1);
 }
 
+/// The button loads while a machine is reached again, but not for one that stays off.
+#[gpui_kit::test]
+fn the_dots_of_projects_load_until_the_machine_is_back_or_stays_away(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let threads = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find("active-threads").and_then(|button| button.label().map(str::to_owned))
+    }).unwrap();
+    let loading = Some("Switch threads (0 active, loading)");
+    let known = Some("Switch threads (1 active)");
+    until("knowing the threads", cx, |cx| threads(cx).as_deref() == known);
+    fixture.machine.set_off(true);
+    until("loading once the machine is lost", cx, |cx| threads(cx).as_deref() == loading);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    until("giving up on the machine", cx, |cx| threads(cx).is_none());
+    fixture.machine.set_off(false);
+    until("knowing the threads again", cx, |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        threads(cx).as_deref() == known
+    });
+}
+
 #[gpui_kit::test]
 fn the_first_connection_trusts_the_machine_and_the_home_shows_its_projects(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, None, None, |_| None);
