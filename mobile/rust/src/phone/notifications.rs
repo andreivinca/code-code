@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use agent_chat_ui::store::request_in;
+use agent_chat_ui::store::{AppStore, request_in};
+use code_code_core::machine_name::through_all;
 use code_code_touch_kit::swipe_up_to_dismiss;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
@@ -30,7 +31,7 @@ enum State {
 #[derive(PartialEq)]
 pub(super) struct Notice {
     key: SharedString,
-    place: Place,
+    pub(super) place: Place,
     source: SharedString,
     title: SharedString,
     preview: SharedString,
@@ -68,20 +69,25 @@ fn summary(request: &RuntimeRequest) -> SharedString {
 }
 
 impl Phone {
-    /// Keep a stable order even if the hosts deliver snapshots in different orders.
+    /// Keep a stable order even if the hosts deliver snapshots in different orders. The
+    /// requests of a machine reached in several ways are heard by the shortest one.
     pub(super) fn refresh_notices(&mut self, cx: &mut Context<Self>) {
         let fleet = self.fleet.read(cx);
         let chats = fleet.chats().borrow();
         let agents = self.agents.read(cx);
+        let mut machines: Vec<_> = fleet.online(cx).collect();
+        machines.sort_by_key(|machine| through_all(machine.id()).count());
         let mut notices = Vec::new();
-        for machine in fleet.online(cx) {
+        let mut nearer: Vec<&AppStore> = Vec::new();
+        for machine in machines {
             let id = machine.id();
             let Some(store) = agents.store(id) else {
                 continue;
             };
             let store = store.read(cx);
             for request in store.pending_requests() {
-                if chats.dismissed(id, request.id.as_str()) {
+                let heard_nearer = nearer.iter().any(|store| store.workspace.thread(&request.thread_id).is_some());
+                if heard_nearer || chats.dismissed(request.id.as_str()) {
                     continue;
                 }
                 let Some(thread) = store.workspace.thread(&request.thread_id) else {
@@ -93,13 +99,14 @@ impl Phone {
                 let Some(chat) = MachineChat::of_thread(machine, thread, folder) else {
                     continue;
                 };
-                let key = SharedString::from(format!("{id}/{}/{}", thread.id, request.id));
+                let key = SharedString::from(format!("{}/{}", thread.id, request.id));
                 let state = self.notices.iter().find(|n| n.key == key && n.request == *request).map_or(State::Ready, |n| n.state);
                 notices.push(Notice {
                     key, place: chat.place, source: chat.title.into(),
                     title: thread.title.clone().into(), preview: summary(request), request: request.clone(), state,
                 });
             }
+            nearer.push(store);
         }
         drop(chats);
         notices.sort_by(|a, b| a.request.opened_at_ms.cmp(&b.request.opened_at_ms).then(a.key.cmp(&b.key)));
@@ -167,11 +174,9 @@ impl Phone {
     pub(super) fn notification(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> (Pixels, Option<AnyElement>) {
         // Filter at render time so navigating away can reveal a still-open
         // request without waiting for another event from the host.
-        let shown = self.shown_project().and_then(|(place, project)| Some((place.machine().to_owned(), project.read(cx).shown_thread(cx)?)));
+        let shown = self.shown_project().and_then(|(_, project)| project.read(cx).shown_thread(cx));
         let mut pending = self.notices.iter().filter(|n| {
-            n.state != State::Dismissed && !shown.as_ref().is_some_and(|(machine, thread)| {
-                *machine == n.place.machine() && *thread == n.request.thread_id
-            })
+            n.state != State::Dismissed && shown.as_ref() != Some(&n.request.thread_id)
         });
         let Some(n) = pending.next() else {
             self.notice_timer = None;

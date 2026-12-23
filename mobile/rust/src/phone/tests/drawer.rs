@@ -1,5 +1,6 @@
 //! The drawer of the threads of every project and machine.
 
+use super::machines::{ADDED, connect_behind, connect_through, until_threads_known};
 use super::*;
 
 #[gpui_kit::test]
@@ -220,12 +221,13 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
         }
     };
     count(1, cx);
-    // Both profiles serve the same thread ID. Only the machine differs.
+    // Both profiles reach the same machine, whose thread counts once.
     let mut second = fixture.profile.clone();
     second.id = new_id();
     second.name = "Second".into();
     fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.put(second.clone(), cx).unwrap()));
-    count(2, cx);
+    until_threads_known(&fixture, &second.id, cx);
+    count(1, cx);
     assert!(!fixture.drawer_open(cx));
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.update_window(fixture.window, |_, window, cx| {
@@ -240,6 +242,10 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
         }), "selection must not add a ring around the status dot");
     }).unwrap();
     fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.forget(&second.id, cx).unwrap()));
+    count(1, cx);
+    let (_behind, _) = connect_behind(&fixture, cx);
+    count(2, cx);
+    fixture.machine.remove_machine(ADDED);
     count(1, cx);
 
     let host = fixture.machine.host();
@@ -275,23 +281,27 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
 
 #[gpui_kit::test]
 fn the_drawer_opens_a_working_thread_on_another_machine_even_if_collapsed(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
-    let mut second = fixture.profile.clone();
-    second.id = new_id();
-    second.name = "Second".into();
-    fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.put(second.clone(), cx).unwrap()));
-    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    let fixture = Fixture::for_navigation(cx);
+    let (behind, second) = connect_behind(&fixture, cx);
+    let first = fixture.runtime.block_on(Watcher::of(fixture.machine.host())).thread_id().clone();
+    let mut watcher = fixture.runtime.block_on(Watcher::of(behind.host()));
     let model = fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
     let approval = SharedString::from(format!("{}-AllowOnce", open_request(model).unwrap()));
     let thread = watcher.thread_id().clone();
-    let row = |machine: &str| ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{machine}/{}", thread.0).into());
-    // Both machines list the same thread ID. Only the one in the viewer
-    // should have a selected background across the whole row.
+    let row = |machine: &str| {
+        let thread = match machine == second {
+            true => &thread,
+            false => &first,
+        };
+        active_row(machine, thread)
+    };
+    // Only the thread in the viewer should have a selected background
+    // across the whole row.
     let check_selection = |shown: Option<&str>, cx: &mut TestAppContext| {
         cx.update_window(fixture.window, |_, window, cx| {
             window.render_frame(cx);
             let selected = agent_chat_ui::theme::Palette::of(cx).selected;
-            for machine in [&fixture.profile.id, &second.id] {
+            for machine in [&fixture.profile.id, &second] {
                 let button = window.find(row(machine));
                 let bounds = button.bounds().scale(window.scale_factor());
                 let highlighted = window.painted_quads().iter().any(|q| {
@@ -303,36 +313,73 @@ fn the_drawer_opens_a_working_thread_on_another_machine_even_if_collapsed(cx: &m
             }
         }).unwrap();
     };
-    fixture.wait(SharedString::from(format!("{}-project-0", second.id)), false, cx);
-    fixture.tap(SharedString::from(format!("machine-{}", second.id)), cx);
+    fixture.wait(SharedString::from(format!("{second}-project-0")), false, cx);
+    fixture.tap("request-dismiss", cx);
+    fixture.tap(SharedString::from(format!("machine-{second}")), cx);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.wait("chat-back", false, cx);
     fixture.pan(8., 130., 0., TouchPhase::Ended, cx);
     assert!(fixture.drawer_open(cx));
     fixture.wait(row(&fixture.profile.id), false, cx);
-    fixture.wait(row(&second.id), false, cx);
+    fixture.wait(row(&second), false, cx);
     cx.executor().advance_clock(Duration::from_secs(1));
     fixture.tap("threads-machine", cx);
     check_selection(None, cx);
-    fixture.tap(row(&second.id), cx);
+    fixture.tap(row(&second), cx);
     assert!(!fixture.drawer_open(cx));
     fixture.wait(approval, false, cx);
-    assert!(matches!(fixture.last(cx), Some(Place::Project { machine, project }) if machine == second.id && project.name == PROJECT));
+    assert!(matches!(fixture.last(cx), Some(Place::Project { machine, project }) if machine == second && project.name == PROJECT));
     let reopen = |cx: &mut TestAppContext| {
         cx.executor().advance_clock(Duration::from_secs(1));
         fixture.wait("thread-drawer-panel", true, cx);
         fixture.pan(8., 130., 0., TouchPhase::Ended, cx);
-        fixture.wait(row(&second.id), false, cx);
+        fixture.wait(row(&second), false, cx);
         cx.executor().advance_clock(Duration::from_secs(1));
     };
     reopen(cx);
-    check_selection(Some(&second.id), cx);
+    check_selection(Some(&second), cx);
     fixture.tap("threads-list", cx);
-    check_selection(Some(&second.id), cx);
+    check_selection(Some(&second), cx);
     fixture.tap(row(&fixture.profile.id), cx);
     fixture.wait("model-picker", false, cx);
     reopen(cx);
     check_selection(Some(&fixture.profile.id), cx);
+}
+
+/// The drawer's row of the active `thread` of `machine`.
+fn active_row(machine: &str, thread: &ThreadId) -> ElementId {
+    ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{machine}/{thread}").into())
+}
+
+/// A machine added on the phone and on another machine lists its threads once, by the
+/// shortest way there, but the one on screen by the way it was opened.
+#[gpui_kit::test]
+fn a_machine_reached_in_two_ways_lists_its_threads_once(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    fixture.machine.add_machine(ADDED, &fixture.machine);
+    let (direct, through) = (fixture.profile.id.clone(), format!("{}/{ADDED}", fixture.profile.id));
+    connect_through(&fixture, &through, cx);
+    let thread = fixture.runtime.block_on(Watcher::of(fixture.machine.host())).thread_id().clone();
+    let open_drawer = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        fixture.wait("thread-drawer-panel", true, cx);
+        fixture.pan(8., 130., 0., TouchPhase::Ended, cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+    };
+    open_drawer(cx);
+    fixture.wait(active_row(&direct, &thread), false, cx);
+    assert!(!fixture.shows(&active_row(&through, &thread), cx), "the thread is listed by the longer way too");
+    assert!(fixture.back(cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("thread-drawer-panel", true, cx);
+
+    let project = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: through.clone(), project }, cx);
+    fixture.tap(SharedString::from(format!("thread-{thread}")), cx);
+    fixture.wait("model-picker", false, cx);
+    open_drawer(cx);
+    fixture.wait(active_row(&through, &thread), false, cx);
+    assert!(!fixture.shows(&active_row(&direct, &thread), cx), "the thread on screen is listed twice");
 }
 
 #[gpui_kit::test]

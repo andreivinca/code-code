@@ -397,13 +397,35 @@ fn machines_of_the_same_name_are_routed_apart(cx: &mut TestAppContext) {
 }
 
 /// The name the scripted machine gives the one it added.
-const ADDED: &str = "buildbox";
+pub(super) const ADDED: &str = "buildbox";
 
 /// A machine of its own that the fixture's machine added as [`ADDED`], and its id on the phone.
 fn add_behind(fixture: &Fixture) -> (ScriptedMachine, String) {
     let behind = fixture.runtime.block_on(ScriptedMachine::start(&fixture.home.path().join("behind"), PACE)).unwrap();
     fixture.machine.add_machine(ADDED, &behind);
     (behind, format!("{}/{ADDED}", fixture.profile.id))
+}
+
+/// Wait until the host of machine `id` said which threads it has.
+pub(super) fn until_threads_known(fixture: &Fixture, id: &str, cx: &mut TestAppContext) {
+    until("hearing the machine's threads", cx, |cx| {
+        fixture.phone.read_with(cx, |phone, cx| phone.agents.read(cx).store(id).is_some_and(|store| store.read(cx).knows_threads()))
+    });
+}
+
+/// Connect the phone to a machine of its own that the fixture's machine added: it and its id.
+pub(super) fn connect_behind(fixture: &Fixture, cx: &mut TestAppContext) -> (ScriptedMachine, String) {
+    let (behind, id) = add_behind(fixture);
+    connect_through(fixture, &id, cx);
+    (behind, id)
+}
+
+/// Connect the phone to machine `id`, which the fixture's machine added.
+pub(super) fn connect_through(fixture: &Fixture, id: &str, cx: &mut TestAppContext) {
+    until("hearing of the machine added", cx, |cx| {
+        fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.machine(id, cx))).is_some()
+    });
+    until_threads_known(fixture, id, cx);
 }
 
 /// Wait until `done`, which `what` names.

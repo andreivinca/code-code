@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use agent_chat_ui::active::{ActiveDot, shown_dots};
 use agent_chat_ui::chat::ThreadSearch;
+use code_code_core::machine_name::through_all;
 use gpui_kit::base::Sheet;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::{
@@ -55,6 +56,11 @@ impl Row {
     /// The profile id of its machine.
     fn machine(&self) -> &str {
         &self.chat.key.machine
+    }
+
+    /// How many machines its machine is reached through.
+    fn hops(&self) -> usize {
+        through_all(self.machine()).count()
     }
 }
 
@@ -114,6 +120,16 @@ impl Drawer {
     }
 }
 
+/// Each thread of `rows` once: a machine reached in several ways lists its threads by each
+/// of them, and two projects can list a legacy thread of a folder they share. The one shown
+/// stays as the user opened it, the others go by the shortest way to their machine.
+fn distinct(mut rows: Vec<Row>) -> Vec<Row> {
+    rows.sort_by_key(|row| (!row.thread.state.shown, row.hops()));
+    let mut seen = HashSet::new();
+    rows.retain(|row| seen.insert(row.thread.id.clone()));
+    rows
+}
+
 /// The threads of `rows`, as the button's dots come: the one shown first, then the
 /// others, the latest first, under the headings of `grouping`.
 fn sections(rows: Vec<Row>, grouping: Grouping) -> Vec<Section> {
@@ -156,6 +172,7 @@ impl Phone {
         for row in &mut active {
             row.thread.state.shown = selected.as_ref().is_some_and(|(machine, thread)| *machine == row.machine() && *thread == row.thread.id);
         }
+        let mut active = distinct(active);
         active.sort_by_key(|row| (!row.thread.state.shown, Reverse(row.thread.touched_at_ms)));
         if let Some((machine, chat)) = &chat {
             let dots = active.iter().map(|row| ((row.machine() == machine).then(|| row.thread.id.clone()), row.thread.state)).collect();
@@ -169,8 +186,8 @@ impl Phone {
         if !listed {
             return;
         }
-        let mut closed = self.thread_rows(AgentWatch::history, cx);
-        closed.retain(|row| !active.iter().any(|active| active.key == row.key));
+        let mut closed = distinct(self.thread_rows(AgentWatch::history, cx));
+        closed.retain(|row| !active.iter().any(|active| active.thread.id == row.thread.id));
         closed.sort_by(|a, b| b.thread.touched_at_ms.cmp(&a.thread.touched_at_ms).then_with(|| b.key.cmp(&a.key)));
         self.watch_git(&active, cx);
         self.drawer.active = sections(active, self.drawer.grouping);
@@ -179,7 +196,8 @@ impl Phone {
         cx.notify();
     }
 
-    /// The threads `listed` gives of each chat of the machines online.
+    /// The threads `listed` gives of each chat of the machines online, one more than once
+    /// when several list it ([`distinct`]).
     fn thread_rows(&self, listed: fn(&AgentWatch, &ChatKey, &App) -> Vec<ActiveDot>, cx: &App) -> Vec<Row> {
         let agents = self.agents.read(cx);
         let mut rows = Vec::new();
@@ -189,9 +207,6 @@ impl Phone {
                 rows.extend(listed(agents, &chat.key, cx).into_iter().map(|thread| Row::new(thread, chat.clone(), (machine_ix, chat_ix))));
             }
         }
-        // A legacy thread in a shared folder can be listed by two projects.
-        let mut seen = HashSet::new();
-        rows.retain(|row| seen.insert(row.key.clone()));
         rows
     }
 

@@ -146,7 +146,9 @@ flick to finish in the direction of travel. Tapping outside or using Back
 also closes it. An open dialog or sheet takes priority.
 
 The dots in a conversation header, and beside the + of Projects, cover the same
-active threads as the drawer, across all connected machines, projects and Lead chats. The current
+active threads as the drawer, across all connected machines, projects and Lead chats. A machine
+reached in several ways shows its threads once, by the way through the fewest machines; the
+thread on screen stays as it was opened. The current
 thread comes first. The header shows up to six dots and counts the rest
 as +N. While the conversation's machine is being reached, the button stays, with a
 spinner in place of that machine's dots, and the drawer starts with a loading row
@@ -174,7 +176,8 @@ reuses its project chat when possible.
 ### In-app requests
 
 The [banner](../mobile/rust/src/phone/notifications.rs) at the top of the
-phone shows one pending request at a time across connected machines.
+phone shows one pending request at a time across connected machines, once for a machine
+reached in several ways.
 It skips the conversation on screen. Leave the chat and any unanswered
 request from it can show again.
 Tap it to open the corresponding thread. Swipe up on the banner or tap the

@@ -1,5 +1,6 @@
 //! The banners of what agents ask, over any screen.
 
+use super::machines::{ADDED, connect_behind, connect_through};
 use super::*;
 
 #[gpui_kit::test]
@@ -80,7 +81,7 @@ fn a_question_notification_only_opens_the_thread_and_does_not_answer_it(cx: &mut
     assert!(fixture.drawer_open(cx));
     fixture.tap("request-open", cx);
     let saved = Chats::load(&fixture.home.path().join("phone")).unwrap();
-    assert!(saved.dismissed(&fixture.profile.id, question.as_str()));
+    assert!(saved.dismissed(question.as_str()));
     assert!(!fixture.drawer_open(cx));
     fixture.wait(SharedString::from(format!("{question}-skip")), false, cx);
     assert!(!fixture.shows(&"request-open".into(), cx));
@@ -139,7 +140,7 @@ fn notification_expires_after_five_seconds_without_moving_content(cx: &mut TestA
     fixture.wait("request-open", true, cx);
     assert_eq!(before, bounds(cx));
     let saved = Chats::load(&fixture.home.path().join("phone")).unwrap();
-    assert!(saved.dismissed(&fixture.profile.id, request.as_str()));
+    assert!(saved.dismissed(request.as_str()));
     fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
 }
 
@@ -188,22 +189,56 @@ fn swiping_up_on_a_notification_moves_only_that_banner_and_never_approves(cx: &m
     assert!(fixture.drawer_open(cx));
     let request = open_request(fixture.runtime.block_on(watcher.until(|m| open_request(m).is_some()))).unwrap();
     let saved = Chats::load(&fixture.home.path().join("phone")).unwrap();
-    assert!(saved.dismissed(&fixture.profile.id, request.as_str()));
+    assert!(saved.dismissed(request.as_str()));
     fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
     assert_eq!(fixture.machine.calls("OpenChat"), 1);
 }
 
+/// The request of a machine added on the phone and on another machine is told once, by the
+/// shortest way there, and dismissed or seen for both.
 #[gpui_kit::test]
-fn notification_queue_distinguishes_the_same_request_id_on_two_machines(cx: &mut TestAppContext) {
+fn a_machine_reached_in_two_ways_tells_its_request_once(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
-    let mut second = fixture.profile.clone();
-    second.id = new_id();
-    second.name = "Second".into();
-    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
-    let model = fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
-    let approval = SharedString::from(format!("{}-AllowOnce", open_request(model).unwrap()));
+    let through = format!("{}/{ADDED}", fixture.profile.id);
     fixture.wait("request-open", false, cx);
-    fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.put(second.clone(), cx).unwrap()));
+    fixture.machine.add_machine(ADDED, &fixture.machine);
+    connect_through(&fixture, &through, cx);
+    let both_heard = |cx: &mut TestAppContext| {
+        fixture.phone.read_with(cx, |phone, cx| [&fixture.profile.id, &through].into_iter().all(|id| {
+            phone.agents.read(cx).store(id).is_some_and(|store| store.read(cx).pending_requests().next().is_some())
+        }))
+    };
+    let deadline = Instant::now() + PATIENCE;
+    while !both_heard(cx) {
+        assert!(Instant::now() < deadline, "the request wasn't heard by both ways");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let told_by = |cx: &mut TestAppContext| fixture.phone.read_with(cx, |phone, _| phone.notices.iter().map(|notice| notice.place.machine().to_owned()).collect::<Vec<_>>());
+    assert_eq!(told_by(cx), [fixture.profile.id.as_str()]);
+
+    fixture.ask(Ask::Project { machine: through.clone(), project: fixture.the_project_named(PROJECT) }, cx);
+    fixture.wait("chat-back", false, cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.wait("model-picker", false, cx);
+    fixture.wait("request-open", true, cx);
+    assert!(fixture.back(cx));
+    fixture.tap("request-dismiss", cx);
+    fixture.wait("request-open", true, cx);
+}
+
+#[gpui_kit::test]
+fn notification_queue_holds_the_requests_of_two_machines(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let approval_on = |machine: &ScriptedMachine| {
+        let mut watcher = fixture.runtime.block_on(Watcher::of(machine.host()));
+        let model = fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+        SharedString::from(format!("{}-AllowOnce", open_request(model).unwrap()))
+    };
+    let first_approval = approval_on(&fixture.machine);
+    fixture.wait("request-open", false, cx);
+    let (behind, second) = connect_behind(&fixture, cx);
+    let second_approval = approval_on(&behind);
     let deadline = Instant::now() + PATIENCE;
     while fixture.phone.read_with(cx, |phone, _| phone.notices.len()) != 2 {
         assert!(Instant::now() < deadline, "missing second notification");
@@ -212,11 +247,11 @@ fn notification_queue_distinguishes_the_same_request_id_on_two_machines(cx: &mut
     }
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.tap(fixture.conversation(), cx);
-    fixture.wait(approval.clone(), false, cx);
+    fixture.wait(first_approval.clone(), false, cx);
     cx.update_window(fixture.window, |_, window, _| {
         let banner = window.find("request-open");
         let label = banner.label().unwrap();
-        assert!(label.contains("Second") && !label.contains("1/2"), "{label}");
+        assert!(label.contains(ADDED) && !label.contains("1/2"), "{label}");
     }).unwrap();
     assert!(fixture.back(cx));
     fixture.wait("new-thread", false, cx);
@@ -227,13 +262,13 @@ fn notification_queue_distinguishes_the_same_request_id_on_two_machines(cx: &mut
     fixture.touch(TouchPhase::Ended, x, y - 30., cx);
     cx.executor().advance_clock(Duration::from_secs(1));
     fixture.wait("request-open", false, cx);
-    let remaining = cx.update_window(fixture.window, |_, window, _| {
+    let (remaining, approval) = cx.update_window(fixture.window, |_, window, _| {
         let label = window.find("request-open").label().unwrap().to_owned();
         assert!(!label.contains("1/2"), "{label}");
-        if label.contains("Second") {
-            second.id.clone()
+        if label.contains(ADDED) {
+            (second.clone(), second_approval.clone())
         } else {
-            fixture.profile.id.clone()
+            (fixture.profile.id.clone(), first_approval.clone())
         }
     }).unwrap();
     fixture.tap("request-open", cx);

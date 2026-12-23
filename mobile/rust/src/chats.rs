@@ -138,8 +138,9 @@ impl Chats {
         Ok(Self { path, saved })
     }
 
-    pub fn dismissed(&self, machine: &str, request: &str) -> bool {
-        self.saved.dismissed.get(machine).is_some_and(|ids| ids.contains(request))
+    /// Whether the user dismissed `request`, whichever way its machine was reached then.
+    pub fn dismissed(&self, request: &str) -> bool {
+        self.saved.dismissed.values().any(|ids| ids.contains(request))
     }
 
     pub fn dismiss(&mut self, machine: &str, request: &str) -> Result<()> {
