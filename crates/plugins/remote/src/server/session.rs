@@ -27,7 +27,7 @@ use smol::channel::{Receiver, Sender};
 use super::attached::{Attached, Unsent, project_closed};
 use super::chat::Chat;
 use super::tunnel::Tunnel;
-use crate::hosts::Hosts;
+use crate::hosts::{Hosts, Reach};
 use watches::WatchedTerminal;
 
 /// The least time between two sends: changes that come sooner after a send gather
@@ -68,7 +68,8 @@ pub(super) struct Session {
     navigation: Option<(u64, Option<Rc<Navigate>>)>,
     out: Sender<Value>,
     tools: Rc<dyn AgentTools>,
-    /// Where code-code is on the machines added here, and the passwords known for them.
+    /// The connections to the machines added here, where code-code is on them, and the
+    /// passwords known for them.
     hosts: Hosts,
     attached: HashMap<WorkspaceId, Attached>,
     /// The terminals the client watches, by watch; `None` while its workspace is looked up.
@@ -390,10 +391,10 @@ impl Session {
     /// what it says goes to the client through the new tunnel, as this machine hears it.
     fn open_tunnel(&mut self, machine: String, hello: Value) -> anyhow::Result<Response> {
         anyhow::ensure!(self.machines()?.contains(&machine), "No machine {machine} is added there");
-        let (program, known) = (self.hosts.program_or_default(&machine), self.hosts.passwords(&machine));
+        let reach = Reach::new(&self.hosts, self.ide()?.read().events());
         let tunnel = self.next_tunnel;
         self.next_tunnel += 1;
-        self.tunnels.insert(tunnel, Tunnel::open(tunnel, &machine, program, hello, known, self.answers_ssh, self.out.clone()));
+        self.tunnels.insert(tunnel, Tunnel::open(tunnel, &machine, hello, reach, self.answers_ssh, self.out.clone()));
         Ok(Response::Tunnel { tunnel })
     }
 

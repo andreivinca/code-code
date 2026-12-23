@@ -144,6 +144,13 @@ impl Reach {
         self.hosts.get(machine, &self.events)
     }
 
+    /// Connect to `machine`, unless it is connected or no longer added here.
+    pub(crate) fn connect_added(&self, machine: &str) {
+        if self.hosts.added_machine(machine).is_some() {
+            self.host(machine);
+        }
+    }
+
     /// Ready `to` to be where the machine added as `was` is reached from now on, run with
     /// the program given for `was` unless `to` has one. Fails when `was` can't be edited
     /// here or `to` is another machine added already.

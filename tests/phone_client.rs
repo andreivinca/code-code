@@ -24,8 +24,12 @@ const PASSWORD: &str = "hunter2";
 
 /// An `ssh` that runs what it is given with the variables `{there}`, once its askpass
 /// helper gave it `{password}` in one of three tries. What it runs has no helper, as
-/// `ssh` passes none on.
+/// `ssh` passes none on. While a file `away` is beside it, the computer isn't reached.
 const SSH: &str = r#"#!/bin/sh
+if [ -e "$(dirname "$0")/away" ]; then
+  echo "No route to host" >&2
+  exit 255
+fi
 while [ "$1" != -- ]; do
   [ $# -gt 0 ] || exit 1
   shift
@@ -251,6 +255,42 @@ async fn the_phone_reaches_a_computer_through_the_one_that_added_it() {
     assert_eq!(there, [far.home().join("work/api"), web]);
     let here = session.call(calls::list_projects()).await.unwrap();
     assert_eq!(here.len(), 1, "the project opened on the computer in between");
+}
+
+/// A computer that lost the one it added shows it online again once the phone got there
+/// through it, asking nobody for the password the phone gave.
+#[tokio::test]
+async fn a_computer_the_phone_goes_through_connects_again_to_the_one_it_added() {
+    let far = Computer::start().await;
+    let near = Computer::start_before(&far).await;
+    let (session, _, _relay) = near.connect().await;
+    let away = near.root.join("bin/away");
+    std::fs::write(&away, "").unwrap();
+    session.call(calls::tool("list_remote_directory", serde_json::json!({ "host": "far" }))).await.unwrap_err();
+    assert_eq!(connection_to_far(&session).await, "offline");
+    std::fs::remove_file(away).unwrap();
+
+    let (questions, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let connecting = tokio::spawn({
+        let session = session.clone();
+        async move { tokio::time::timeout(PATIENCE, session.connect_through("far", questions)).await.unwrap() }
+    });
+    asked.recv().await.unwrap().answer(Some(PASSWORD.into()));
+    let (through, _events) = connecting.await.unwrap().unwrap();
+    let started = tokio::time::Instant::now();
+    while connection_to_far(&session).await != "online" {
+        assert!(started.elapsed() < PATIENCE, "the computer in between didn't connect");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    through.close();
+    assert_eq!(connection_to_far(&session).await, "online", "its connection ended with the phone's");
+}
+
+/// How the computer of `session` says its connection to the machine `far` is.
+async fn connection_to_far(session: &Session) -> String {
+    let listed = session.call(calls::tool("list_machines", serde_json::json!({}))).await.unwrap();
+    let far = listed["machines"].as_array().unwrap().iter().find(|machine| machine["host"] == "far").unwrap();
+    far["connection"].as_str().unwrap().to_owned()
 }
 
 #[tokio::test]

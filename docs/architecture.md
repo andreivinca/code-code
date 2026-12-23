@@ -527,7 +527,9 @@ sequenceDiagram
   the engine lists them as `workpc/buildbox` while workpc is connected. Reaching one, a
   `Host` opens a tunnel through the host of the machine that added it (`OpenTunnel`): that
   machine's server (`server/tunnel.rs`) connects with its own `spawn_connection` and passes
-  the messages, as `Tunnel` / `Tunnelled`, inside its connection. `transport.rs` holds both
+  the messages, as `Tunnel` / `Tunnelled`, inside its connection. Once a tunnel reaches the
+  machine, the machine that opened it connects to it for itself too (`Reach::connect_added`),
+  so that its own lists show the machine online. `transport.rs` holds both
   ways: `spawn_connection`, and the `Host`'s `Transport`, which is `Ssh` or `Tunnel`; nothing
   above it tells them apart. `Hosts` (`hosts.rs`) keeps one `Host` per machine.
 - With protocol 3, each desktop keeps a separate set of tabs. A `Replica` applies
