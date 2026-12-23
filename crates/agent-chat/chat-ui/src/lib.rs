@@ -41,7 +41,7 @@ pub mod project_threads;
 mod press;
 mod recall;
 mod shell_highlight;
-mod spinner;
+pub mod spinner;
 // Copied from Agentloft with little or no change: the parts only its full app
 // uses stay, so taking a newer version stays a copy.
 #[allow(dead_code)]

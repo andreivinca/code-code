@@ -88,7 +88,6 @@ impl ChatView {
             return None;
         }
         let listed = artifacts.len() + subagents.len() + usize::from(!(p.phone && actions.pages) && changed.is_some());
-        let running = subagents.iter().any(|subagent| subagent.running);
         let work = work_of(&subagents, &artifacts);
         let seen = self.work_seen.get(&model.thread.id).cloned().unwrap_or_default();
         let unseen = !work.is_subset(&seen);
@@ -130,7 +129,6 @@ impl ChatView {
                 .gap_1()
                 .items_center()
                 .text_xs()
-                .children(running.then(|| Spinner::new().xsmall().color(p.accent)))
                 .child(Icon::new(IconName::LayoutDashboard).xsmall())
                 .child(listed.to_string());
             let button = Button::new("thread-work")
@@ -185,9 +183,6 @@ impl ChatView {
         }
         if !p.phone {
             return Some(shown.into_any_element());
-        }
-        if running {
-            shown = shown.child(div().absolute().bottom_0().left_0().child(Spinner::new().xsmall().color(p.accent)));
         }
         if listed > 0 {
             let count = Badge::large("artifacts-count", listed.to_string()).max_count(99).color(BadgeColor::Primary);

@@ -133,6 +133,11 @@ impl AppStore {
         without_idle(active, &self.workspace.threads, shown, now_ms())
     }
 
+    /// Whether the host has said which threads it has, since it was last connected to.
+    pub fn knows_threads(&self) -> bool {
+        self.ws_ready
+    }
+
     /// Includes active threads so the switch can exclude them across all projects on the same host.
     pub fn history_of(&self, scope: &ChatScope, in_folder: impl Fn(&Project) -> bool, elsewhere: &[String]) -> Vec<ActiveDot> {
         matching_threads(&self.workspace, scope, in_folder, elsewhere).filter_map(ActiveDot::history).collect()

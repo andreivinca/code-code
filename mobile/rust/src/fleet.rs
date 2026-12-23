@@ -63,21 +63,27 @@ impl Fleet {
     /// The machines online now, in the order of the list of them, each followed
     /// by those reached through it.
     pub fn online<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Machine> {
-        let mut online = Vec::new();
-        for profile in self.profiles.machines() {
-            self.add_online(&profile.id, &mut online, cx);
-        }
-        online.into_iter()
+        self.listed(cx).filter(|machine| machine.connection().is_online())
     }
 
-    /// Add machine `id` to `online` when it is online, then those reached through it.
-    fn add_online<'a>(&'a self, id: &str, online: &mut Vec<&'a Machine>, cx: &'a App) {
-        let Some(machine) = self.connected(id).map(|machine| machine.read(cx)).filter(|machine| machine.connection().is_online()) else {
+    /// The machines the phone has connected to since the app started, online or not, in
+    /// the order of the list of them, each online one followed by those reached through it.
+    pub fn listed<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Machine> {
+        let mut listed = Vec::new();
+        for profile in self.profiles.machines() {
+            self.add_listed(&profile.id, &mut listed, cx);
+        }
+        listed.into_iter()
+    }
+
+    /// Add machine `id` to `listed`, then those reached through it.
+    fn add_listed<'a>(&'a self, id: &str, listed: &mut Vec<&'a Machine>, cx: &'a App) {
+        let Some(machine) = self.connected(id).map(|machine| machine.read(cx)) else {
             return;
         };
-        online.push(machine);
+        listed.push(machine);
         for name in machine.connection().machines() {
-            self.add_online(&joined(id, name), online, cx);
+            self.add_listed(&joined(id, name), listed, cx);
         }
     }
 

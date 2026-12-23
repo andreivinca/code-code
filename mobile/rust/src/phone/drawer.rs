@@ -74,6 +74,8 @@ pub(super) struct Drawer {
     active: Vec<Section>,
     /// The threads active no longer, the latest first.
     closed: Vec<Row>,
+    /// The names of the machines whose threads are to come.
+    loading: Vec<SharedString>,
     search: Option<ThreadSearch>,
     /// By the machine's profile id.
     git: HashMap<String, GitWatch>,
@@ -108,6 +110,7 @@ impl Drawer {
         self.search = None;
         self.active.clear();
         self.closed.clear();
+        self.loading.clear();
     }
 }
 
@@ -156,7 +159,8 @@ impl Phone {
         active.sort_by_key(|row| (!row.thread.state.shown, Reverse(row.thread.touched_at_ms)));
         if let Some((machine, chat)) = &chat {
             let dots = active.iter().map(|row| ((row.machine() == machine).then(|| row.thread.id.clone()), row.thread.state)).collect();
-            chat.update(cx, |chat, cx| chat.set_drawer_dots(dots, cx));
+            let loading = self.agents.read(cx).loading(cx).any(|loading| loading.id() == machine);
+            chat.update(cx, |chat, cx| chat.set_drawer_dots(dots, loading, cx));
         }
         if let Some(home) = &home {
             let dots = active.iter().map(|row| row.thread.state).collect();
@@ -171,6 +175,7 @@ impl Phone {
         self.watch_git(&active, cx);
         self.drawer.active = sections(active, self.drawer.grouping);
         self.drawer.closed = closed;
+        self.drawer.loading = self.agents.read(cx).loading(cx).map(|machine| SharedString::from(machine.name())).collect();
         cx.notify();
     }
 

@@ -531,6 +531,41 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
 }
 
 #[gpui_kit::test]
+fn the_dots_button_and_the_drawer_load_while_the_machine_is_reached_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.wait("request-dismiss", false, cx);
+    fixture.tap("request-dismiss", cx);
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap(fixture.conversation(), cx);
+    let wait_for_label = |expected: &str, cx: &mut TestAppContext| {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            cx.run_until_parked();
+            let label = cx.update_window(fixture.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("active-threads").and_then(|button| button.label().map(str::to_owned))
+            }).unwrap();
+            if label.as_deref() == Some(expected) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "expected {expected}, got {label:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait_for_label("Switch threads (1 active)", cx);
+    fixture.machine.hang_up();
+    fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
+    wait_for_label("Switch threads (0 active, loading)", cx);
+    fixture.tap("active-threads", cx);
+    let loading = ElementId::from(("drawer-loading", 0usize));
+    fixture.wait(loading.clone(), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    wait_for_label("Switch threads (1 active)", cx);
+    fixture.wait(loading, true, cx);
+    assert!(fixture.drawer_open(cx));
+}
+
+#[gpui_kit::test]
 fn the_drawer_follows_a_remote_approval_without_opening_a_chat(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));

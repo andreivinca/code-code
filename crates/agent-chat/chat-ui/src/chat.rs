@@ -150,6 +150,8 @@ pub struct ChatView {
     list_title: Option<ListTitle>,
     /// The phone's global drawer, with IDs only for threads on this chat's machine.
     drawer_dots: Option<Vec<(Option<ThreadId>, crate::active::DotState)>>,
+    /// Whether this chat's machine has yet to say which threads the drawer has of it.
+    drawer_loading: bool,
     /// How the drop-down of the active threads is open (`chat/active.rs`).
     active_list: active::ActiveList,
     /// How many files the listed threads changed (`chat/threads.rs`).
@@ -249,6 +251,7 @@ impl ChatView {
             draft_source: None,
             list_title: None,
             drawer_dots: None,
+            drawer_loading: false,
             active_list: Default::default(),
             listed_changes: Default::default(),
             _changes_poll: changes_poll,

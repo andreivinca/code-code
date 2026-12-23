@@ -140,21 +140,21 @@ impl RenderOnce for Looping {
 }
 
 /// A turning loader.
-#[derive(IntoElement)]
-pub(crate) struct Spinner {
+#[derive(Default, IntoElement)]
+pub struct Spinner {
     size: Size,
     color: Option<Hsla>,
 }
 
 impl Spinner {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             size: Size::Medium,
             color: None,
         }
     }
 
-    pub(crate) fn color(mut self, color: Hsla) -> Self {
+    pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
         self
     }

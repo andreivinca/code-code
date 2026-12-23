@@ -148,7 +148,9 @@ also closes it. An open dialog or sheet takes priority.
 The dots in a conversation header, and beside the + of Projects, cover the same
 active threads as the drawer, across all connected machines, projects and Lead chats. The current
 thread comes first. The header shows up to six dots and counts the rest
-as +N. Tap the dots to open the drawer. In the flat list the first rows
+as +N. While the conversation's machine is being reached, the button stays, with a
+spinner in place of that machine's dots, and the drawer starts with a loading row
+for each machine being reached. Tap the dots to open the drawer. In the flat list the first rows
 match the dots from left to right, followed by the threads counted in +N.
 The + button starts a conversation in the current project or Lead chat.
 

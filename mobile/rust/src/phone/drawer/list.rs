@@ -2,6 +2,7 @@
 
 use agent_chat_ui::active::dot;
 use agent_chat_ui::chat::ThreadSearch;
+use agent_chat_ui::spinner::Spinner;
 use agent_chat_ui::theme::Palette;
 use code_code_touch_kit::TOUCH_TARGET;
 use gpui_kit::assets::IconName;
@@ -28,7 +29,7 @@ impl RenderOnce for ThreadList {
         let search = drawer.search.as_ref().expect("mounted drawer has search");
         let query = search.query(cx);
         let found = |row: &&Row| ThreadSearch::matches(&query, &row.thread.title, &row.chat.title);
-        let mut items = Vec::new();
+        let mut items: Vec<_> = drawer.loading.iter().enumerate().map(|(ix, machine)| loading_row(ix, machine, &p)).collect();
         for (ix, section) in drawer.active.iter().enumerate() {
             let rows: Vec<_> = section.rows.iter().filter(found).collect();
             if rows.is_empty() {
@@ -150,6 +151,21 @@ impl ThreadList {
 /// The id of the part `name` of `row`.
 fn part(row: &Row, name: &'static str) -> ElementId {
     ElementId::NamedChild(ElementId::from(name).into(), row.key.clone())
+}
+
+/// The row of `machine`, the `ix`th of those whose threads are to come.
+fn loading_row(ix: usize, machine: &SharedString, p: &Palette) -> AnyElement {
+    let label = SharedString::from(format!("Connecting to {machine}…"));
+    h_flex()
+        .id(("drawer-loading", ix))
+        .role(Role::Status)
+        .aria_label(label.clone())
+        .test_support()
+        .flex_none().items_center().h(px(48.)).px(px(12.)).gap(px(12.))
+        .text_size(px(14.)).text_color(p.muted_foreground)
+        .child(Spinner::new().small().color(p.muted_foreground))
+        .child(div().min_w_0().truncate().child(label))
+        .into_any_element()
 }
 
 /// The heading of the section `ix` of the active threads.

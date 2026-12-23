@@ -114,6 +114,11 @@ impl Connection {
         matches!(self, Connection::Connected { .. })
     }
 
+    /// Whether the phone is reaching the machine by itself, now or after a wait.
+    pub fn is_being_reached(&self) -> bool {
+        matches!(self, Connection::Connecting { .. } | Connection::Unreachable { retrying: true, .. })
+    }
+
     /// The link the machine gave to approve the phone at, while it waits for that.
     pub fn approval_link(&self) -> Option<&str> {
         match self {

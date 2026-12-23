@@ -114,7 +114,7 @@ impl WorkspaceView {
                 this.panels.threads.update(cx, ProjectThreads::create);
             }))
         };
-        let buttons = thread_buttons(dots, false, &Palette::of(cx), open, create, cx);
+        let buttons = thread_buttons(dots, false, false, &Palette::of(cx), open, create, cx);
         with_rem_size(theme::CHAT_REM_SIZE, buttons).into_any_element()
     }
 }

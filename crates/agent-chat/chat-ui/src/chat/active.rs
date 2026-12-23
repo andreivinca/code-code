@@ -21,6 +21,7 @@ use super::ChatView;
 use crate::active::{ActiveDot, DotState, ThreadSet, dot, shown_dots};
 use crate::brand::agent_logo;
 use crate::press::ClaimsPress as _;
+use crate::spinner::Spinner;
 use crate::theme::Palette;
 
 /// The height of the switch, as the header's other buttons.
@@ -64,12 +65,16 @@ impl SwitchLook {
         code_code_touch_kit::grouped_button(button.custom(self.colors).bg(self.fill), ix, count, self.height)
     }
 
-    /// The button `id` of the threads whose `dots` it shows, the first of the `count`
-    /// standing together.
-    fn dots(&self, id: &'static str, dots: &[DotState], count: usize, p: &Palette) -> Button {
+    /// The button `id` of the threads whose `dots` it shows, more of them `loading`, the
+    /// first of the `count` standing together.
+    fn dots(&self, id: &'static str, dots: &[DotState], loading: bool, count: usize, p: &Palette) -> Button {
+        let label = match loading {
+            true => format!("Switch threads ({} active, loading)", dots.len()),
+            false => format!("Switch threads ({} active)", dots.len()),
+        };
         let button = Button::new(id)
-            .accessibility_label(format!("Switch threads ({} active)", dots.len()))
-            .px(self.dots_padding).min_w(self.height).child(dots_label(dots, p));
+            .accessibility_label(label)
+            .px(self.dots_padding).min_w(self.height).child(dots_label(dots, loading, p));
         self.shaped(button, 0, count)
     }
 }
@@ -181,15 +186,18 @@ pub struct SwitchRow<T> {
 /// The phone's button of the active threads, whose `dots` it shows, standing alone: it
 /// opens their drawer.
 pub fn drawer_button(dots: &[DotState], p: &Palette) -> Button {
-    opens_drawer(SwitchLook::of(p).dots("active-threads", dots, 1, p))
+    opens_drawer(SwitchLook::of(p).dots("active-threads", dots, false, 1, p))
 }
 
 fn opens_drawer(button: Button) -> Button {
     button.on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::ShowActiveThreads), cx))
 }
 
+/// The switch between the threads whose `dots` it shows, and the button that starts a
+/// thread. A phone shows the switch while there are dots, or more of them `loading`.
 pub fn thread_buttons<T: 'static>(
     dots: &[DotState],
+    loading: bool,
     header: bool,
     p: &Palette,
     open: impl FnOnce(Button, &mut Context<T>) -> AnyElement,
@@ -197,14 +205,14 @@ pub fn thread_buttons<T: 'static>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let look = SwitchLook::of(p);
-    let show_switch = !p.phone || !dots.is_empty();
+    let show_switch = !p.phone || loading || !dots.is_empty();
     let count = usize::from(show_switch) + 1;
     let (switch_id, new_id) = match header {
         true => ("header-active-threads", "header-new-thread"),
         false => ("active-threads", "new-thread-button"),
     };
     let dots = show_switch.then(|| {
-        let trigger = look.dots(switch_id, dots, count, p);
+        let trigger = look.dots(switch_id, dots, loading, count, p);
         match p.phone {
             true => opens_drawer(trigger).into_any_element(),
             false => open(trigger, cx),
@@ -222,10 +230,12 @@ pub fn thread_buttons<T: 'static>(
 }
 
 impl ChatView {
-    /// The phone opens a single drawer across projects and machines.
-    pub fn set_drawer_dots(&mut self, dots: Vec<(Option<ThreadId>, DotState)>, cx: &mut Context<Self>) {
-        if self.drawer_dots.as_ref() != Some(&dots) {
+    /// The phone opens a single drawer across projects and machines. Those of this chat's
+    /// machine are `loading` until it says which there are.
+    pub fn set_drawer_dots(&mut self, dots: Vec<(Option<ThreadId>, DotState)>, loading: bool, cx: &mut Context<Self>) {
+        if self.drawer_dots.as_ref() != Some(&dots) || self.drawer_loading != loading {
             self.drawer_dots = Some(dots);
+            self.drawer_loading = loading;
             cx.notify();
         }
     }
@@ -246,7 +256,7 @@ impl ChatView {
         if p.phone && dots.is_empty() {
             self.active_list.close();
         }
-        thread_buttons(&dots, !p.phone, p, |trigger, cx| self.render_dots(trigger, cx), |button, cx| {
+        thread_buttons(&dots, self.drawer_loading, !p.phone, p, |trigger, cx| self.render_dots(trigger, cx), |button, cx| {
             button.tooltip("New thread").on_click(cx.listener(|this, _, _, cx| this.start_new(cx)))
         }, cx)
     }
@@ -583,9 +593,10 @@ impl ChatView {
     }
 }
 
-/// The dots of the active threads, at most so many, with how many more there are.
-fn dots_label(states: &[DotState], p: &Palette) -> gpui_kit::Div {
-    if states.is_empty() {
+/// The dots of the active threads, at most so many, with how many more there are, and a
+/// spinner while others are `loading`.
+fn dots_label(states: &[DotState], loading: bool, p: &Palette) -> gpui_kit::Div {
+    if states.is_empty() && !loading {
         return h_flex().child(Icon::new(IconName::Clock).small());
     }
     let shown = shown_dots(states);
@@ -595,4 +606,5 @@ fn dots_label(states: &[DotState], p: &Palette) -> gpui_kit::Div {
         .items_center()
         .children(shown.iter().map(|ix| dot(states[*ix], p)))
         .when(hidden > 0, |d| d.child(div().text_xs().child(format!("+{hidden}"))))
+        .when(loading, |d| d.child(Spinner::new().xsmall().color(p.muted_foreground)))
 }

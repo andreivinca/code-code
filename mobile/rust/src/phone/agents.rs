@@ -110,6 +110,15 @@ impl AgentWatch {
         Some(&self.hosts.get(machine)?.store)
     }
 
+    /// The machines whose threads are to come: being reached, or online with a host that
+    /// has not said yet which it has.
+    pub fn loading<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Machine> {
+        self.fleet.read(cx).listed(cx).filter(|machine| match self.store(machine.id()) {
+            Some(store) => !store.read(cx).knows_threads(),
+            None => machine.connection().is_being_reached(),
+        })
+    }
+
     /// The dots of the active threads of `chat`, none marked as the one shown: how the
     /// agent stands comes before what was seen last.
     pub fn active(&self, chat: &ChatKey, cx: &App) -> Vec<ActiveDot> {
