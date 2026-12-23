@@ -1,5 +1,6 @@
 // Written for agent-chat, after the thread list of Agentloft's sidebar (crates/loft-ui/src/workspace.rs: `render_sidebar`, `thread_row`), Apache-2.0, at 3a35dcf: a search row like the panels' headers of the program it is in, a row that starts a new thread, then the threads of the window's folder with the newest first, each row with its agent, title, state, how many files it changed where it works and agent activity, and the connection at the foot only while it is not up.
-//! The phone's thread list, reached on opening a project or navigating back.
+//! The thread list, reached on a phone on opening a project or navigating back, and in a
+//! desktop's Lead once its last active thread closes.
 //! While it shows, the host counts again every [`CHANGES_POLL`] how many
 //! files each thread changed in the folder it works in.
 
@@ -285,9 +286,10 @@ impl ChatView {
         self.screen == Screen::Threads
     }
 
-    /// Phone Back returns to the list. Desktop stays on the conversation surface.
+    /// Show the list of threads. A chat whose switch is in the title bar has none: the
+    /// program showing it shows another chat instead, or hides it.
     pub fn show_threads(&mut self, cx: &mut Context<Self>) {
-        if self.search.is_none() {
+        if self.switch_in_title_bar {
             cx.notify();
             return;
         }
@@ -373,7 +375,7 @@ impl ChatView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let search = self.search.clone().expect("only phone chats have a thread list");
+        let search = self.search.clone();
         let query = search.read(cx).value().to_string();
         let store = self.store.read(cx);
         let threads: Vec<_> = store.listed_threads().filter(|thread| in_history(thread)).collect();

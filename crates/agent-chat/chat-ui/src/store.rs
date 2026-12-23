@@ -851,10 +851,8 @@ impl AppStore {
             return;
         };
         self.clear_selection(cx);
-        // A project panel can draw another frame while the IDE is hiding it.
-        if !matches!(self.selection, Selection::Immediate) {
-            self.start_when_empty = false;
-        }
+        // The chat can draw another frame before it lists its threads or the IDE hides it.
+        self.start_when_empty = false;
         cx.emit(StoreEvent::ActiveThreadClosed { thread_id });
     }
 

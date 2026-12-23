@@ -57,7 +57,8 @@ Open a nested folder separately to use its own Makefile.
 - **Lead** (far left): the machine's Lead, a chat with the coding agents that lead the work
   on that machine (Claude orchestrating the projects, say). They work in your home folder,
   whichever project is shown, and go on when projects close or the window does. Use the dots and **+** in the
-  chat to switch Lead threads or start a new one. Click the crown on a machine’s row in
+  chat to switch Lead threads or start a new one. Closing the last active one shows the list
+  of the Lead's threads, to open one again or start a new one. Click the crown on a machine’s row in
   Projects to open its Lead. **Back** at the top left of Projects returns to the parent
   machine and keeps the Lead panel visible or hidden as you left it.
   If the machine is unreachable, the Lead panel explains why and offers

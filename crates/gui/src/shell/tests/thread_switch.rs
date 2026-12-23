@@ -480,6 +480,29 @@ fn closing_the_last_thread_of_the_projects_hides_chat_while_a_lead_has_one(cx: &
     fixture.until("Chat hides", cx, |this, cx| this.shows_files_only(&this.app, cx));
 }
 
+#[gpui_kit::test]
+fn closing_the_last_thread_of_a_lead_lists_its_threads(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let lead = lead_thread(&fixture, "Plan the release");
+    let leads_threads = |this: &Fixture, cx: &App| {
+        this.shell.read(cx).threads.read(cx).rows(agent_chat_ui::active::ThreadSet::Active, cx).into_iter().filter(|row| row.dot.state.lead).map(|row| row.dot.id).collect::<Vec<_>>()
+    };
+    let lists_threads = |this: &Fixture, cx: &App| this.shell.read(cx).lead.read(cx).chats.get(&None).is_some_and(|chat| chat.view.read(cx).lists_threads());
+    fixture.until("the Lead's thread is listed", cx, |this, cx| leads_threads(this, cx) == [lead.clone()]);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{lead}"), cx);
+    fixture.until("the Lead shows its thread", cx, |this, cx| shown_by_lead(this, cx).as_ref() == Some(&lead));
+
+    fixture.show_active_threads(cx);
+    fixture.click(format!("close-active-{lead}"), cx);
+    fixture.until("the Lead lists its threads", cx, |this, cx| lists_threads(this, cx) && leads_threads(this, cx).is_empty());
+    fixture.wait(format!("thread-{lead}"), false, cx);
+    assert!(cx.update(|cx| lists_threads(&fixture, cx) && leads_threads(&fixture, cx).is_empty()), "the Lead started a thread");
+
+    fixture.click(format!("thread-{lead}"), cx);
+    fixture.until("the Lead shows the thread again", cx, |this, cx| shown_by_lead(this, cx).as_ref() == Some(&lead));
+}
+
 /// The crown of a machine's Lead tells of its own threads, not of the projects'.
 #[gpui_kit::test]
 fn a_lead_tells_how_its_own_threads_stand(cx: &mut TestAppContext) {

@@ -576,7 +576,7 @@ impl ThreadSwitch for ChatView {
 
 impl ChatView {
     /// Close the active thread `id`; when it is the one shown, the next active thread
-    /// shows if there is one.
+    /// shows if there is one, else the list of threads ([`Self::show_threads`]).
     pub fn close_active(&mut self, id: &ThreadId, cx: &mut Context<Self>) {
         let shown = self.shown_thread(cx).as_ref() == Some(id);
         self.store.update(cx, |store, cx| store.close_active(id, cx));
@@ -586,11 +586,7 @@ impl ChatView {
         let next = self.store.read(cx).active_threads().first().map(|(active, _)| active.id.clone());
         match next {
             Some(next) => self.open_listed(next, cx),
-            None if self.search.is_none() => self.store.update(cx, |store, cx| store.follow_close(cx)),
-            None => {
-                self.active_list.close();
-                self.show_threads(cx);
-            }
+            None => self.store.update(cx, |store, cx| store.follow_close(cx)),
         }
     }
 }

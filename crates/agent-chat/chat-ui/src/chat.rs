@@ -137,7 +137,7 @@ pub struct ChatView {
     /// Keep the list offset while the conversation replaces it.
     thread_list_scroll: gpui_kit::ScrollHandle,
     /// The list's search box.
-    search: Option<Entity<InputState>>,
+    search: Entity<InputState>,
     /// What the program that shows the chat puts at the start of the top row:
     /// a button back to its own screens, say. `None` in a window of the chat's own.
     header_start: Option<HeaderStart>,
@@ -157,7 +157,7 @@ pub struct ChatView {
     /// How many files the listed threads changed (`chat/threads.rs`).
     listed_changes: threads::ListedChanges,
     /// Has those counted again while the list shows.
-    _changes_poll: Option<gpui_kit::Task<()>>,
+    _changes_poll: gpui_kit::Task<()>,
     /// Whether the program showing the chat shows the thread switch in its title bar
     /// so the header leaves it out.
     switch_in_title_bar: bool,
@@ -222,16 +222,13 @@ impl ChatView {
             }));
         }
         let phone = crate::layout::Layout::of(cx).is_phone();
-        let search = phone.then(|| {
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search threads"));
-            subs.push(cx.subscribe_in(&search, window, |_, _, event, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            }));
-            search
-        });
-        let changes_poll = phone.then(|| Self::poll_listed_changes(cx));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search threads"));
+        subs.push(cx.subscribe_in(&search, window, |_, _, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
+        let changes_poll = Self::poll_listed_changes(cx);
         Self {
             store,
             composers: HashMap::new(),
