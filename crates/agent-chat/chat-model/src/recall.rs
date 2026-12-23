@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/recall.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/recall.rs.
 //! Recalling a sent prompt in the composer, as a shell does: with nothing
 //! typed, ↑ puts the thread's last message back, ↑ again the one before,
 //! ↓ comes forward and, past the newest, leaves the composer empty again.
@@ -9,7 +9,7 @@
 
 /// Where one composer is in its thread's prompts.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct Recall {
+pub struct Recall {
     /// How far back: 0 is the newest prompt. `None`: not recalling.
     at: Option<usize>,
     /// The prompt put in the composer.
@@ -18,7 +18,7 @@ pub(crate) struct Recall {
 
 /// What a key press comes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Step {
+pub enum Step {
     /// Not a recall key right now: the composer handles it itself.
     Pass,
     /// Taken, with nothing further that way (already at the oldest).
@@ -30,12 +30,12 @@ pub(crate) enum Step {
 impl Recall {
     /// Whether the composer (holding `current`) shows a recalled prompt,
     /// unedited.
-    pub(crate) fn shows(&self, current: &str) -> bool {
+    pub fn shows(&self, current: &str) -> bool {
         self.at.is_some() && self.shown == current
     }
 
     /// ↑: one prompt further back. `history` is oldest first.
-    pub(crate) fn back(&mut self, current: &str, history: &[String]) -> Step {
+    pub fn back(&mut self, current: &str, history: &[String]) -> Step {
         if current.is_empty() {
             // Nothing typed (or what was recalled was deleted): from the newest.
             self.reset();
@@ -52,7 +52,7 @@ impl Recall {
     }
 
     /// ↓: one prompt forward; past the newest, the empty composer.
-    pub(crate) fn forward(&mut self, current: &str, history: &[String]) -> Step {
+    pub fn forward(&mut self, current: &str, history: &[String]) -> Step {
         if !self.shows(current) {
             self.reset();
             return Step::Pass;
@@ -71,7 +71,7 @@ impl Recall {
     }
 
     /// Stop recalling (something was typed).
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.at = None;
         self.shown.clear();
     }
@@ -86,7 +86,7 @@ impl Recall {
 /// The prompts ↑ steps through, oldest first: every message with text in
 /// it (one that was only pictures has nothing to put back), a run of the
 /// same prompt sent again counted once.
-pub(crate) fn history(messages: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> {
+pub fn history(messages: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for text in messages {
         let text = text.as_ref().trim();

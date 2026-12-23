@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::{AppStore, StoreEvent};
+use code_code_chat::shown::ShownThread;
 use code_code_core::Ide;
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::ide::{ProjectRef, ResolvedWorkspace};
@@ -17,7 +18,7 @@ use code_code_core::workspace::Command;
 use gpui_kit::*;
 use loft_protocol::{ThreadId, TurnId};
 
-use super::selection::ShownThread;
+use super::selection::shown_thread;
 use crate::shell::Shell;
 use crate::workspace::WorkspaceView;
 
@@ -106,7 +107,7 @@ pub(super) struct ChatTarget {
 impl ChatTarget {
     /// The thread `thread` of the chat of `owner`, as its `store` keeps it now.
     pub(super) fn of(owner: ProjectRef, thread: &ThreadId, store: &Entity<AppStore>, cx: &App) -> Self {
-        let shown = ShownThread::of(store.read(cx), thread);
+        let shown = shown_thread(store.read(cx), thread);
         Self { owner, thread: thread.clone(), shown, store: store.downgrade() }
     }
 }
@@ -138,7 +139,7 @@ impl Shell {
         let Some(store) = target.store.upgrade() else {
             return;
         };
-        if ShownThread::of(store.read(cx), &target.thread) != target.shown || self.ide.read().validate_workspace(resolved).is_err() {
+        if shown_thread(store.read(cx), &target.thread) != target.shown || self.ide.read().validate_workspace(resolved).is_err() {
             self.show_error(action.failure(), "The thread's workspace changed. Try again.", cx);
             return;
         }

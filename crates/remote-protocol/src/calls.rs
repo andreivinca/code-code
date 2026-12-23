@@ -6,13 +6,13 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
+use code_code_core::plugin::remote::{MachineChange, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use serde_json::Value;
 
 use crate::messages::{Listing, Request, Response};
-use crate::version::{Peer, THREADS};
+use crate::version::{OWN_UIS, Peer, THREADS};
 
 /// A request, how long its answer may take and what the answer holds.
 pub struct Call<T> {
@@ -125,6 +125,32 @@ pub fn open_project(path: PathBuf) -> Call<RemoteProjectInfo> {
 /// Close the project at `path` there, unless anything is unsaved in it.
 pub fn close_project(path: PathBuf, discard: bool) -> Call<()> {
     Call::new(Request::CloseProject { path, discard }, Wait::Quick, done)
+}
+
+/// End the code-code there; one with anything unsaved only when `discard` says to throw it away.
+pub fn stop(discard: bool) -> Call<()> {
+    Call::new(Request::Stop { discard }, Wait::Quick, done).since(OWN_UIS, "stop from here")
+}
+
+/// Have the window of the UI that asks run the tools `tools` of that code-code, answer its
+/// questions and show what its agents ask to be shown.
+pub fn attach_window(tools: Vec<String>) -> Call<()> {
+    Call::new(Request::AttachWindow { tools }, Wait::Quick, done).since(OWN_UIS, "be shown by a window")
+}
+
+/// Say that the user looks at the project at `path` in the window attached.
+pub fn project_shown(path: PathBuf) -> Call<()> {
+    Call::new(Request::ProjectShown { path }, Wait::Slow, done).since(OWN_UIS, "be shown by a window")
+}
+
+/// Move the project at `path` to index `to` of the projects of that code-code's machine.
+pub fn move_project(path: PathBuf, to: usize) -> Call<()> {
+    Call::new(Request::MoveProject { path, to }, Wait::Quick, done).since(OWN_UIS, "move its projects")
+}
+
+/// Change the machines that code-code added as `change` says.
+pub fn change_machines(change: MachineChange) -> Call<()> {
+    Call::new(Request::ChangeMachines { change }, Wait::Quick, done).since(OWN_UIS, "change its machines")
 }
 
 /// What the project at `path` there has unsaved in all its workspaces, reviewed there to

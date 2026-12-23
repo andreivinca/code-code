@@ -1,0 +1,266 @@
+//! What the chats ask the window to do, and what is done with their threads from outside
+//! them: opening a file an agent names, starting, showing and closing threads.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use agent_chat_tui::{Action as ChatAction, PopupOf, StoreEvent};
+use code_code_chat::branches;
+use code_code_core::Ide;
+use code_code_core::ide::{ProjectRef, ResolvedWorkspace};
+use code_code_core::runtime;
+use code_code_core::state::RightPanelTab;
+use code_code_core::workspace::Command;
+use loft_protocol::ThreadId;
+
+use super::{App, Message};
+use crate::chats::{ChatOf, Chats, shown_thread};
+use crate::layout::Panel;
+
+/// What of a thread's workspace a chat asks to show.
+#[derive(Clone)]
+enum Showing {
+    /// The file at this path.
+    File(PathBuf),
+    /// The Changes tab.
+    Changes,
+}
+
+impl App {
+    pub fn chats(&mut self) -> &mut Chats {
+        &mut self.chats
+    }
+
+    /// Do what the chats asked for since the last time; whether they asked for anything.
+    pub(super) fn follow_chats(&mut self) -> bool {
+        let asked = self.chats.take_events();
+        let any = !asked.is_empty();
+        for (of, event) in asked {
+            self.do_for_chat(of, event);
+        }
+        any
+    }
+
+    /// Draw again when what a chat shows changes by itself: how long a turn takes.
+    pub(super) fn wake_for_chats(&mut self) {
+        let panels: Vec<Panel> = self.layout.panels.iter().map(|(panel, _)| *panel).collect();
+        self.wake = self.chats.wake_after(panels.into_iter()).map(|after: Duration| {
+            let messages = self.messages.clone();
+            runtime::spawn(async move {
+                runtime::sleep(after).await;
+                let _ = messages.send(Message::Redraw).await;
+            })
+        });
+    }
+
+    fn do_for_chat(&mut self, of: ChatOf, event: StoreEvent) {
+        match event {
+            StoreEvent::ActiveThreadClosed(id) => self.show_after_closing(&of, &id),
+            StoreEvent::SelectWorkspace(id) => {
+                if let ChatOf::Project(project) = of {
+                    self.show_thread_workspace(project, id);
+                }
+            }
+            StoreEvent::ConfigureThread(request) => {
+                if let ChatOf::Project(project) = of {
+                    self.configure_thread(project, request);
+                }
+            }
+            StoreEvent::OpenFile { thread, path } => {
+                let folder = self.folder_of(&of, &thread);
+                if let Some(folder) = folder {
+                    self.show_of_thread(of, thread, folder.clone(), Showing::File(folder.join(path)));
+                }
+            }
+            StoreEvent::ShowChanges(thread) => {
+                let folder = self.folder_of(&of, &thread);
+                if let Some(folder) = folder {
+                    self.show_of_thread(of, thread, folder, Showing::Changes);
+                }
+            }
+            StoreEvent::SwitchBranch { thread, revision, branch } => self.switch_branch(&of, thread, revision, branch),
+            StoreEvent::OpenArtifact { thread, title } => self.offer_artifact(&of, &thread, &title),
+            StoreEvent::Notify { message, error: true } => self.tell("The chat reports a problem", message),
+            StoreEvent::Notify { message, error: false } => self.tell("Chat", message),
+            StoreEvent::Copy(text) => self.copy(text),
+            // The chat puts these back in its composer itself.
+            StoreEvent::Unsent(_) => {}
+        }
+    }
+
+    /// The folder the thread `id` of the chat of `of` works in.
+    fn folder_of(&mut self, of: &ChatOf, id: &ThreadId) -> Option<PathBuf> {
+        self.chats.chat(of)?.store.thread(id).map(|thread| PathBuf::from(&thread.cwd))
+    }
+
+    /// Switch the folder `thread` of the chat of `of` works in to `branch`, unless a document
+    /// of it open here has unsaved changes.
+    fn switch_branch(&mut self, of: &ChatOf, thread: ThreadId, revision: u64, branch: String) {
+        let ChatOf::Project(project) = of else {
+            return;
+        };
+        let ix = self.ide.read().index_of(project);
+        let Ok(ix) = ix else {
+            return;
+        };
+        self.after(branches::thread_branch(&self.ide, ix, thread, revision, branch), |app, switched| {
+            if let Err(error) = switched {
+                app.tell("Could not switch the branch", format!("{error:#}"));
+            }
+        });
+    }
+
+    /// Show `showing` of `thread`, which works in `folder`: of a project's chat, in the
+    /// workspace that thread works in; of a Lead's, in the project that holds it.
+    fn show_of_thread(&mut self, of: ChatOf, thread: ThreadId, folder: PathBuf, showing: Showing) {
+        match of {
+            ChatOf::Project(project) => self.show_in_thread_workspace(project, thread, showing),
+            ChatOf::Lead(machine) => self.show_for_lead(machine.as_deref(), &folder, showing),
+        }
+    }
+
+    fn show_in_thread_workspace(&mut self, project: ProjectRef, thread: ThreadId, showing: Showing) {
+        let of = ChatOf::Project(project.clone());
+        let request = self.chats.chat(&of).and_then(|chat| shown_thread(&chat.store, &thread).request(project));
+        let Some(request) = request else {
+            return self.tell("Could not show it", "This thread's workspace is not available yet.");
+        };
+        let generation = self.ide.read().selection_generation();
+        let ide = self.ide.clone();
+        let resolving = async move { Ide::resolve_workspace(&ide, request).await };
+        self.after(resolving, move |app, resolved| match resolved {
+            Ok(resolved) if app.still_shows(generation, &of, &thread, &resolved) => app.show(showing),
+            Ok(_) => {}
+            Err(error) => app.tell("Could not show it", format!("{error:#}")),
+        });
+    }
+
+    /// Whether the window still shows `thread` of the chat of `of` with its workspace,
+    /// `resolved`, as it did at `generation`.
+    fn still_shows(&mut self, generation: u64, of: &ChatOf, thread: &ThreadId, resolved: &ResolvedWorkspace) -> bool {
+        let requested = self.chats.chat(of).is_some_and(|chat| chat.store.requested_thread() == Some(thread));
+        let ide = self.ide.read();
+        requested && ide.selection_generation() == generation && ide.current().map(|handle| handle.id()) == Some(resolved.handle.id())
+    }
+
+    /// Show `showing`, asked for by the Lead of `machine` for a thread working in `folder`,
+    /// in the project of that machine that holds it. A file outside the projects opens in
+    /// the one that serves the folder.
+    fn show_for_lead(&mut self, machine: Option<&str>, folder: &Path, showing: Showing) {
+        let place = {
+            let ide = self.ide.read();
+            match &showing {
+                Showing::File(path) => ide.project_holding(machine, path).or_else(|| ide.project_serving_chat(machine, folder)),
+                Showing::Changes => ide.project_holding(machine, folder),
+            }
+        };
+        let Some(ix) = place else {
+            return self.tell("Could not show it", format!("{} is in no project open in code-code", folder.display()));
+        };
+        if self.ide.read().active() != Some(ix) {
+            let activated = self.ide.update(|ide| ide.activate(ix));
+            if let Err(error) = activated {
+                return self.tell("Could not open the project", format!("{error:#}"));
+            }
+            self.sync();
+        }
+        self.show(showing);
+    }
+
+    fn show(&mut self, showing: Showing) {
+        match showing {
+            Showing::File(path) => self.send(Command::OpenFile { path, focus: true }),
+            Showing::Changes => self.show_right_tab(RightPanelTab::Changes),
+        }
+    }
+
+    /// Say where the artifact `title` that `thread` published opens, and copy it: a browser
+    /// opened here may be on another machine than the user.
+    fn offer_artifact(&mut self, of: &ChatOf, thread: &ThreadId, title: &str) {
+        let port = self.ide.read().mcp_port();
+        match code_code_core::artifacts::name_of(title) {
+            Ok(name) => {
+                let url = code_code_mcp::artifact_url(port, of.machine().as_deref(), &thread.0, &name);
+                self.copy(url.clone());
+                self.tell(format!("{title}: its address is copied"), url);
+            }
+            Err(error) => self.tell("Could not open the artifact", format!("{error:#}")),
+        }
+    }
+
+    // The threads.
+
+    /// The thread `closed` of the chat of `of` was closed. When that chat is the one in its
+    /// panel and shows none now, show another of its active threads, else one of the other
+    /// projects, or hide the panel. A Lead's chat lists all its threads instead.
+    fn show_after_closing(&mut self, of: &ChatOf, closed: &ThreadId) {
+        let is_shown = matches!(of, ChatOf::Lead(_)) || self.chats.shown_in(Panel::Chat).as_ref() == Some(of);
+        let Some(chat) = self.chats.chat(of).filter(|chat| is_shown && chat.store.selected().is_none()) else {
+            return;
+        };
+        let next = chat.store.active_threads().first().map(|(active, _)| active.id.clone());
+        if let Some(next) = next {
+            return chat.store.select_thread(next);
+        }
+        if matches!(of, ChatOf::Lead(_)) {
+            return chat.perform(ChatAction::Open(PopupOf::Threads));
+        }
+        let rows = self.chats.active_threads();
+        let next = rows.into_iter().find(|row| matches!(row.of, ChatOf::Project(_)) && (row.of.machine() != of.machine() || row.dot.id != *closed));
+        match next {
+            Some(next) => self.show_thread(next.of, next.dot.id),
+            None => self.show_chat(None),
+        }
+    }
+
+    /// Show the thread `id` of the chat of `of`, in its panel.
+    pub(super) fn show_thread(&mut self, of: ChatOf, id: ThreadId) {
+        let panel = match of {
+            ChatOf::Lead(_) => Panel::Lead,
+            ChatOf::Project(_) => Panel::Chat,
+        };
+        self.chats.chose(&of);
+        let shown = match of {
+            ChatOf::Lead(machine) => self.chats.show_in_lead(&machine, id).and_then(|()| self.ide.update(|ide| ide.show_lead(machine.as_deref()))),
+            ChatOf::Project(project) => self.ide.update(|ide| ide.index_of(&project).and_then(|ix| ide.show_chat(Some(ix), Some(id.0)))),
+        };
+        if let Err(error) = shown {
+            self.tell("Could not show the thread", format!("{error:#}"));
+        }
+        self.sync();
+        self.focus_panel(panel);
+    }
+
+    /// Show the chat of the project at `ix`, or hide the Chat panel for `None`.
+    pub(super) fn show_chat(&mut self, ix: Option<usize>) {
+        let changed = self.ide.update(|ide| ide.show_chat(ix, None));
+        if let Err(error) = changed {
+            self.tell("Could not show the chat", format!("{error:#}"));
+        }
+        self.sync();
+    }
+
+    /// Start a new thread in the chat of `project`, showing both.
+    pub(super) fn new_thread(&mut self, project: ProjectRef) {
+        let ix = self.ide.read().index_of(&project);
+        let Ok(ix) = ix else {
+            return;
+        };
+        if self.ide.read().chat_shown() != Some(ix) {
+            self.show_chat(Some(ix));
+        }
+        if let Some(chat) = self.chats.chat(&ChatOf::Project(project)) {
+            chat.store.new_thread();
+        }
+        self.focus_panel(Panel::Chat);
+    }
+
+    pub(super) fn show_lead(&mut self, machine: Option<&str>) {
+        let shown = self.ide.update(|ide| ide.show_lead(machine));
+        if let Err(error) = shown {
+            self.tell("Could not show the Lead", format!("{error:#}"));
+        }
+        self.sync();
+        self.focus_panel(Panel::Lead);
+    }
+}

@@ -20,13 +20,14 @@ use crate::agent_choice::Pick;
 use crate::project_threads::{ChatScope, CreationState, Making, NewThreadRequest, PendingCreation};
 
 mod timeline;
-mod turns;
 mod workspace_events;
 
 pub use timeline::{CardState, InfoCard, Row, ThreadState, WorkStats, is_steer};
 pub(crate) use timeline::{
-    agent_running, agentloft_mcp_op, is_agent, is_noise, is_spawn_thread, push_runs, spawned_thread_id,
+    agent_running, agentloft_mcp_op, is_agent, is_spawn_thread, push_runs, spawned_thread_id,
 };
+
+pub(crate) use agent_chat_model::items::is_noise;
 
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
 

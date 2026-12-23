@@ -169,7 +169,7 @@ impl Fixture {
     }
 
     fn call(&self, tool: Tool, args: Value) -> anyhow::Result<Value> {
-        runtime::block_on(call_tool(&self.ide, None, ToolId::Server(tool), &ToolArgs::new(args), Asker::Free { home: None }, None))
+        runtime::block_on(call_tool(&self.ide, ToolId::Server(tool), &ToolArgs::new(args), Asker::Free { home: None }, None))
     }
 }
 

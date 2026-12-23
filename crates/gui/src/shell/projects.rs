@@ -64,10 +64,17 @@ impl Shell {
 
     /// Switch to `path` if it is already a project, otherwise add it.
     pub fn open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.ide.update(|ide| ide.open_project(path.clone())) {
-            self.report_open_error(&path, &error, cx);
-        }
-        self.sync(window, cx);
+        let opening = self.ide.update(|ide| ide.open_here(path.clone()));
+        cx.spawn_in(window, async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(error) = opened {
+                    this.report_open_error(&path, &error, cx);
+                }
+                this.sync(window, cx);
+            });
+        })
+        .detach();
     }
 
     /// Tell the user a project did not open.

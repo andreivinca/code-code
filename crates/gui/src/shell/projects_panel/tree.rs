@@ -15,6 +15,7 @@ use gpui_kit::*;
 
 use super::super::{ProjectThreads, Shell};
 use super::ProjectsPanel;
+use super::keys::Choice;
 use super::numbers::{self, Numbered};
 use super::open::open_button;
 use super::rows::{self, ProjectList, Row};
@@ -55,6 +56,8 @@ pub(super) struct Tree<'a> {
     pub(super) threads: &'a Entity<ProjectThreads>,
     /// The machine whose projects show their numbers, while Alt is held.
     pub(super) numbered: Option<&'a Numbered>,
+    /// The row chosen with the keyboard, while the keys go to the panel.
+    pub(super) chosen: Option<&'a Choice>,
 }
 
 /// A machine's level of the tree: its projects, then the machines it added, each with
@@ -117,6 +120,11 @@ impl<'a> Tree<'a> {
             }
         }
         Level { machine, own, added }
+    }
+
+    /// Whether `choice` is the row chosen with the keyboard.
+    pub(super) fn is_chosen(&self, choice: &Choice) -> bool {
+        self.chosen == Some(choice)
     }
 
     /// Add `level` to `items`: its projects, then the machines it added, each followed by
@@ -224,8 +232,10 @@ impl<'a> Tree<'a> {
             .rounded(px(8.))
             .border_1()
             .border_color(border)
-            .bg(theme.sidebar.blend(hover.opacity(0.5)))
-            .hover(|row| row.bg(theme.sidebar.blend(hover)))
+            .map(|row| match self.is_chosen(&Choice::Machine(name.clone())) {
+                true => row.bg(theme.sidebar.blend(hover)),
+                false => row.bg(theme.sidebar.blend(hover.opacity(0.5))).hover(|row| row.bg(theme.sidebar.blend(hover))),
+            })
             .child(label)
             .children(reconnect)
             .children((self.lead != Some(name.as_str())).then(|| self.lead_button(&name, cx)))

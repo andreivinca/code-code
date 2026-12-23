@@ -479,6 +479,14 @@ impl ChatView {
         self.add_images(thread_id, images, cx);
     }
 
+    /// Give the keyboard to the composer of the thread shown.
+    pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(thread) = self.store.read(cx).selected_thread() {
+            let composer = self.composer_for(&thread, window, cx);
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        }
+    }
+
     fn composer_for(
         &mut self,
         thread: &Entity<ThreadState>,

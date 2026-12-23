@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::{Deserialize, Serialize};
+
 use crate::events::FrontendId;
 use crate::git;
 use crate::handle::WorkspaceHandle;
-use crate::machine_name::own_name;
+use crate::machine_name::{elsewhere, own_name};
 use crate::paths;
 use crate::plugin::remote::{RemoteMachine, RemoteProject, RemoteWorkspace};
 use crate::runtime::Model;
@@ -21,7 +23,7 @@ use super::thread_workspaces::WorkspaceRegistry;
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// Which project of the list is meant, however the list changes: its path on its machine.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProjectRef {
     /// Its path; where it runs, for a remote project.
     pub path: PathBuf,
@@ -137,7 +139,7 @@ impl ProjectEntry {
 
     /// The machine it runs on, as it is added here; `None` for this machine.
     pub fn machine(&self) -> Option<String> {
-        self.remote().map(|remote| remote.location())
+        self.remote().and_then(|remote| elsewhere(remote.location()))
     }
 
     /// Whether it runs on `machine` (this one for `None`).

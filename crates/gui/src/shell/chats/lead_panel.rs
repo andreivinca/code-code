@@ -37,6 +37,7 @@ pub struct LeadPanel {
     pub(in crate::shell) chats: HashMap<Option<String>, AgentChat>,
     state: SharedState,
     width: Pixels,
+    focus: FocusHandle,
 }
 
 /// The Lead the panel shows, as the shell reads it from the engine.
@@ -53,9 +54,9 @@ pub struct ShownLead {
 impl LeadPanel {
     /// The panel, as wide as it was last time and showing nothing until the shell says
     /// which Lead, whose chats reach their hosts with `opener`.
-    pub(in crate::shell) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
+    pub(in crate::shell) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState, cx: &mut App) -> Self {
         let width = state.borrow().window.lead_width.map(px).unwrap_or(px(420.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-        Self { shell, ide, opener, shown: ShownLead::default(), chats: HashMap::new(), state, width }
+        Self { shell, ide, opener, shown: ShownLead::default(), chats: HashMap::new(), state, width, focus: cx.focus_handle() }
     }
 
     /// Show the Lead `shown`, opening its chat once its machine can be reached. The
@@ -81,6 +82,14 @@ impl LeadPanel {
         self.width
     }
 
+    /// Make it as wide as `width`, within its limits; saved with the next state write
+    /// (switching projects, opening files, closing).
+    pub fn set_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        self.width = width.clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+        self.state.borrow_mut().window.lead_width = Some(f32::from(self.width));
+        cx.notify();
+    }
+
     /// Whether the panel is shown.
     pub fn is_visible(&self) -> bool {
         self.state.borrow().window.lead_panel_visible()
@@ -95,6 +104,13 @@ impl LeadPanel {
     /// The chat of the Lead shown, while its machine can be reached.
     fn shown_chat(&self) -> Option<&AgentChat> {
         Self::is_reached(&self.shown).then(|| self.chats.get(&self.shown.machine)).flatten()
+    }
+
+    /// Give the keyboard to the message being written to the Lead.
+    pub fn focus_message(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(chat) = self.shown_chat() {
+            chat.focus_message(window, cx);
+        }
     }
 
     /// Connect to the Lead's machine again, after the connection ended.
@@ -119,6 +135,12 @@ impl LeadPanel {
     }
 }
 
+impl Focusable for LeadPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for LeadPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background: Hsla = rgb(theme::CHAT_BACKGROUND).into();
@@ -128,14 +150,11 @@ impl Render for LeadPanel {
         };
         v_flex()
             .id("lead-panel")
+            .track_focus(&self.focus)
             .relative()
             .size_full()
             .bg(background)
-            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| {
-                this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-                this.state.borrow_mut().window.lead_width = Some(f32::from(this.width));
-                cx.notify();
-            }))
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| this.set_width(column::dragged_width(e), cx)))
             .child(body)
     }
 }

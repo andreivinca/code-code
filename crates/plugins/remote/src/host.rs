@@ -1,6 +1,7 @@
 //! A connection to code-code on another machine, over ssh ([`connect`](crate::connect)),
 //! with the protocol's messages on its stdin and stdout; or, to a machine another
-//! machine added, through a tunnel of that machine's code-code, which reaches it.
+//! machine added, through a tunnel of that machine's code-code, which reaches it; or, for a
+//! UI, straight to this machine's own code-code, which it serves its window.
 //! It attaches the remote workspaces this engine shows, keeps their copies up to
 //! date, passes on the commands its frontends send them, and follows the machine's
 //! lists of projects and of machines for a machine added here or there. It also
@@ -10,6 +11,7 @@ mod attachments;
 mod routes;
 #[cfg(test)]
 mod tests;
+mod window;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -19,7 +21,8 @@ use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{DocumentId, Event, Events, WorkspaceId};
-use code_code_core::plugin::remote::{Connection, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
+use code_code_core::machine_name::{HERE, label};
+use code_code_core::plugin::remote::{Connection, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, Window};
 use code_code_core::runtime::{self, WeakModel};
 use code_code_remote_protocol::calls::{self, Call, Wait};
 use code_code_remote_protocol::{self as protocol, ClientMessage, Peer, Request, Response, ServerMessage, THREADS, Welcome};
@@ -30,9 +33,9 @@ use crate::askpass::{Askpass, KnownPasswords};
 use crate::connect::{Ending, Ssh};
 use crate::forward::{local_port, wait_for_port};
 use crate::replica::{CopyOf, Replica};
-use crate::transport::{Incoming, SshConnection, SshLink, Transport, TunnelLink, spawn_connection};
+use crate::transport::{Incoming, SshConnection, SshLink, Transport, TunnelLink, spawn_connection, spawn_local};
 use attachments::Attachment;
-pub(crate) use attachments::keep_attached;
+pub(crate) use attachments::{keep_attached, retry_after};
 use routes::Followed;
 
 /// Where the answer to a request comes, or why none will.
@@ -77,6 +80,8 @@ pub struct Host {
     /// The chats with the agent-chat host there that are open, by their id there:
     /// where the frames the host says go.
     chats: RefCell<HashMap<u64, Sender<String>>>,
+    /// This engine's window, for the code-code of this machine to ask things of.
+    window: RefCell<Option<Rc<dyn Window>>>,
     /// Where this engine tells its frontends what changed.
     events: Events,
     transport: Transport,
@@ -144,6 +149,13 @@ impl Host {
         Self::start_with(machine, out, incoming, transport, events)
     }
 
+    /// Connect to the code-code of this machine, starting it when none runs or comes back
+    /// within `patience`.
+    pub(crate) fn connect_local(patience: Duration, events: Events) -> Rc<Self> {
+        let (out, incoming) = spawn_local(protocol::hello(), patience);
+        Self::start_with(HERE, out, incoming, Transport::Local, events)
+    }
+
     /// The connection to `machine` that sends what goes to `out`, `transport` carrying it,
     /// and takes what comes from `incoming`.
     fn start_with(machine: &str, out: Sender<Value>, incoming: Receiver<Incoming>, transport: Transport, events: Events) -> Rc<Self> {
@@ -165,6 +177,7 @@ impl Host {
             machines: Followed::new(),
             tunnels: RefCell::new(HashMap::new()),
             chats: RefCell::new(HashMap::new()),
+            window: RefCell::new(None),
             events,
             transport,
         });
@@ -224,6 +237,7 @@ impl Host {
         let declined = match &self.transport {
             Transport::Ssh(link) => link.declined(),
             Transport::Tunnel(link) => link.declined(),
+            Transport::Local => false,
             #[cfg(test)]
             Transport::InProcess => false,
         };
@@ -285,7 +299,7 @@ impl Host {
                 self.send_message(message);
             }
             Err(error) => {
-                let _ = reply.try_send(Err(format!("The request could not be sent to {}: {error}", self.machine)));
+                let _ = reply.try_send(Err(format!("The request could not be sent to {}: {error}", label(&self.machine))));
             }
         }
         answer
@@ -339,7 +353,7 @@ impl Host {
         if let Some(reason) = self.ended_because() {
             anyhow::bail!("{reason}");
         }
-        let welcome = self.welcome().ok_or_else(|| anyhow::anyhow!("Not connected to {}", self.machine))?;
+        let welcome = self.welcome().ok_or_else(|| anyhow::anyhow!("Not connected to {}", label(&self.machine)))?;
         Ok(&welcome.peer)
     }
 
@@ -363,12 +377,16 @@ impl Host {
         if let Some(result) = smol::future::or(answered, late).await {
             return result;
         }
-        self.end(Ending::because(format!("{} stopped answering", self.machine)));
+        self.end(Ending::because(format!("{} stopped answering", label(&self.machine))));
         Self::ask(answer).await
     }
 
     fn on_message(self: &Rc<Self>, message: ServerMessage) {
         match message {
+            ServerMessage::Welcome(welcome) if matches!(self.transport, Transport::Local) && welcome.peer.mismatch().is_some() => {
+                let theirs = welcome.peer.version;
+                self.end(Ending::because(format!("Another build of code-code ({theirs}) still runs in the background. End it with `code-code stop`, and this one connects by itself.")));
+            }
             ServerMessage::Welcome(welcome) => {
                 let _ = self.welcome.set(welcome);
                 self.welcoming.close();
@@ -435,6 +453,9 @@ impl Host {
                     self.events.emit(Event::Error { workspace: Some(copy.read().id()), title, message });
                 }
             }
+            ServerMessage::Notice { title, message } => self.events.emit(Event::Error { workspace: None, title, message }),
+            ServerMessage::WindowCall { call, asks } => self.on_window_call(call, asks),
+            ServerMessage::Stopping => self.events.emit(Event::StopRequested),
         }
     }
 
@@ -506,7 +527,7 @@ impl Host {
             }
         }
         self.chats.borrow_mut().clear();
-        let through_it = format!("the connection to {} ended: {reason}", self.machine);
+        let through_it = format!("the connection to {} ended: {reason}", label(&self.machine));
         let tunnels: Vec<_> = self.tunnels.borrow_mut().drain().map(|(_, route)| route).chain(opening).collect();
         for route in tunnels {
             let _ = route.to.try_send(Incoming::Ended(Ending::because(through_it.clone())));

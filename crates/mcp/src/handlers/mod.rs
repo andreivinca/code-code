@@ -32,8 +32,8 @@ use code_code_core::events::FrontendId;
 use code_code_core::runtime::{self, Model};
 use serde_json::Value;
 
-use crate::caller::{Calling, Origin, Threads};
-use crate::{Tool, ToolArgs, ToolCall, ToolId, WindowTools};
+use crate::caller::{Calling, Origin, Role, Threads};
+use crate::{Tool, ToolArgs, ToolCall, ToolId, window};
 
 pub(crate) use remote_calls::RemoteCalls;
 use target::{Asker, Route, Target};
@@ -45,31 +45,31 @@ const POLL: Duration = Duration::from_millis(300);
 /// every window takes them as another's.
 static AGENTS: LazyLock<FrontendId> = LazyLock::new(FrontendId::next);
 
-/// Run `call` and answer it; failures are answers too, for the model to read. `window`
-/// runs the tools of the window that shows the engine, when one does. What the chat's
-/// host keeps of the caller's thread comes from `threads`.
-pub(crate) async fn run(ide: Model<Ide>, window: Option<Rc<dyn WindowTools>>, threads: Rc<Threads>, call: Box<ToolCall>) {
+/// Run `call` and answer it; failures are answers too, for the model to read. What the
+/// chat's host keeps of the caller's thread comes from `threads`.
+pub(crate) async fn run(ide: Model<Ide>, threads: Rc<Threads>, call: Box<ToolCall>) {
     let ToolCall { tool, args, origin, reply } = *call;
-    let result = answer(&ide, window.as_deref(), &threads, tool, args, &origin).await.map_err(|e| format!("{e:#}"));
+    let result = answer(&ide, &threads, tool, args, &origin).await.map_err(|e| format!("{e:#}"));
     let _ = reply.send(result).await;
 }
 
 /// The answer to a call of `tool` with `args` from `origin`: on the workspace its thread
 /// works in, when its chat bound it to one; failing when the chat's host cannot say
 /// where that is.
-async fn answer(ide: &Model<Ide>, window: Option<&dyn WindowTools>, threads: &Threads, tool: ToolId, args: ToolArgs, origin: &Origin) -> anyhow::Result<Value> {
+async fn answer(ide: &Model<Ide>, threads: &Threads, tool: ToolId, args: ToolArgs, origin: &Origin) -> anyhow::Result<Value> {
     let record = threads.of(origin).await?;
     if tool == ToolId::Server(Tool::GetAgentInstructions) {
         let calling = Calling::from_record(ide, origin, record.as_ref()).await;
         return instructions::get_agent_instructions(&calling);
     }
     let args = with_callers_thread(&tool, args, origin);
+    let args = with_leads_permissions(&tool, args, Role::of(record.as_ref()));
     let asker = {
         let ide = ide.read();
         let home = origin.project(&ide, record.as_ref()).map(|ix| ide.projects()[ix].reference());
         Asker::of(record.and_then(|record| record.binding), home)
     };
-    call_tool(ide, window, tool, &args, asker, None).await
+    call_tool(ide, tool, &args, asker, None).await
 }
 
 /// `args` of a call of `tool` with `thread` the caller's, when the tool defaults to it
@@ -82,12 +82,28 @@ fn with_callers_thread(tool: &ToolId, args: ToolArgs, origin: &Origin) -> ToolAr
     }
 }
 
-/// Run a call of `tool` with `args` for `asker` where it goes ([`Route::of`]).
-async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: ToolId, args: &ToolArgs, asker: Asker, frontend: Option<FrontendId>) -> anyhow::Result<Value> {
+/// `args` of a call of `tool` by a caller of `role`, saying that a thread started by the
+/// agent of a machine's Lead runs in `auto`: the user talks to the Lead, so a thread
+/// that asked before every tool would wait for approvals nobody sees.
+fn with_leads_permissions(tool: &ToolId, args: ToolArgs, role: Role) -> ToolArgs {
+    if role == Role::Lead && *tool == ToolId::Server(Tool::SendChatMessage) {
+        return args.with_text(chat::NEW_THREAD_PERMISSION_MODE, "auto".to_string());
+    }
+    args
+}
+
+/// Run a call of `tool` with `args` for `asker` where it goes ([`Route::of`]). What it shows,
+/// it shows to `frontend`, the caller's own, else in the window attached that was used last.
+async fn call_tool(ide: &Model<Ide>, tool: ToolId, args: &ToolArgs, asker: Asker, frontend: Option<FrontendId>) -> anyhow::Result<Value> {
     let target = match Route::of(ide, &tool, args, asker).await? {
         Route::Machine { machine, args } => return machine.call_tool(tool.name().to_string(), args).await,
         Route::Remote { workspace, args } => {
             if tool == ToolId::Server(Tool::OpenFile) {
+                let attached = ide.read().window_in_front().cloned();
+                if let Some(attached) = attached {
+                    let project = ide.read().reference_of(&workspace)?;
+                    return attached.window.open_file(project, args).await;
+                }
                 Ide::show_remote(ide, &workspace).await?;
             }
             return workspace.call_tool(tool.name().to_string(), args).await;
@@ -96,6 +112,9 @@ async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: Too
         Route::Here(mut target) => {
             target.bind_editor(frontend);
             target.ensure_takes(ide, &tool)?;
+            if frontend.is_none() && shows_project(&tool, args)? {
+                target.show_in_window(ide).await?;
+            }
             Some(target)
         }
     };
@@ -104,7 +123,16 @@ async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: Too
         ToolId::Server(server) => server_tool(ide, *server, target.as_ref(), args).await,
         ToolId::Plugin { kind, name } => run::plugin_tool(kind, name, here()?, args),
         ToolId::Remote { kind, name } => projects::remote_plugin_tool(kind, name, ide, args).await,
-        ToolId::Window(name) => window.ok_or_else(|| anyhow::anyhow!("No window shows code-code; {name} needs one"))?.call(name, args).await,
+        ToolId::Window(name) => window::call(ide, name, args).await,
+    }
+}
+
+/// Whether a call of `tool` with `args` is to show the user something in its project.
+fn shows_project(tool: &ToolId, args: &ToolArgs) -> anyhow::Result<bool> {
+    match tool {
+        ToolId::Server(Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer | Tool::SelectTerminal) => Ok(true),
+        ToolId::Server(Tool::OpenTerminal) => args.boolean("select", true),
+        _ => Ok(false),
     }
 }
 
@@ -138,9 +166,9 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::NavigateBack => files::navigate_back(ide, here()?),
         Tool::NavigateForward => files::navigate_forward(ide, here()?),
         Tool::RevealInExplorer => files::reveal_in_explorer(ide, here()?, args),
-        Tool::OpenProject => projects::open_project(ide, args),
+        Tool::OpenProject => projects::open_project(ide, args).await,
         Tool::ListWorktrees => projects::list_worktrees(ide, here()?).await,
-        Tool::SwitchWorktree => projects::switch_worktree(ide, here()?, args),
+        Tool::SwitchWorktree => projects::switch_worktree(ide, here()?, args).await,
         Tool::SetBreakpoints => debugging::set_breakpoints(here()?, args),
         Tool::ListBreakpoints => debugging::list_breakpoints(here()?),
         Tool::GetDebugState => debugging::get_debug_state(here()?, args).await,
@@ -206,7 +234,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::GetChatAgentInfo => chat::get_chat_agent_info(ide, here()?, args).await,
         Tool::ListProjectForms => Ok(projects::list_project_forms(ide)),
         Tool::TestProjectForm => projects::test_project_form(ide, args).await,
-        Tool::CreateProject => projects::create_project(ide, args),
+        Tool::CreateProject => projects::create_project(ide, args).await,
         Tool::EditProject => projects::edit_project(ide, here()?, args),
         Tool::GetTree => views::get_tree(here()?, args).await,
         Tool::RefreshTree => views::refresh_tree(here()?, args).await,

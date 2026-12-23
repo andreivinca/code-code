@@ -764,6 +764,9 @@ where
             | ServerMessage::DiskChanged { .. }
             | ServerMessage::OpenUrl(_)
             | ServerMessage::CopyToClipboard(_)
+            | ServerMessage::Notice { .. }
+            | ServerMessage::WindowCall { .. }
+            | ServerMessage::Stopping
             | ServerMessage::Error { .. } => {}
         }
     };

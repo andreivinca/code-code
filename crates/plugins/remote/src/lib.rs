@@ -11,7 +11,8 @@
 //! running there, started without a window if none is (`relay`). That code-code
 //! serves its projects and its chats (`server`); this one keeps a copy of each
 //! workspace it shows (`replica`) and sends it the commands of its frontends
-//! (`host`). A machine that wants a password asks for it in the window ([`askpass`]).
+//! (`host`). A UI shows this machine's own code-code the same way, connected straight to
+//! its port. A machine that wants a password asks for it in the window ([`askpass`]).
 
 mod askpass;
 mod connect;
@@ -22,32 +23,40 @@ mod hosts;
 mod machine;
 mod relay;
 mod replica;
+mod running;
 mod server;
 mod tools;
 mod transport;
 mod workspace;
 
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 use code_code_core::Ide;
+use code_code_core::core_seat::CoreSeat;
 use code_code_core::events::Events;
-use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Flow, RemoteMachine, RemotePlugin, RemoteProject};
+use code_code_core::machine_name::HERE;
+use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Core, Flow, RemoteMachine, RemotePlugin, RemoteProject};
 use code_code_core::runtime::{LocalFuture, Model};
 use serde_json::Value;
 
 pub use askpass::{askpass, askpass_requested};
 pub use code_code_remote_protocol::RELAY_ARG;
 pub use relay::attach_stdio;
+pub use running::{FOR_UI_ARG, Running};
 
 use flow::ReachMachine;
 use hosts::{Hosts, Reach};
 use machine::{CodeCodeMachine, SavedMachine};
+use server::Published;
 use workspace::{CodeCodeWorkspace, Saved};
 
 /// The remote code-code plugin, with its connections to other machines.
 #[derive(Default)]
 pub struct RemoteCodeCodePlugin {
     hosts: Hosts,
+    /// What lets other machines find this code-code, once it serves them.
+    published: OnceCell<Published>,
 }
 
 impl RemoteCodeCodePlugin {
@@ -90,6 +99,10 @@ impl RemotePlugin for RemoteCodeCodePlugin {
         Ok(CodeCodeWorkspace::restore(&machine, project, &self.reach(events), tabs))
     }
 
+    fn core(&self, events: &Events) -> Option<Rc<dyn Core>> {
+        Some(CodeCodeMachine::added(HERE, &self.reach(events)))
+    }
+
     fn agent_tools(&self) -> Vec<Value> {
         tools::definitions()
     }
@@ -98,7 +111,8 @@ impl RemotePlugin for RemoteCodeCodePlugin {
         tools::call(name, args, &self.reach(events))
     }
 
-    fn serve(&self, ide: &Model<Ide>, tools: Rc<dyn AgentTools>) -> anyhow::Result<()> {
-        server::serve(ide, tools, &self.hosts)
+    fn serve(&self, ide: &Model<Ide>, tools: Rc<dyn AgentTools>, seat: &CoreSeat) -> anyhow::Result<()> {
+        let published = server::serve(ide, tools, &self.hosts, seat)?;
+        self.published.set(published).map_err(|_| anyhow::anyhow!("This code-code serves other machines already"))
     }
 }

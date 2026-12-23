@@ -23,6 +23,13 @@ same `target/` folder.
 The engine and the MCP server build and test without a display; only the desktop app needs one
 to run.
 
+`cargo run --no-default-features --features sql -- tui [path]` runs the terminal UI without
+building the desktop, as the headless install does. It shows the code-code you use, when that one
+speaks the same protocol, and its agents are real ones: to
+try a change apart from both, give it `XDG_RUNTIME_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `AGENT_CHAT_HOME` and
+`HOME` of its own. The chat's host has a scripted agent, `fake`, whose prompts choose what it
+does (`approve`, `question`, `slow`, `bgagents`).
+
 The build must stay warning-free (TR-70).
 
 Diagnostic: `code-code --dump <solution>` prints the configurations, launch profiles, startable
@@ -36,6 +43,8 @@ Rebuilding on Windows fails with "Access is denied" while `code-code.exe` is run
 crates/core/  the engine, with no UI (see architecture.md for each module)
 crates/mcp/   the MCP server and its tools
 crates/gui/   the desktop app
+crates/tui/   the terminal UI (`code-code tui`)
+crates/tui-kit/  what the terminal UI and its chat are drawn with
 crates/storage/  file replacement shared by the engine, phone, chat host and SQL plugin
 crates/checkout/  shared Git checkout locks
 crates/document-ui/  document views shared by the desktop and phone
@@ -47,7 +56,8 @@ crates/remote-protocol/  messages and framing shared by remote clients and hosts
 crates/remote-client/  client for a remote engine over SSH or another stream
 crates/chat/  the projects' chats, on the chat's crates below
 crates/agent-chat/  the chat, taken from Agentloft (docs/agent-chat): core and host (the
-              agent-chat-host program, which runs the agents), connect, chat-ui (the view)
+              agent-chat-host program, which runs the agents), connect, chat-ui (the view),
+              chat-tui (the view in a terminal), chat-model (the rules both follow)
 crates/plugins/dotnet/  the .NET plugin (solutions, dotnet, netcoredbg, Roslyn)
 crates/plugins/nodejs/  the Node.js plugin (package.json scripts, js-debug, TypeScript)
 crates/plugins/go/  Go modules and debugging with Delve
@@ -55,7 +65,7 @@ crates/plugins/rust/  Cargo workspaces and debugging with CodeLLDB
 crates/plugins/sql/  PostgreSQL and SQL Server projects
 crates/plugins/remote/  remote projects, replicas and tunnels
 mobile/       the shared phone app, desktop preview and platform builds
-src/          the code-code binary: window, `serve`, `--dump`, `--mcp-stdio`
+src/          the code-code binary: the commands (`command_line.rs`) and the service (`service.rs`)
 docs/         this documentation
 ```
 
@@ -142,6 +152,7 @@ Before handing work over, run:
 
 ```sh
 cargo check --locked -p code-code --no-default-features
+cargo check --locked -p code-code --no-default-features --features sql
 cargo clippy --locked --workspace --all-targets
 cargo test --locked --workspace -j 3 --no-fail-fast
 cargo test --locked -p code-code-mobile --features preview --lib

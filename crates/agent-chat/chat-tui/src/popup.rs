@@ -1,0 +1,244 @@
+//! The lists that open over the conversation: threads, models and the other settings.
+
+use agent_chat_model::active::{DotState, is_working};
+use agent_chat_model::artifacts::Published;
+use agent_chat_model::choice::Pick;
+use agent_chat_model::names::{harness_name, mode_label};
+use agent_chat_model::threads::{in_history, row_title};
+use code_code_tui_kit::{ChoiceList, theme};
+use loft_client::model::ThreadModel;
+use loft_protocol::{Item, ItemStatus, PermissionMode, Thread, ThreadStatus, ThreadWorkspace};
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+
+use crate::Painter;
+use crate::action::{Action, PopupOf};
+use crate::place;
+use crate::store::Store;
+use crate::transcript::{agent_title, time_of_agent};
+use crate::work::Work;
+
+const MODES: [Option<PermissionMode>; 6] =
+    [None, Some(PermissionMode::ReadOnly), Some(PermissionMode::AskAll), Some(PermissionMode::AcceptEdits), Some(PermissionMode::Auto), Some(PermissionMode::FullAccess)];
+
+pub type Choice = code_code_tui_kit::Choice<Action>;
+
+/// What stands for the threads while none is active.
+pub const NO_THREADS: &str = "◷";
+
+/// The dot that tells how a thread stands, and its color.
+pub fn dot(status: ThreadStatus, unread: bool) -> (&'static str, Color) {
+    match status {
+        ThreadStatus::WaitingApproval => ("●", theme::WARNING),
+        ThreadStatus::Running => ("●", theme::ACCENT),
+        ThreadStatus::Error => ("●", theme::ERROR),
+        _ if unread => ("●", theme::RUNNING),
+        _ => ("○", theme::MUTED),
+    }
+}
+
+/// The dot of a thread listed among those of other chats: a Lead's is a ring, golden while
+/// there is nothing to tell.
+pub fn dot_of(state: DotState) -> (&'static str, Color) {
+    match (state.lead, dot(state.status, state.unread())) {
+        (true, ("○", _)) => ("○", theme::GOLD),
+        (true, (_, color)) => ("◉", color),
+        (false, dot) => dot,
+    }
+}
+
+pub struct Popup {
+    pub of: PopupOf,
+    list: ChoiceList,
+    /// Where it was drawn last.
+    pub area: Rect,
+}
+
+impl Popup {
+    pub fn new(of: PopupOf) -> Self {
+        let placeholder = match of {
+            PopupOf::Threads => "Search threads",
+            PopupOf::Worktrees => "Search worktrees",
+            PopupOf::Branches => "Search branches",
+            _ => "Search",
+        };
+        Self { of, list: ChoiceList::new(placeholder), area: Rect::default() }
+    }
+
+    fn title(&self) -> &'static str {
+        match self.of {
+            PopupOf::Threads => "Threads",
+            PopupOf::Model => "Model",
+            PopupOf::Effort => "Effort",
+            PopupOf::Mode => "Permissions",
+            PopupOf::Place => "Work in",
+            PopupOf::Worktrees => "Worktree",
+            PopupOf::Branches => "Branch",
+            PopupOf::Artifacts => "Artifacts",
+            PopupOf::Fork(_) => "Fork with",
+            PopupOf::Revert(_) => "Put the files back as they were before this turn?",
+        }
+    }
+
+    /// The rows the search leaves, as the store has them now.
+    fn choices(&self, store: &Store) -> Vec<Choice> {
+        let choices = match (&self.of, store.selected().and_then(|id| store.thread(id))) {
+            (PopupOf::Threads, _) => return self.threads(store),
+            (_, None) => Vec::new(),
+            (PopupOf::Model, Some(thread)) => models(store, thread),
+            (PopupOf::Effort, Some(thread)) => efforts(store, thread),
+            (PopupOf::Mode, Some(thread)) => MODES.into_iter().map(|mode| Choice::new(mode_label(mode), Action::Pick(Pick::PermissionMode(mode))).chosen(thread.permission_mode == mode)).collect(),
+            (PopupOf::Place, Some(thread)) => place::choices(store, thread),
+            (PopupOf::Worktrees, Some(thread)) => place::worktrees(store, thread),
+            (PopupOf::Branches, Some(thread)) => place::branches(store, thread),
+            (PopupOf::Artifacts, Some(_)) => work(store),
+            (PopupOf::Fork(turn), Some(thread)) => {
+                let fork = |agent: loft_protocol::HarnessId| {
+                    let detail = match agent == thread.harness {
+                        true => "same conversation",
+                        false => "handoff summary",
+                    };
+                    Choice::new(harness_name(&agent), Action::Fork(agent, turn.clone())).detail(detail)
+                };
+                store.agents().into_iter().map(fork).collect()
+            }
+            (PopupOf::Revert(turn), Some(_)) => vec![Choice::new("Keep the files as they are", Action::Dismiss), Choice::new("Put them back", Action::Revert(turn.clone())).detail("changes made since are lost")],
+        };
+        self.list.matching(choices)
+    }
+
+    /// The chat's active threads, then the closed ones, the one touched last first.
+    fn threads(&self, store: &Store) -> Vec<Choice> {
+        let active = store.active_threads();
+        let detail = |thread: &Thread| match &thread.workspace {
+            ThreadWorkspace::Worktree { branch, .. } => branch.clone(),
+            _ => harness_name(&thread.harness).to_string(),
+        };
+        let row = |thread: &Thread| Choice::new(row_title(thread), Action::SelectThread(thread.id.clone())).detail(detail(thread));
+        let open = active.iter().map(|(entry, thread)| {
+            let shown = store.selected() == Some(&thread.id);
+            row(thread).under("Active threads").marked(dot(thread.status, entry.unread && !shown)).deletes(Action::CloseThread(thread.id.clone()))
+        });
+        let mut choices = self.list.found(open.collect());
+        let has_idle = active.iter().any(|(_, thread)| store.selected() != Some(&thread.id) && !is_working(thread.status));
+        if has_idle && !self.list.is_searching() {
+            choices.push(Choice::new("Close idle", Action::CloseIdle).under("Active threads").marked(("×", theme::MUTED)));
+        }
+        let mut closed: Vec<&Thread> = store.listed_threads().filter(|thread| in_history(thread) && !active.iter().any(|(entry, _)| entry.id == thread.id)).collect();
+        closed.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at_ms));
+        choices.extend(self.list.first_found(closed.into_iter().map(|thread| row(thread).under("Closed threads")).collect(), Action::LoadMore));
+        if choices.is_empty() {
+            choices.push(Choice::says("No threads found"));
+        }
+        choices
+    }
+
+    pub fn load_more(&mut self) {
+        self.list.load_more();
+    }
+
+    pub fn paste(&mut self, pasted: &str) {
+        self.list.paste(pasted);
+    }
+
+    pub fn scroll(&mut self, rows: isize) {
+        self.list.scroll(rows);
+    }
+
+    pub fn key(&mut self, key: KeyEvent, store: &Store) -> Option<Action> {
+        match (key.code, &self.of) {
+            (KeyCode::Esc, PopupOf::Worktrees | PopupOf::Branches) => Some(Action::Open(PopupOf::Place)),
+            (KeyCode::Esc, _) => Some(Action::Dismiss),
+            _ => self.list.key(key, &self.choices(store)),
+        }
+    }
+
+    /// Draw it in `area`, over what is there, beside what opened it: the header is above,
+    /// the composer below.
+    pub fn draw(&mut self, painter: &mut Painter, area: Rect, store: &Store, has_keyboard: bool) {
+        let choices = self.choices(store);
+        let height = (self.list.height(&choices) + 2).min(area.height);
+        let area = match self.of {
+            PopupOf::Threads | PopupOf::Place | PopupOf::Worktrees | PopupOf::Branches | PopupOf::Artifacts => Rect { height, ..area },
+            _ => Rect { y: area.bottom() - height, height, ..area },
+        };
+        painter.fill(area, theme::POPOVER);
+        painter.hits.add(area, Action::Nothing);
+        self.area = area;
+        painter.frame(area, theme::BORDER);
+        painter.text(area.x + 2, area.y, area.width.saturating_sub(4), &format!(" {} ", self.title()), Style::new().fg(theme::BRIGHT).add_modifier(Modifier::BOLD));
+        if area.height < 5 {
+            return;
+        }
+        let inside = Rect { x: area.x + 1, y: area.y + 1, width: area.width - 2, height: area.height - 2 };
+        self.list.draw(painter, inside, &choices, has_keyboard);
+    }
+}
+
+/// The files changed where the thread shown works, its artifacts and its subagents.
+fn work(store: &Store) -> Vec<Choice> {
+    let Work { changed_files, artifacts, subagents } = Work::shown(store);
+    let mut choices = Vec::new();
+    if changed_files > 0 {
+        choices.push(Choice::new("Changed files", Action::ShowChanges).detail(changed_files.to_string()).marked(("±", theme::MUTED)));
+    }
+    choices.extend(artifacts.into_iter().map(|published| artifact(published).under("Artifacts")));
+    if let Some(model) = store.shown_model() {
+        choices.extend(subagents.into_iter().map(|item| subagent(model, item).under("Subagents")));
+    }
+    if choices.is_empty() {
+        choices.push(Choice::says("No artifacts, subagents or changed files yet"));
+    }
+    choices
+}
+
+fn subagent(model: &ThreadModel, item: &Item) -> Choice {
+    let color = match item.status == ItemStatus::InProgress {
+        true => theme::ACCENT,
+        false => theme::MUTED,
+    };
+    Choice::new(agent_title(item), Action::ShowAgent(item.id.clone())).detail(time_of_agent(model, item).unwrap_or_default()).marked(("◈", color))
+}
+
+fn artifact(Published { title, version, .. }: Published) -> Choice {
+    let detail = version.map(|version| format!("v{version}")).unwrap_or_default();
+    Choice::new(title.clone(), Action::OpenArtifact(title)).detail(detail).marked(("▤", theme::ACCENT))
+}
+
+fn models(store: &Store, thread: &Thread) -> Vec<Choice> {
+    let mut choices = Vec::new();
+    for agent in store.agents() {
+        let own = agent == thread.harness;
+        let section = harness_name(&agent);
+        let default = match own {
+            true => Pick::Model(None),
+            false => Pick::Agent(agent.clone()),
+        };
+        choices.push(Choice::new("Default", Action::Pick(default)).under(section).chosen(own && thread.model.is_none()));
+        match store.models_of(&agent) {
+            Ok(models) => {
+                let runs = store.model_of(thread).filter(|_| own && thread.model.is_some());
+                let row = |model: &loft_protocol::ModelInfo| {
+                    let pick = match own {
+                        true => Action::Pick(Pick::Model(Some(model.id.clone()))),
+                        false => Action::PickModelOf(agent.clone(), model.id.clone()),
+                    };
+                    Choice::new(model.display_name.clone(), pick).under(section).detail(model.description.clone().unwrap_or_default()).chosen(runs == Some(model))
+                };
+                choices.extend(models.iter().map(row));
+            }
+            Err(why) => choices.push(Choice::says(why).under(section)),
+        }
+    }
+    choices
+}
+
+fn efforts(store: &Store, thread: &Thread) -> Vec<Choice> {
+    let model = store.model_of(thread);
+    let mut choices = vec![Choice::new("Default", Action::Pick(Pick::Effort(None))).detail(model.and_then(|model| model.default_effort.clone()).unwrap_or_default()).chosen(thread.effort.is_none())];
+    for effort in model.into_iter().flat_map(|model| &model.efforts) {
+        choices.push(Choice::new(effort.clone(), Action::Pick(Pick::Effort(Some(effort.clone())))).chosen(thread.effort.as_ref() == Some(effort)));
+    }
+    choices
+}

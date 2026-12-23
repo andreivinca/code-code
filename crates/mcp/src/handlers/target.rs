@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::caller::features_of;
 use crate::tools::Scope;
-use crate::{ToolArgs, ToolId};
+use crate::{ToolArgs, ToolId, window};
 
 /// What `project` is for this machine's Lead: the left panel's chat, in no project.
 pub(super) const LEAD: &str = "@lead";
@@ -239,6 +239,19 @@ impl Target {
             Target::Owner(owner) => ide.show_original(ide.index_of(owner)?),
             Target::Workspace(place) => ide.present(&place.resolved),
         }
+    }
+
+    /// Show the project acted on, in the workspace acted in, in the window attached that was
+    /// used last, whose editors the call acts on from now on. Without one nothing changes.
+    pub(super) async fn show_in_window(&mut self, ide: &Model<Ide>) -> anyhow::Result<()> {
+        let Target::Workspace(place) = self else {
+            return Ok(());
+        };
+        let shown = window::show(ide, place.resolved.owner.clone(), place.resolved.thread.clone()).await?;
+        if shown.is_some() {
+            self.bind_editor(shown);
+        }
+        Ok(())
     }
 
     /// What an answer gives as its `project`: the project's path, or [`LEAD`].

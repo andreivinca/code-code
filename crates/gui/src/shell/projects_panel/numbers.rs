@@ -74,12 +74,12 @@ impl ProjectsPanel {
     }
 
     /// What `read` reads of the tree's root level, as the list shows it now.
-    fn with_level<R>(&self, cx: &mut Context<Self>, read: impl FnOnce(&Level) -> R) -> R {
+    pub(super) fn with_level<R>(&self, cx: &mut Context<Self>, read: impl FnOnce(&Level) -> R) -> R {
         let view = self.view();
         let machines = self.machines();
         let lead = self.lead_machine();
         let shown = self.rows(&view, lead.as_deref(), cx);
-        let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), threads: &self.threads, numbered: None };
+        let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), threads: &self.threads, numbered: None, chosen: None };
         read(&tree.level(lead.as_deref(), shown))
     }
 }

@@ -1,8 +1,8 @@
 //! The chats with coding agents: the panels that show them (`chat_panel.rs` a project's,
-//! `lead_panel.rs` a machine's Lead's), a chat both show (`agent_chat.rs`) with what the
-//! engine remembers of it (`kept.rs`), the threads of all projects (`project_threads.rs`),
-//! and what the window does for a thread: shows the workspace it works in
-//! (`selection.rs`) and what of it the chat asks for (`actions.rs`). Here: which chat
+//! `lead_panel.rs` a machine's Lead's), a chat both show (`agent_chat.rs`) with the
+//! other folders its threads work in (`folders.rs`), the threads of all projects
+//! (`project_threads.rs`), and what the window does for a thread: shows the workspace it
+//! works in (`selection.rs`) and what of it the chat asks for (`actions.rs`). Here: which chat
 //! shows, and what a chat asks of the window itself.
 
 mod actions;
@@ -10,7 +10,7 @@ mod agent_chat;
 mod agent_watch;
 mod branches;
 mod chat_panel;
-mod kept;
+mod folders;
 mod lead_panel;
 mod project_picker;
 mod project_threads;
@@ -81,7 +81,7 @@ impl Shell {
     /// one for `None`) published, in the system's browser, from code-code's MCP server
     /// here, which follows its newer versions.
     pub fn open_chat_artifact(&mut self, machine: Option<&str>, thread: &str, title: &str, cx: &mut Context<Self>) {
-        let port = self.ide.read().state().borrow().mcp_port();
+        let port = self.ide.read().mcp_port();
         match code_code_core::artifacts::name_of(title) {
             Ok(name) => cx.open_url(&code_code_mcp::artifact_url(port, machine, thread, &name)),
             Err(error) => self.show_error("Could not open the artifact", &format!("{error:#}"), cx),

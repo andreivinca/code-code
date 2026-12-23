@@ -4,10 +4,11 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::machine_name::joined;
-use code_code_core::plugin::remote::{Connection, Flow, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose};
+use code_code_core::plugin::remote::{Connection, Core, Flow, MachineChange, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose, Window};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::runtime::LocalFuture;
 use code_code_core::runtime;
@@ -19,6 +20,9 @@ use smol::channel::{Receiver, Sender, unbounded};
 use crate::flow::OpenProject;
 use crate::hosts::Reach;
 use crate::workspace::CodeCodeWorkspace;
+
+/// How long this machine's own code-code gets to say it took what a UI that quits told it.
+const SETTLES_WITHIN: Duration = Duration::from_secs(2);
 
 /// Another machine's code-code, added here or by a machine added here.
 pub(crate) struct CodeCodeMachine {
@@ -167,6 +171,66 @@ impl RemoteMachine for CodeCodeMachine {
     fn saved(&self) -> Value {
         let saved = SavedMachine { machine: self.name.clone(), program: self.reach.hosts.program(&self.name) };
         serde_json::to_value(saved).unwrap_or_default()
+    }
+}
+
+/// Asked only of the machine called [`HERE`](code_code_core::machine_name::HERE).
+impl Core for CodeCodeMachine {
+    fn keep_connected(&self) {
+        self.reach.clone().keep_core();
+    }
+
+    fn settle(&self) -> LocalFuture<()> {
+        if self.connection() != Connection::Online {
+            return Box::pin(std::future::ready(()));
+        }
+        let host = self.reach.host(&self.name);
+        Box::pin(async move {
+            // Requests are answered in the order they were made.
+            let answered = async { drop(host.call(calls::list_projects()).await) };
+            smol::future::or(answered, runtime::sleep(SETTLES_WITHIN)).await;
+        })
+    }
+
+    fn mcp_port(&self) -> Option<u16> {
+        self.reach.hosts.welcome(&self.name)?.mcp_port
+    }
+
+    fn ends_with_uis(&self) -> bool {
+        self.reach.hosts.welcome(&self.name).is_some_and(|welcome| welcome.ends_with_uis)
+    }
+
+    fn stop(&self) -> LocalFuture<anyhow::Result<()>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.call(calls::stop(true)).await })
+    }
+
+    fn serve_window(&self, window: Rc<dyn Window>) {
+        self.reach.hosts.serve_window(window);
+    }
+
+    fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {
+        let host = self.reach.host(&self.name);
+        let reach = self.reach.clone();
+        Box::pin(async move { CodeCodeWorkspace::open(&host, path, &reach).await })
+    }
+
+    fn project_shown(&self, path: PathBuf) {
+        let host = self.reach.host(&self.name);
+        runtime::spawn(async move {
+            let _ = host.call(calls::project_shown(path)).await;
+        })
+        .detach();
+    }
+
+    fn move_project(&self, path: PathBuf, to: usize) -> LocalFuture<anyhow::Result<()>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.call(calls::move_project(path, to)).await })
+    }
+
+    fn change_machines(&self, change: MachineChange) -> LocalFuture<anyhow::Result<()>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.call(calls::change_machines(change)).await })
     }
 }
 

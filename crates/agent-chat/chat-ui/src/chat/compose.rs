@@ -5,7 +5,7 @@
 //! composer.
 
 use super::ChatView;
-use crate::recall::{Recall, Step};
+use agent_chat_model::recall::{self, Recall, Step};
 use crate::store::ThreadState;
 use crate::theme::Palette;
 use crate::thread_ref::{Found, Listed, MAX_THREADS, ThreadRef};
@@ -263,7 +263,7 @@ impl ChatView {
 /// typed, without the lines that stand for thread chips (`recall_threads`
 /// brings those back as chips).
 fn prompts(thread: &ThreadState) -> Vec<String> {
-    crate::recall::history(said(thread).map(|text| crate::thread_ref::split(text).0))
+    recall::history(said(thread).map(|text| crate::thread_ref::split(text).0))
 }
 
 /// What the user said to this thread's agent (not what an agent said to

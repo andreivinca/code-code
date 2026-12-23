@@ -46,7 +46,7 @@ fn splitter<P: 'static>(id: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// How wide the drag `event` of its divider makes the panel `P`, between `min` and `max`.
-pub(super) fn dragged_width<P: 'static>(event: &DragMoveEvent<ResizeDrag<P>>, min: Pixels, max: Pixels) -> Pixels {
-    (event.event.position.x - event.bounds.left()).clamp(min, max)
+/// How wide the drag `event` of its divider makes the panel `P`.
+pub(super) fn dragged_width<P: 'static>(event: &DragMoveEvent<ResizeDrag<P>>) -> Pixels {
+    event.event.position.x - event.bounds.left()
 }

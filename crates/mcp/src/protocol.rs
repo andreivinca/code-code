@@ -50,7 +50,8 @@ in the workspace your thread works in, and check it there as the task calls for.
 const LEAD_ROLE: &str = "You are the agent of this machine's Lead, which coordinates the work on its projects. \
 Identify the target project with list_projects. For a distinct delegated task, use send_chat_message with the target project, \
 new_thread=true and the context the receiving agent needs. Keep the machine, project and returned thread_id. Pass that exact ID \
-as thread for follow-ups on the same task.
+as thread for follow-ups on the same task. A thread you start, on any machine, runs with permission_mode auto unless you give \
+another.
 
 Follow delegated work with get_chat_thread and wait=true. Check open_requests and report any decision that needs the user. \
 Answer only within the authority the user gave you. If still running or waiting_on_background_work after a timeout, continue \

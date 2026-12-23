@@ -743,3 +743,51 @@ Short records of choices that are not obvious from the code. Newest last.
   for one it has open.
 - **Consequences:** no message to dismiss for a connection that comes back: the status bar says
   it. The options override `ServerAliveInterval` and `ServerAliveCountMax` of `~/.ssh/config`.
+
+## D-37 A terminal UI beside the desktop's
+
+- **Context:** over ssh, or on a machine without a display, the engine could only be piloted by
+  agents. An earlier try at a chat in a terminal (aidiff, in Go) had worked out how one reads
+  and answers.
+- **Decision:** `code-code tui` is a frontend of the engine like the desktop, in crates of its
+  own, on ratatui. It is laid out as the desktop, from the sizes the engine remembers for the
+  window, a cell standing for a character of the desktop's terminal. The chat is a crate apart
+  (`agent-chat-tui`) which the window embeds in the Lead and Chat panels, as `chat-ui` is on
+  the desktop. aidiff's chat was ported to Rust for it. The rules both chats follow moved out of
+  `chat-ui` into `agent-chat-model`, what the engine remembers of a chat into `code-code-chat`,
+  and the window's MCP tools into `code-code-mcp` (`LayoutWindow`), so there is one of each.
+- **Consequences:** a terminal takes every key it has the keyboard for, except the few that
+  move between panels. Copying goes through the terminal (OSC 52), which cannot be asked for its
+  clipboard. It shows the same core as the desktop (D-38). It does
+  not run on Windows yet, where code-code is built without a console.
+
+## D-38 One core per machine, shown by its UIs
+
+- **Context:** the desktop ran an engine of its own, `serve` another, and the terminal UI a third.
+  Two on a machine wrote the same state over each other, fought for the MCP port and took
+  `remote.json` from one another, so the phone lost the one it knew. Closing the window ended
+  its terminals and builds.
+- **Decision:** `code-code serve` is the only engine that runs projects. The desktop and the
+  terminal UI attach to it over the remote protocol, on this machine's port,
+  and start it when none runs. One that a UI started (`serve --for-ui`) ends with the last UI
+  attached, however that one went; one started on its own goes on. The replicas, tabs per client and
+  reconnecting that other machines' projects had already serve this machine's. A UI keeps its
+  layout and tabs in a file of its own. What agents show goes to the window used last. The
+  commands are `desktop`, `tui`, `serve`, `status` and `stop`; plain `code-code` picks the UI that
+  can run. Linux also gets an install without the desktop.
+- **Alternatives:** a protocol for UIs apart from the machines' one would have said the same
+  things twice. Leaving every core running after its UIs kept terminals and builds nobody saw
+  going, after closing what looked like the whole program; whoever wants that starts `serve`.
+- **Consequences:** a UI and the core have to speak the same protocol: after an update the
+  running core is stopped and started again, which the update does itself. A core older than this
+  has no `stop` to answer. Unsaved text lives in the core: it
+  survives a UI that crashed only where the core goes on, and a UI asks about it before it closes
+  where it does not. A phone connected to a core that a UI started loses it with that UI, and its
+  next connection starts one on its own.
+- **One at a time:** a lock beside the state file makes a process the core, and only its holder
+  says where it is (`core.json`). The MCP port was the lock before: another program on it stopped
+  the core, and a core on another port would have been a second one. `remote.json` alone did not do
+  either: a code-code from before this overwrites it and leaves an address where nobody answers.
+  A broadcast could be answered by any program, and silence does not say that no core runs; a
+  socket with a fixed name outlives a killed core on Unix, so it needs the lock as well. A core
+  does not start beside a code-code from before the lock, which it knows by its MCP answer.

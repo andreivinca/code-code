@@ -10,6 +10,7 @@ use super::Target;
 use crate::ToolArgs;
 use crate::reports;
 use crate::tools::field_text;
+use crate::window;
 
 pub(super) fn list_projects(ide: &Model<Ide>) -> Value {
     reports::projects_json(&ide.read())
@@ -20,25 +21,25 @@ pub(super) fn get_status(target: &Target) -> anyhow::Result<Value> {
     Ok(target.editors(&workspace, |w| reports::status_json(w)))
 }
 
-pub(super) fn open_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) async fn open_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let path = args.required_path("path")?;
     anyhow::ensure!(path.exists(), "No such file or folder: {}", path.display());
-    ide.update(|ide| {
-        let opened = ide.open_project(path)?;
-        let project = &ide.projects()[opened.index];
-        let action = if opened.added {
-            "added"
-        } else {
-            "activated"
-        };
-        Ok(json!({
-            "project": project.name(),
-            "path": project.path(),
-            "branch": project.detail(),
-            "action": action,
-            "hint": "Pass this path as `project` to build, start and the other tools.",
-        }))
-    })
+    let opened = ide.update(|ide| ide.open_project(path))?;
+    window::show_listed(ide, opened.index).await?;
+    let ide = ide.read();
+    let project = &ide.projects()[opened.index];
+    let action = if opened.added {
+        "added"
+    } else {
+        "activated"
+    };
+    Ok(json!({
+        "project": project.name(),
+        "path": project.path(),
+        "branch": project.detail(),
+        "action": action,
+        "hint": "Pass this path as `project` to build, start and the other tools.",
+    }))
 }
 
 /// The kinds of project made from a form (a SQL server), with their forms' fields.
@@ -92,14 +93,14 @@ pub(super) async fn test_project_form(ide: &Model<Ide>, args: &ToolArgs) -> anyh
 }
 
 /// Add a project made from a form (a SQL server), and show it.
-pub(super) fn create_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) async fn create_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let kind = args.required_text("kind")?;
     let values = form_values(args)?;
-    ide.update(|ide| {
-        let opened = ide.create_local_project(kind, &values)?;
-        let project = &ide.projects()[opened.index];
-        Ok(json!({ "project": project.name(), "path": project.path(), "kind": kind, "hint": "Pass this path as `project` to get_tree, run_query and the other tools." }))
-    })
+    let opened = ide.update(|ide| ide.create_local_project(kind, &values))?;
+    window::show_listed(ide, opened.index).await?;
+    let ide = ide.read();
+    let project = &ide.projects()[opened.index];
+    Ok(json!({ "project": project.name(), "path": project.path(), "kind": kind, "hint": "Pass this path as `project` to get_tree, run_query and the other tools." }))
 }
 
 /// Change a project made from a form (a SQL server): the values given over those it has,
@@ -143,24 +144,26 @@ pub(super) async fn list_worktrees(ide: &Model<Ide>, target: &Target) -> anyhow:
     Ok(json!({ "worktrees": worktrees }))
 }
 
-pub(super) fn switch_worktree(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
-    ide.update(|ide| {
+pub(super) async fn switch_worktree(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let switched = ide.update(|ide| {
         let source = target.index(ide)?;
         let worktree = args.required_path("worktree")?;
-        let switched = ide.switch_project_worktree(source, &worktree)?;
-        let project = &ide.projects()[switched.index];
-        Ok(json!({
-            "mode": "replace",
-            "changed": switched.changed,
-            "reused_existing": switched.reused_existing,
-            "previous_path": switched.previous_path,
-            "worktree": switched.worktree,
-            "project": project.name(),
-            "path": project.path(),
-            "branch": project.detail(),
-            "hint": "Pass path as project in subsequent MCP calls.",
-        }))
-    })
+        ide.switch_project_worktree(source, &worktree)
+    })?;
+    window::show_listed(ide, switched.index).await?;
+    let ide = ide.read();
+    let project = &ide.projects()[switched.index];
+    Ok(json!({
+        "mode": "replace",
+        "changed": switched.changed,
+        "reused_existing": switched.reused_existing,
+        "previous_path": switched.previous_path,
+        "worktree": switched.worktree,
+        "project": project.name(),
+        "path": project.path(),
+        "branch": project.detail(),
+        "hint": "Pass path as project in subsequent MCP calls.",
+    }))
 }
 
 /// Take a project out of the list, as Remove Project on its row does; one with unsaved changes

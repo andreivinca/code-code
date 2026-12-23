@@ -11,6 +11,9 @@ macOS. The [Android companion](https://andreivinca.github.io/code-code/#mobile) 
 
 ![code-code debugging a .NET project with Program.cs paused at line 6, local variables below the editor, projects and agent chat on the left, and Solution Explorer on the right](docs/code-code-dotnet-debug.png)
 
+`code-code tui` shows the same IDE in a terminal, over ssh too: projects, chats, tabs, terminals
+and the debugger ([guide](docs/user-guide.md#in-a-terminal)).
+
 ## What works
 
 - Opens `.sln`, `.slnx` or a project file as a .NET project (`File > Open .net Solution`,
@@ -123,6 +126,8 @@ macOS. The [Android companion](https://andreivinca.github.io/code-code/#mobile) 
 
 | Key | Action |
 | --- | --- |
+| Alt+M / Alt+P / Alt+C / Alt+E / Alt+T / Alt+R | Go to the Lead / Projects / Chat / editor / terminals / right panel; again hides it (Ctrl+Option on macOS) |
+| Alt+H / Alt+J / Alt+K / Alt+L | Go to the panel to the left / below / above / to the right |
 | F5 | Start under the debugger, or Continue when paused |
 | Ctrl+F5 | Start without debugging |
 | Shift+F5 | Stop |
@@ -133,17 +138,19 @@ macOS. The [Android companion](https://andreivinca.github.io/code-code/#mobile) 
 | Ctrl+S / Ctrl+Shift+S | Save / Save all |
 | Ctrl+Shift+O / Ctrl+O | Open solution / file |
 | Ctrl+P | Go to File |
-| Ctrl+Shift+P | Command palette |
+| Ctrl+Shift+P, F1 or Alt+X | Command palette |
 | Ctrl+F | Find and replace in the current file; find in a file's changes |
 | Ctrl+Shift+F | Search in all files |
 | F4 / Shift+F4 | Next / previous search result |
 | Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes |
 | Ctrl+F4 | Close tab |
-| Ctrl+N (⌘N on macOS) | New thread, like the + in the title bar |
+| Ctrl+N (⌘N on macOS) or Alt+N | New thread, like the + in the title bar |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous active thread |
+| Alt+S | List the active threads |
+| Ctrl+PageDown / Ctrl+PageUp | Next / previous tab of the panel with the keyboard |
 | Alt+Left / Alt+Right | Navigate back / forward through editor locations in the current project |
 | Alt+1 … Alt+9 / Alt+Up / Alt+Down | Show a machine's 1st…9th project (numbered on their tiles while Alt is held) / choose the previous / next machine |
-| Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / new terminal |
+| Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / new terminal (Alt+Shift+T too) |
 | Ctrl+[ | Select the current file in Solution Explorer |
 | F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |
 
@@ -151,7 +158,8 @@ macOS. The [Android companion](https://andreivinca.github.io/code-code/#mobile) 
 
 While code-code runs it serves [MCP](https://modelcontextprotocol.io) on
 `http://127.0.0.1:47811/mcp` (Streamable HTTP, localhost only; ☰ > File > Copy
-MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
+MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`, or a free one
+while another program has it.
 
 | Tool | What it does |
 | --- | --- |
@@ -243,9 +251,9 @@ The server tells agents how to use it, then adds the user's own suggestions from
 Instructions (or **MCP: Open Agent Instructions** in the command palette) opens it
 in a tab, starting it with code-code's default suggestions.
 
-Without a window, `code-code serve [path/to/YourSolution.slnx]` runs code-code
+Without a UI, `code-code serve [path/to/YourSolution.slnx]` runs code-code
 as a service piloted through MCP: the same projects, builds, apps, terminals
-and debugger, until Ctrl+C. `build`, `start` and `restart` wait
+and debugger, until Ctrl+C or `code-code stop`. `build`, `start` and `restart` wait
 for the build to finish (`wait: false` returns at once).
 
 Clients that connect over HTTP:
@@ -283,9 +291,25 @@ code-code to the `PATH`, a Start menu shortcut and a desktop shortcut. A newer i
 replaces the installed code-code and keeps those choices; uninstall it from Windows'
 Installed apps.
 
+On Linux there is a headless package too (`…-headless.tar.gz`): the service and the terminal UI,
+without the desktop and its libraries.
+
 code-code says in its status bar when a newer release is out. On Windows, click it to
 download the release's installer, then **Restart to update** to install it; `code-code update`
 does the same from a terminal. Elsewhere the click opens the release's page.
+
+## Run
+
+| Command | What it does |
+|---|---|
+| `code-code [path]` | Opens the desktop app, or the terminal UI where there is no display |
+| `code-code desktop [path]` | Opens the desktop app |
+| `code-code tui [path]` | Opens the terminal UI |
+| `code-code serve [path]` | Runs without any UI, for agents, other machines and the phone |
+| `code-code status` / `code-code stop` | Shows / stops the code-code running on this machine |
+
+One code-code runs per machine and every UI shows that one: a UI starts it when none runs. One
+that a UI started ends with the last UI, one started with `serve` goes on.
 
 ## Build
 

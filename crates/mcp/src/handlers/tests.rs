@@ -2,13 +2,14 @@
 //! thread's agent works in, and files outside it.
 
 mod data;
+mod window;
 
 use std::path::{Path, PathBuf};
 
 use code_code_chat::bindings::ThreadRecord;
 use code_code_core::Ide;
 use code_code_core::ide::{BindingState, ThreadBinding, ThreadCheckout, WorkspaceKey};
-use code_code_core::plugin::remote::AgentTools as _;
+use code_code_core::plugin::remote::{AgentTools as _, RemoteProject};
 use code_code_core::plugin::{Plugins, Provisioning};
 use code_code_core::runtime::{self, Model};
 use code_code_core::testing::{RemoteStub, Scratch, git};
@@ -23,7 +24,7 @@ use crate::{Tool, ToolArgs, ToolId};
 /// Where `write_file` of `path`, naming no project, runs.
 fn write_file(ide: &Model<Ide>, path: &str) -> anyhow::Result<Value> {
     let args = ToolArgs::new(json!({ "path": path, "text": "example" }));
-    runtime::block_on(call_tool(ide, None, ToolId::Server(Tool::WriteFile), &args, Asker::Free { home: None }, None))
+    runtime::block_on(call_tool(ide, ToolId::Server(Tool::WriteFile), &args, Asker::Free { home: None }, None))
 }
 
 #[test]
@@ -47,7 +48,7 @@ fn a_file_opened_on_another_machine_shows_its_project_first() {
     ide.update(|ide| ide.add_remote_projects("sample", projects)).unwrap();
     assert_eq!(ide.read().active(), Some(0));
     let args = ToolArgs::new(json!({ "path": "/src/other/main.rs" }));
-    let opened = runtime::block_on(call_tool(&ide, None, ToolId::Server(Tool::OpenFile), &args, Asker::Free { home: None }, None)).unwrap();
+    let opened = runtime::block_on(call_tool(&ide, ToolId::Server(Tool::OpenFile), &args, Asker::Free { home: None }, None)).unwrap();
     assert_eq!(opened, json!({ "ran_on": "beta" }));
     assert_eq!(ide.read().active(), Some(1));
 }
@@ -65,13 +66,35 @@ fn a_call_from_a_projects_folder_acts_on_that_project() {
     let threads = Threads::kept(Vec::new());
     let status_of = |args: Value, folder: &PathBuf| {
         let origin = Origin { thread: None, folder: Some(folder.clone()) };
-        runtime::block_on(answer(&ide, None, &threads, ToolId::Server(Tool::GetStatus), ToolArgs::new(args), &origin)).map(|status| PathBuf::from(status["project"].as_str().unwrap()))
+        runtime::block_on(answer(&ide, &threads, ToolId::Server(Tool::GetStatus), ToolArgs::new(args), &origin)).map(|status| PathBuf::from(status["project"].as_str().unwrap()))
     };
     let in_chat = chat.join("src");
     assert_eq!(status_of(json!({}), &in_chat).unwrap(), chat);
     assert!(status_of(json!({ "project": "@lead" }), &in_chat).unwrap_err().to_string().contains("The Lead is a chat"));
     assert_eq!(status_of(json!({ "path": "/elsewhere/file.rs" }), &in_chat).unwrap(), shown);
     assert_eq!(status_of(json!({}), &scratch.0).unwrap(), shown);
+}
+
+#[test]
+fn only_a_leads_messages_start_threads_in_auto_on_other_machines_too() {
+    let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+    let machine = RemoteStub::new("beta");
+    let project = RemoteProject { workspace: machine.clone(), ..RemoteStub::project("beta", "/src/app") };
+    ide.update(|ide| ide.add_remote_projects("sample", vec![project])).unwrap();
+    let record = |thread: &str, role| ThreadRecord { thread: thread.into(), role, cwd: "/home/me".into(), binding: None };
+    let threads = Threads::kept(vec![record("lead", Some(ChatRole::Lead)), record("project", Some(ChatRole::Project)), record("old", None)]);
+    let sent_by = |thread: Option<&str>, tool: Tool| {
+        let origin = Origin { thread: thread.map(str::to_string), folder: None };
+        let args = ToolArgs::new(json!({ "project": "/src/app", "text": "go" }));
+        runtime::block_on(answer(&ide, &threads, ToolId::Server(tool), args, &origin)).unwrap();
+        machine.called_with()
+    };
+    let sent = sent_by(Some("lead"), Tool::SendChatMessage);
+    assert_eq!((&sent["new_thread_permission_mode"], &sent["permission_mode"]), (&json!("auto"), &Value::Null), "{sent}");
+    assert_eq!(sent_by(Some("lead"), Tool::GetChatThread)["new_thread_permission_mode"], Value::Null);
+    for caller in [Some("project"), Some("old"), None] {
+        assert_eq!(sent_by(caller, Tool::SendChatMessage)["new_thread_permission_mode"], Value::Null, "{caller:?}");
+    }
 }
 
 /// The project `app` of a Git repository, open beside the project shown, and the agent
@@ -131,12 +154,12 @@ impl WorktreeAgent {
 
     /// A call of `tool` with `args` by the thread's agent.
     fn call(&self, tool: Tool, args: Value) -> anyhow::Result<Value> {
-        runtime::block_on(answer(&self.ide, None, &self.threads, ToolId::Server(tool), ToolArgs::new(args), &self.origin))
+        runtime::block_on(answer(&self.ide, &self.threads, ToolId::Server(tool), ToolArgs::new(args), &self.origin))
     }
 
     /// A call of `tool` with `args` by a client of no thread.
     fn call_as_another(&self, tool: Tool, args: Value) -> anyhow::Result<Value> {
-        runtime::block_on(call_tool(&self.ide, None, ToolId::Server(tool), &ToolArgs::new(args), Asker::Free { home: None }, None))
+        runtime::block_on(call_tool(&self.ide, ToolId::Server(tool), &ToolArgs::new(args), Asker::Free { home: None }, None))
     }
 
     /// The files of `folder`, by name.

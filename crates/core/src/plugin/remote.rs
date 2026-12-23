@@ -19,8 +19,9 @@ use smol::channel::Receiver;
 
 use crate::Ide;
 use crate::chat::ChatLink;
+use crate::core_seat::CoreSeat;
 use crate::events::{Events, FrontendId, WorkspaceId};
-use crate::ide::ThreadBinding;
+use crate::ide::{ProjectRef, ThreadBinding};
 use crate::plugin::view::{Form, FormValues};
 use crate::plugin::{PreparedThread, ThreadChoices};
 use crate::runtime::{LocalFuture, Model};
@@ -58,9 +59,17 @@ pub trait RemotePlugin {
         Box::pin(async move { anyhow::bail!("Unknown tool: {name}") })
     }
 
+    /// This machine's own engine, running as another process, for a UI to show: it is
+    /// connected to, and started when none runs, once the UI connects it. `None` for a
+    /// plugin that reaches other machines only.
+    fn core(&self, _events: &Events) -> Option<Rc<dyn Core>> {
+        None
+    }
+
     /// Let others reach this engine's projects as this plugin's remote projects;
-    /// `tools` runs the MCP tools they call. Called once, when the app starts.
-    fn serve(&self, _ide: &Model<Ide>, _tools: Rc<dyn AgentTools>) -> anyhow::Result<()> {
+    /// `tools` runs the MCP tools they call, and `seat` tells this machine's UIs where
+    /// the engine is. Called once, when the app starts.
+    fn serve(&self, _ide: &Model<Ide>, _tools: Rc<dyn AgentTools>, _seat: &CoreSeat) -> anyhow::Result<()> {
         Ok(())
     }
 }
@@ -197,6 +206,71 @@ pub trait RemoteMachine {
 
     /// What [`RemotePlugin::restore_machine`] takes to bring it back.
     fn saved(&self) -> Value;
+}
+
+/// This machine's own engine, running as another process (`code-code serve`): what a UI
+/// shows as this machine, by the name [`HERE`](crate::machine_name::HERE).
+pub trait Core: RemoteMachine {
+    /// Connect to the engine, starting it when none runs, and again each time the connection
+    /// ends; the user is told when that fails.
+    fn keep_connected(&self);
+
+    /// Wait until the engine took what this UI told it so far, or a moment passed: what the
+    /// user typed last must reach it before the UI goes.
+    fn settle(&self) -> LocalFuture<()>;
+
+    /// The port the engine serves MCP on, once it said so.
+    fn mcp_port(&self) -> Option<u16>;
+
+    /// Whether the engine ends with the last UI attached to it, as one that a UI started does.
+    fn ends_with_uis(&self) -> bool;
+
+    /// End the engine, with every process of its projects and what is unsaved in them.
+    fn stop(&self) -> LocalFuture<anyhow::Result<()>>;
+
+    /// Have `window` run the engine's window tools, and its user answer what the engine asks,
+    /// while this UI is the last one used.
+    fn serve_window(&self, window: Rc<dyn Window>);
+
+    /// Open the project at `path`, added to the engine's list if need be.
+    fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>>;
+
+    /// The user looks at the project at `path` now: calls that name no project act on it.
+    fn project_shown(&self, path: PathBuf);
+
+    /// Move the project at `path` to index `to` of the engine's list.
+    fn move_project(&self, path: PathBuf, to: usize) -> LocalFuture<anyhow::Result<()>>;
+
+    /// Change the machines the engine added as `change` says.
+    fn change_machines(&self, change: MachineChange) -> LocalFuture<anyhow::Result<()>>;
+}
+
+/// A change of the machines an engine added, asked by a UI that shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MachineChange {
+    /// Add the machine that `saved` brings back ([`RemotePlugin::restore_machine`]).
+    Add { plugin: String, saved: Value },
+    /// Reach the machine added as `was` as `saved` says from now on.
+    Edit { was: String, plugin: String, saved: Value },
+    /// Remove the machine added as `name`.
+    Remove { name: String },
+}
+
+/// A UI of this machine, for what the engine it is attached to asks of its user's window.
+pub trait Window {
+    /// The names of its tools.
+    fn tools(&self) -> Vec<String>;
+
+    /// Run its tool `name` with `args`.
+    fn call(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>>;
+
+    /// Show `project`, in the workspace thread `thread` of its chat works in when one is
+    /// given, answering once its machine knows this window's editors.
+    fn show(&self, project: ProjectRef, thread: Option<String>) -> LocalFuture<anyhow::Result<()>>;
+
+    /// Show `project`, of another machine, and run the tool `open_file` there with `args`,
+    /// for this window's editors.
+    fn open_file(&self, project: ProjectRef, args: Value) -> LocalFuture<anyhow::Result<Value>>;
 }
 
 /// A project a remote plugin found or restored, for the project list.

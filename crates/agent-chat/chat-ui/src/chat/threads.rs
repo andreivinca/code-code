@@ -7,6 +7,7 @@
 mod phone;
 
 use super::{ChatTitle, ChatView};
+pub(crate) use agent_chat_model::threads::{in_history, row_title};
 use crate::store::{ConnState, request_in};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
@@ -17,7 +18,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use loft_protocol::{Project, Request, Response, Thread, ThreadId, ThreadStatus};
+use loft_protocol::{Project, Request, Response, Thread, ThreadId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
@@ -76,17 +77,6 @@ pub(super) enum Screen {
     Chat,
 }
 
-/// The title a thread's row shows: an unsent draft names a new thread until it has a
-/// real title.
-pub(crate) fn row_title(thread: &Thread) -> &str {
-    match thread.draft_text() {
-        Some(draft) if !thread.is_started() && thread.title == "New thread" => {
-            draft.lines().next().unwrap_or(draft).trim()
-        }
-        _ => &thread.title,
-    }
-}
-
 /// "4m", "1h 12m": short enough for a row.
 fn short_duration(ms: i64) -> String {
     let secs = ms.max(0) / 1000;
@@ -95,10 +85,6 @@ fn short_duration(ms: i64) -> String {
         60..3600 => format!("{}m", secs / 60),
         _ => format!("{}h {}m", secs / 3600, (secs % 3600) / 60),
     }
-}
-
-pub(crate) fn in_history(thread: &Thread) -> bool {
-    thread.status != ThreadStatus::Archived && thread.parent.is_none() && (thread.is_started() || thread.draft_text().is_some())
 }
 
 /// The rendered list borrows host records. Active threads keep their saved

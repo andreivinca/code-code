@@ -16,7 +16,9 @@ mod workspace;
 
 use std::future;
 use std::path::PathBuf;
+use std::rc::Rc;
 
+use code_code_core::Ide;
 use code_code_core::plugin::Plugins;
 use code_code_core::plugin::icons::KindLook;
 use code_code_core::runtime;
@@ -24,9 +26,12 @@ use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
 
 /// Open the window and run until the app quits; `open` is a project file or folder
-/// to show, `plugins` the kinds of project the app knows.
-pub fn run(open: Option<PathBuf>, plugins: Plugins) {
+/// to show, `plugins` the kinds of project the app knows. The window shows this machine's own
+/// code-code, which goes on when it closes unless a UI started it.
+pub fn run(open: Option<PathBuf>, plugins: Plugins) -> anyhow::Result<()> {
     let looks = plugins.looks();
+    let (pages, opened_pages) = smol::channel::unbounded();
+    let ide = Ide::attached(plugins, "desktop", |ide| Rc::new(shell::DesktopWindow::new(ide, pages)))?;
     let assets = ui::icons::AppAssets::new(&looks);
     gpui_kit::application()
         .with_assets(assets)
@@ -37,9 +42,10 @@ pub fn run(open: Option<PathBuf>, plugins: Plugins) {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1400.), px(900.)), cx)),
                 ..TitleBar::window_options()
             };
-            gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(open, plugins, window, cx)))
+            gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(ide, open, opened_pages, window, cx)))
                 .detach_and_log_err(cx);
         });
+    Ok(())
 }
 
 /// Set up what the window needs: the components, the kinds of project as `looks` draws

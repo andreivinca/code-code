@@ -5,6 +5,7 @@
 //! machine, and adds a machine while that is this one; each machine's row opens a project
 //! there and shows its Lead.
 
+mod keys;
 mod numbers;
 mod open;
 mod rows;
@@ -20,6 +21,7 @@ use std::rc::Rc;
 
 use super::column::{self, ResizeDrag};
 use super::{ProjectThreads, RemoteCommand, Shell};
+use keys::Choice;
 use numbers::Numbered;
 use code_code_core::Ide;
 use code_code_core::ide::ProjectsView;
@@ -50,6 +52,9 @@ pub struct ProjectsPanel {
     remote_commands: Rc<[RemoteCommand]>,
     /// The machine whose projects show their numbers, while Alt is held alone.
     numbered: Option<Numbered>,
+    /// The row chosen with the keyboard.
+    chosen: Option<Choice>,
+    focus: FocusHandle,
 }
 
 const MIN_PANEL_WIDTH: Pixels = px(140.);
@@ -68,11 +73,19 @@ impl ProjectsPanel {
             }
         });
         let threads_changed = cx.observe(&threads, |_, _, cx| cx.notify());
-        Self { shell, ide, state, width, search, _search_changed: search_changed, threads, _threads_changed: threads_changed, remote_commands, numbered: None }
+        Self { shell, ide, state, width, search, _search_changed: search_changed, threads, _threads_changed: threads_changed, remote_commands, numbered: None, chosen: None, focus: cx.focus_handle() }
     }
 
     pub fn width(&self) -> Pixels {
         self.width
+    }
+
+    /// Make it as wide as `width`, within its limits; saved with the next state write
+    /// (switching projects, opening files, closing).
+    pub fn set_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        self.width = width.clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+        self.state.borrow_mut().window.projects_width = Some(f32::from(self.width));
+        cx.notify();
     }
 
     /// Whether the panel is shown.
@@ -183,6 +196,12 @@ impl ProjectsPanel {
     }
 }
 
+impl Focusable for ProjectsPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for ProjectsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = cx.theme().sidebar;
@@ -196,22 +215,19 @@ impl Render for ProjectsPanel {
         let header = self.render_header(lead.clone(), &machines, cx);
         let shown = self.rows(&view, lead.as_deref(), cx);
         let muted = cx.theme().muted_foreground;
-        let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), threads: &self.threads, numbered: self.numbered.as_ref() };
+        let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), threads: &self.threads, numbered: self.numbered.as_ref(), chosen: self.choice_shown(window, cx) };
         let mut items = Vec::new();
         tree.add_level(tree.level(lead.as_deref(), shown), &mut items, cx);
         let nothing = (!view.search.trim().is_empty() && items.is_empty()).then(|| div().px_3().py_2().text_sm().text_color(muted).child("No projects match"));
 
         v_flex()
             .id("projects-panel")
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::on_key))
             .relative()
             .size_full()
             .bg(background)
-            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| {
-                this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-                // Saved with the next state write (switching projects, opening files, closing).
-                this.state.borrow_mut().window.projects_width = Some(f32::from(this.width));
-                cx.notify();
-            }))
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| this.set_width(column::dragged_width(e), cx)))
             .child(header)
             .child(
                 panel_header::header(cx)

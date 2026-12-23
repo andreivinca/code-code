@@ -45,17 +45,19 @@ pub fn git(dir: &Path, args: &[&str]) {
 
 /// The workspace of a project of another machine, which runs nothing: a tool called there
 /// answers with the machine's name, it takes every change of its form, and it remembers
-/// each thread it was told to attach as and how often it was told to connect.
+/// each thread it was told to attach as, how often it was told to connect and the
+/// arguments of the tool called last.
 pub struct RemoteStub {
     id: WorkspaceId,
     machine: String,
     targets: RefCell<Vec<Option<ThreadTarget>>>,
     connects: Cell<usize>,
+    called_with: RefCell<Value>,
 }
 
 impl RemoteStub {
     pub fn new(machine: &str) -> Rc<Self> {
-        Rc::new(Self { id: WorkspaceId::next(), machine: machine.to_string(), targets: RefCell::default(), connects: Cell::default() })
+        Rc::new(Self { id: WorkspaceId::next(), machine: machine.to_string(), targets: RefCell::default(), connects: Cell::default(), called_with: RefCell::default() })
     }
 
     /// The folder project at `path` of `machine`.
@@ -73,6 +75,11 @@ impl RemoteStub {
     /// How many times it was told to connect.
     pub fn connects(&self) -> usize {
         self.connects.get()
+    }
+
+    /// The arguments of the tool called there last; null when none was.
+    pub fn called_with(&self) -> Value {
+        self.called_with.borrow().clone()
     }
 }
 
@@ -111,7 +118,8 @@ impl RemoteWorkspace for RemoteStub {
         Value::Null
     }
 
-    fn call_tool(&self, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
+    fn call_tool(&self, _: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
+        self.called_with.replace(args);
         let machine = self.machine.clone();
         Box::pin(async move { Ok(json!({ "ran_on": machine })) })
     }

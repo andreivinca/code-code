@@ -89,6 +89,13 @@ impl ChangesPanel {
         this
     }
 
+    /// Give the keyboard to the list of the changes, while there are any.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if !self.changes.is_empty() {
+            self.tree.update(cx, |tree, cx| tree.focus(window, cx));
+        }
+    }
+
     pub fn count(&self) -> usize {
         self.changes.len()
     }

@@ -41,6 +41,11 @@ impl PluginTreeView {
         Self { state: cx.new(|cx| TreeState::new(cx)), items: Vec::new(), shown: None, search, query: String::new() }
     }
 
+    /// Give the tree the keyboard.
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |tree, cx| tree.focus(window, cx));
+    }
+
     /// The search over the tree, whose changes the workspace view hears.
     pub(super) fn search(&self) -> &Entity<InputState> {
         &self.search

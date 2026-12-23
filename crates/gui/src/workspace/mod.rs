@@ -16,6 +16,7 @@ mod implementations;
 mod layout;
 mod main_menu;
 mod overlays;
+mod panel_focus;
 mod plugin_tree;
 mod plugin_views;
 mod query_bar;
@@ -35,12 +36,15 @@ use std::rc::Rc;
 
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::ProjectGit;
+use code_code_core::Ide;
 use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::remote::{Connection, Opening};
+use code_code_core::runtime::Model;
 use code_code_core::state::{ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, Focus, Pending, Reply};
 use gpui_kit::component::input::InputEvent;
+use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -62,6 +66,7 @@ pub(crate) use documents::page_to_open;
 use explorer::ExplorerTree;
 use layout::ColumnWidth;
 use overlays::{OpenPalette, StatusPopup};
+use panel_focus::PartsFocus;
 use plugin_tree::PluginTreeView;
 use plugin_views::PluginViews;
 use run_toolbar::ToolbarFit;
@@ -99,6 +104,9 @@ pub struct WorkspaceView {
     /// The workspace this view shows: this engine's, or a remote project's.
     model: WorkspaceHandle,
     focus: FocusHandle,
+    parts_focus: PartsFocus,
+    /// How the editor area and the bottom panel share their height.
+    center: Entity<ResizableState>,
     /// Whether the window shows this workspace; only then does it take the keyboard.
     shown: bool,
     /// The editors of the open documents.
@@ -126,6 +134,8 @@ pub struct WorkspaceView {
     had_tabs: bool,
     /// The panels of the left column.
     panels: Panels,
+    /// The engine the window shows.
+    ide: Model<Ide>,
     /// What the window remembers between sessions: the panels' sizes, the right panel's tab.
     state: SharedState,
     /// The plugins' menu entries that open a project file (`Open .net Solution...`).
@@ -160,12 +170,13 @@ impl WorkspaceView {
     pub fn new(
         model: WorkspaceHandle,
         panels: Panels,
-        state: SharedState,
+        ide: Model<Ide>,
         open_commands: Rc<[Opening]>,
         remote_commands: Rc<[RemoteCommand]>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let state = ide.read().state().clone();
         let (_, reveal_serial) = model.read().reveal_request();
         let online = model.connection() == Connection::Online;
         let search = cx.new(|cx| SearchPanel::new(model.downgrade(), window, cx));
@@ -187,17 +198,21 @@ impl WorkspaceView {
             ChangesEvent::Revert(changes) => this.revert_changes(changes.clone(), window, cx),
             ChangesEvent::LayoutChosen(layout) => cx.emit(WorkspaceEvent::SetChangesLayout(*layout)),
         });
+        let center = cx.new(|_| ResizableState::default());
         // Its badge and tab follow the panel's state.
         let subscriptions = vec![
             search_events,
             changes_events,
             cx.observe(&changes, |_, _, cx| cx.notify()),
+            cx.observe(&center, |_, _, cx| cx.notify()),
             cx.observe(&panels.projects, |this, _, cx| this.redraw_when_shown(cx)),
             cx.observe(&panels.threads, |this, _, cx| this.redraw_when_shown(cx)),
         ];
         let mut this = Self {
             model,
             focus: cx.focus_handle(),
+            parts_focus: PartsFocus::new(cx),
+            center,
             shown: false,
             editors: Editors::default(),
             terminals: HashMap::new(),
@@ -209,6 +224,7 @@ impl WorkspaceView {
             terminal_tabs_scroll: StripScroll::new(),
             debug_panel,
             panels,
+            ide,
             state,
             open_commands,
             remote_commands,
@@ -260,7 +276,7 @@ impl WorkspaceView {
 
     /// The port the MCP server listens on, which the status bar and the menu show.
     fn mcp_port(&self) -> u16 {
-        self.state.borrow().mcp_port()
+        self.ide.read().mcp_port()
     }
 
     /// Open the file at `path` for the user, with the keyboard in it.

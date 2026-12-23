@@ -24,10 +24,18 @@ pub(super) fn get_agent_instructions(calling: &Calling) -> anyhow::Result<Value>
     }))
 }
 
-/// Show the file in a tab of the workspace shown: the active project's, else the start page's.
+/// Show the file in a tab of the workspace shown: the active project's, else the start page's;
+/// for the editors used last there.
 pub(super) fn open_agent_instructions(ide: &Model<Ide>) -> anyhow::Result<Value> {
     let path = agent_instructions::ensure()?;
     let shown = ide.update(|ide| ide.current().unwrap_or_else(|| WorkspaceHandle::Local { workspace: ide.start_workspace(), frontend: ide.frontend() }));
+    let shown = match shown {
+        WorkspaceHandle::Local { workspace, frontend } => {
+            let frontend = workspace.read().editor_target(None).unwrap_or(frontend);
+            WorkspaceHandle::Local { workspace, frontend }
+        }
+        remote => remote,
+    };
     drop(shown.send(Command::OpenFile { path: path.clone(), focus: false }));
     Ok(json!({ "opened": path }))
 }

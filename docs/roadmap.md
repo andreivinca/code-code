@@ -24,6 +24,8 @@
   project's symbols by name (MCP `get_file_outline`, `get_hover`, `search_symbols`).
 - Headless engine (D-13): everything above lives in `code-code-core`; the desktop app and the
   MCP server are frontends of it, and `code-code serve` runs it as a service with no window.
+- One core per machine (D-38): the desktop and the terminal UI show the `code-code serve` running
+  there, starting it when none runs; `code-code status` and `stop`; a headless install on Linux.
 - Project plugins (D-14): everything .NET lives in the `code-code-dotnet` plugin (open entry,
   icon, tools, explorer, run menu, build/run/debug, Roslyn, its MCP tool); the engine, the
   window and the MCP server only know the plugin traits.
@@ -85,7 +87,9 @@
 
 ## Ideas
 
-- A terminal UI (TUI) frontend over the same engine.
+- The terminal UI (`code-code tui`), what the desktop has and it lacks: SQL servers' database
+  tree, editing grids, pictures, subagents in a tab, settings a plugin asks for a new thread,
+  code completion and errors in the editor; Windows.
 - Shortcuts to switch projects (for example Ctrl+Alt+1…9) and drag to reorder them.
 - Hide/show the Projects panel.
 - An "all tabs" dropdown when many documents are open.
@@ -93,9 +97,14 @@
 ## Known issues
 
 - Remote projects: two frontends typing in the same document at the same moment resolve by
-  resending the whole text; a headless `code-code serve` cannot reach a machine that asks for
-  a password (it has no window to ask in); a program in a terminal there asking
-  to read the clipboard (OSC 52) gets nothing.
+  resending the whole text; while no UI is open, a machine that asks for a password cannot be
+  reached (there is no window to ask in).
+- A program in a terminal asking to read the clipboard (OSC 52) gets nothing, on this machine too
+  since the UIs show its core from a process of their own.
+- Text typed and not saved lives in the core: when it is killed, rather than stopped, that text is
+  lost, though the UI still had it, and the UI says so.
+- A machine added in one UI reaches another open UI by its name only: where code-code is on it,
+  when not on its `PATH`, has to be given there again.
 
 - The UI gets sluggish while a terminal receives very heavy output (for example a full build of a
   100-project solution).

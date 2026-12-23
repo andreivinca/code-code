@@ -18,6 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::super::{ProjectThreads, Shell, ThreadOwner};
+use super::keys::Choice;
 use super::tree::Tree;
 use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::FOLDER_KIND;
@@ -195,6 +196,7 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, selected: bool, 
     let (threads, close_owner) = (tree.threads.clone(), owner.clone());
     let close_id = thread.id;
     let id = close_id.0.clone();
+    let chosen = tree.is_chosen(&Choice::Thread(ix, close_id.clone()));
     let close = buttons::ghost_button(Button::new(SharedString::from(format!("thread-close-{ix}-{id}"))), cx)
         .xsmall().icon(IconName::Close).tooltip("Close thread")
         .on_click(move |_, _, cx| {
@@ -213,8 +215,11 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, selected: bool, 
         .rounded(px(6.))
         .cursor_pointer()
         .text_sm()
-        .when(selected, |el| el.bg(active_bg))
-        .when(!selected, |el| el.hover(|s| s.bg(hover)))
+        .map(|el| match (selected, chosen) {
+            (true, _) => el.bg(active_bg),
+            (false, true) => el.bg(hover),
+            (false, false) => el.hover(|s| s.bg(hover)),
+        })
         .child(h_flex().w(TILE_SIZE).mr(GAP).flex_none().justify_center().child(thread_dot(thread.state, &palette)))
         .child(div().flex_1().min_w_0().mr_1().truncate().child(thread.title))
         .child(div().flex_none().invisible().group_hover(THREAD_GROUP, |s| s.visible()).child(close))
@@ -294,6 +299,7 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         FOLDER_KIND => (Icon::new(IconName::Folder), rgb(theme::FOLDER).into()),
         kind => (icons::project_icon(kind, cx), rgb(icons::project_color(kind, cx)).into()),
     };
+    let chosen = tree.is_chosen(&Choice::Project(ix));
     let held = sliding::is_dragged(list, position, cx);
     let held_bg = match row.active {
         true => theme.sidebar.blend(active_bg),
@@ -324,8 +330,11 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         .gap(GAP)
         .rounded(px(8.))
         .cursor_pointer()
-        .when(row.active, |el| el.bg(active_bg))
-        .when(!row.active, |el| el.hover(|s| s.bg(hover)))
+        .map(|el| match (row.active, chosen) {
+            (true, _) => el.bg(active_bg),
+            (false, true) => el.bg(hover),
+            (false, false) => el.hover(|s| s.bg(hover)),
+        })
         .when(held, |el| el.bg(held_bg))
         .child(tile(icon, number, color, row.active, theme.sidebar))
         .child(

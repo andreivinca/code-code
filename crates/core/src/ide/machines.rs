@@ -6,12 +6,14 @@ use std::rc::Rc;
 
 use smol::channel::Receiver;
 
+use super::attached::is_core;
 use super::{Ide, MachineEntry, ProjectEntry};
+use crate::core_seat::CoreSeat;
 use crate::events::Events;
 use crate::paths::same_path;
 use crate::plugin::Plugins;
-use crate::plugin::remote::{AgentTools, Found, RemoteMachine, RemotePlugin, RemoteProject};
-use crate::machine_name::{is_under, is_within, reached_through, renamed, through_all};
+use crate::plugin::remote::{AgentTools, Found, MachineChange, RemoteMachine, RemotePlugin, RemoteProject};
+use crate::machine_name::{added_by, elsewhere, is_under, is_within, reached_through, renamed, through_all};
 use crate::runtime::{self, Model, WeakModel};
 use crate::state::SavedRemote;
 
@@ -64,13 +66,17 @@ impl Ide {
         &self.machines
     }
 
-    /// The machine added as `name`.
+    /// The machine added as `name`; this one's own engine by the name
+    /// [`HERE`](crate::machine_name::HERE), when this one shows it.
     pub fn machine(&self, name: &str) -> Option<&Rc<dyn RemoteMachine>> {
         self.machine_entry(name).map(|entry| &entry.machine)
     }
 
     /// The entry of the machine added as `name`.
     pub(super) fn machine_entry(&self, name: &str) -> Option<&MachineEntry> {
+        if is_core(name) {
+            return self.core.as_ref().map(|attached| &attached.entry);
+        }
         self.machines.iter().find(|entry| entry.name() == name)
     }
 
@@ -96,10 +102,11 @@ impl Ide {
     }
 
     /// Let the remote plugins serve this engine's projects to others; `tools` runs the
-    /// MCP tools they call. Fails at the first plugin that cannot.
-    pub fn serve_remotes(ide: &Model<Ide>, tools: Rc<dyn AgentTools>) -> anyhow::Result<()> {
+    /// MCP tools they call, and `seat` makes it this machine's core. Fails at the first
+    /// plugin that cannot.
+    pub fn serve_remotes(ide: &Model<Ide>, tools: Rc<dyn AgentTools>, seat: &CoreSeat) -> anyhow::Result<()> {
         let this = ide.read();
-        this.plugins.remotes().iter().try_for_each(|plugin| plugin.serve(ide, tools.clone()))
+        this.plugins.remotes().iter().try_for_each(|plugin| plugin.serve(ide, tools.clone(), seat))
     }
 
     /// Add `projects`, which remote plugin `plugin` found, to the list (those not
@@ -130,11 +137,36 @@ impl Ide {
     /// show its Lead.
     pub fn add_machine(&mut self, plugin: &str, machine: Rc<dyn RemoteMachine>) {
         let name = machine.name();
-        if self.machine(&name).is_none() {
+        self.list_machine(plugin, machine);
+        self.set_lead_machine(Some(name));
+    }
+
+    /// Add `machine` of remote plugin `plugin`, unless one of its name is there; what
+    /// shows stays.
+    fn list_machine(&mut self, plugin: &str, machine: Rc<dyn RemoteMachine>) {
+        if self.machine(&machine.name()).is_none() {
+            self.tell_core_machines(MachineChange::Add { plugin: plugin.to_string(), saved: machine.saved() });
             self.take_machine(plugin, machine, self.machines.len());
             self.persist();
+            self.changed();
         }
-        self.set_lead_machine(Some(name));
+    }
+
+    /// Change the machines added as a UI attached to this engine asks; what shows stays.
+    pub fn change_machines(&mut self, change: MachineChange) -> anyhow::Result<()> {
+        let restored = |ide: &Self, plugin: String, data| restore_machine(&ide.plugins, &SavedRemote { plugin, data }, &ide.events);
+        match change {
+            MachineChange::Add { plugin, saved } => {
+                let MachineEntry { plugin, machine } = restored(self, plugin, saved)?;
+                self.list_machine(&plugin, machine);
+                Ok(())
+            }
+            MachineChange::Edit { was, plugin, saved } => {
+                let MachineEntry { plugin, machine } = restored(self, plugin, saved)?;
+                self.edit_machine(&plugin, &was, machine)
+            }
+            MachineChange::Remove { name } => self.remove_machine(&name),
+        }
     }
 
     /// Reach the machine added as `was` as `machine` of remote plugin `plugin` from now
@@ -146,6 +178,9 @@ impl Ide {
         anyhow::ensure!(reached_through(was).is_none(), "{was} was added by another machine; edit it there");
         if name != was {
             anyhow::ensure!(self.machine(&name).is_none(), "{name} is added already");
+        }
+        self.tell_core_machines(MachineChange::Edit { was: was.to_string(), plugin: plugin.to_string(), saved: machine.saved() });
+        if name != was {
             let place = self.machines.iter().take_while(|entry| entry.name() != was).filter(|entry| !is_within(&entry.name(), was)).count();
             self.drop_machine(was);
             self.take_machine(plugin, machine.clone(), place);
@@ -167,6 +202,7 @@ impl Ide {
     pub fn remove_machine(&mut self, name: &str) -> anyhow::Result<()> {
         anyhow::ensure!(self.machine(name).is_some(), "No machine {name} is added");
         anyhow::ensure!(reached_through(name).is_none(), "{name} was added by another machine; remove it there");
+        self.tell_core_machines(MachineChange::Remove { name: name.to_string() });
         self.drop_machine(name);
         let lead = self.window().lead_machine.clone();
         if lead.is_some_and(|lead| is_within(&lead, name)) {
@@ -209,7 +245,7 @@ impl Ide {
             .machines
             .iter()
             .map(MachineEntry::name)
-            .filter(|name| reached_through(name) == Some(through) && !machines.iter().any(|machine| machine.name() == *name))
+            .filter(|name| added_by(name) == through && !machines.iter().any(|machine| machine.name() == *name))
             .collect();
         for name in removed {
             self.drop_machine(&name);
@@ -225,7 +261,7 @@ impl Ide {
 
     /// The indexes of the projects of machine `name`.
     fn projects_on<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a {
-        self.projects.iter().enumerate().filter(move |(_, p)| p.is_on(Some(name))).map(|(ix, _)| ix)
+        self.projects.iter().enumerate().filter(move |(_, p)| p.is_on(elsewhere(name.to_string()).as_deref())).map(|(ix, _)| ix)
     }
 
     /// Machine `name` has `projects` open now: list those not listed yet, and take
@@ -239,19 +275,26 @@ impl Ide {
         for ix in closed.into_iter().rev() {
             self.detach_project(ix);
         }
-        for project in projects {
+        for project in projects.clone() {
             self.list_remote(&plugin, project);
+        }
+        if is_core(name) {
+            self.follow_core_order(&projects);
+            self.show_opening();
         }
         self.persist();
         self.changed();
     }
 
     /// The index of `project` of remote plugin `plugin` in the list, added at the end
-    /// when it is not there.
+    /// when it is not there; it has the name its machine gives it now.
     fn list_remote(&mut self, plugin: &str, project: RemoteProject) -> usize {
-        let location = project.workspace.location();
-        match self.projects.iter().position(|listed| listed.is(Some(&location), &project.info.path)) {
-            Some(ix) => ix,
+        let machine = elsewhere(project.workspace.location());
+        match self.projects.iter().position(|listed| listed.is(machine.as_deref(), &project.info.path)) {
+            Some(ix) => {
+                self.projects[ix].name = project.info.name;
+                ix
+            }
             None => {
                 self.projects.push(ProjectEntry::from_remote(plugin, project));
                 self.projects.len() - 1
@@ -313,6 +356,19 @@ fn saved_by<'a>(plugins: &'a Plugins, saved: &SavedRemote) -> anyhow::Result<&'a
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::RemoteStub;
+
+    #[test]
+    fn a_project_renamed_on_its_machine_is_renamed_here() {
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let mut project = RemoteStub::project("box", "/srv/shop");
+        ide.update(|ide| {
+            ide.list_remote("remote", project.clone());
+            project.info.name = "Shop prod".into();
+            ide.list_remote("remote", project);
+            assert_eq!(ide.projects().iter().map(ProjectEntry::name).collect::<Vec<_>>(), ["Shop prod"]);
+        });
+    }
 
     #[test]
     fn back_from_a_remote_preserves_lead_visibility() {

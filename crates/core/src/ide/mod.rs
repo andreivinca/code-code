@@ -9,6 +9,7 @@
 //! list follows the projects that machine has open (see [`crate::plugin::remote`]).
 
 mod activity;
+mod attached;
 mod chat;
 mod chat_memory;
 mod checkouts;
@@ -22,6 +23,7 @@ mod projects_view;
 mod selection;
 mod thread_workspaces;
 mod window;
+mod windows;
 mod worktrees;
 
 use std::cell::RefCell;
@@ -33,23 +35,25 @@ use anyhow::Context as _;
 
 pub use activity::{Activity, Happening, What};
 pub use checkouts::{checkout_root, checkout_switched, switch_checkout_branch};
-pub use close::{CloseDecision, CloseReview, DirtyDocument, ProjectReview};
+pub use close::{CloseDecision, CloseReview, DirtyDocument, ProjectReview, saved_all};
 pub use entries::{MachineEntry, ProjectEntry, ProjectRef};
 pub use projects_view::ProjectsView;
 pub use selection::ChatSelection;
 pub use thread_workspaces::{BindingState, RemoteDestination, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
+pub use windows::AttachedWindow;
 pub use worktrees::WorktreeSwitch;
 
 use crate::chat::ChatLink;
 use crate::events::{Event, Events, FrontendId};
 use crate::handle::WorkspaceHandle;
-use crate::machine_name::reached_through;
+use crate::machine_name::{label, reached_through};
 use crate::paths;
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{LocalFuture, Model, WeakModel};
 use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable};
 use crate::workspace::{Focus, Session, Workspace};
+use attached::AttachedCore;
 use machines::{follow_machine, restore_machine, restore_remote};
 use selection::Selection;
 
@@ -88,6 +92,14 @@ pub struct Ide {
     /// What of the last session could not be brought back, told to the user by
     /// [`Ide::restore`]: nobody listens yet when the engine is made.
     not_restored: Vec<NotRestored>,
+    /// This machine's own engine, when this one is a UI's attached to it.
+    core: Option<AttachedCore>,
+    /// The UIs attached to this engine, the one used last at the end.
+    windows: Vec<AttachedWindow>,
+    /// Whether this engine ends with the last of [`Self::windows`] ([`Self::end_with_windows`]).
+    ends_with_uis: bool,
+    /// The port this engine serves MCP on, once it does ([`Self::serves_mcp`]).
+    mcp_port: Option<u16>,
     /// How this machine's agent-chat host is reached: through its bridge
     /// ([`crate::chat::open_here`]) unless the embedder says otherwise.
     chat_here: Rc<dyn Fn() -> anyhow::Result<ChatLink>>,
@@ -131,10 +143,10 @@ fn kept<T>(restored: anyhow::Result<T>, title: &'static str, not_restored: &mut 
     }
 }
 
-/// The state of the last session, and why it is a first start's when the saved one
-/// cannot be read.
-fn last_session() -> (AppState, Vec<NotRestored>) {
-    match AppState::load() {
+/// The state of the last session, as `load` reads it, and why it is a first start's when
+/// the saved one cannot be read.
+fn last_session(load: impl FnOnce() -> Result<AppState, Unreadable>) -> (AppState, Vec<NotRestored>) {
+    match load() {
         Ok(state) => (state, Vec::new()),
         Err(unreadable) => {
             let (state, notice) = NotRestored::state(&unreadable);
@@ -147,43 +159,45 @@ impl Ide {
     /// The engine, knowing the kinds of project `plugins` open, with the projects of
     /// the last session listed (none loaded yet).
     pub fn new(plugins: Plugins) -> Model<Ide> {
-        let (state, not_restored) = last_session();
-        Self::with_state(plugins, state, not_restored)
+        let (state, not_restored) = last_session(AppState::load);
+        Self::with_state(plugins, state, not_restored, |_, _| None)
     }
 
     /// The engine as at a first start, which keeps what it would save in memory: it
     /// reads and writes no state file, for tests.
     pub fn in_memory(plugins: Plugins) -> Model<Ide> {
-        Self::with_state(plugins, AppState::first(), Vec::new())
+        Self::with_state(plugins, AppState::first(), Vec::new(), |_, _| None)
     }
 
     /// The engine restarted from `state`, kept in memory as [`Self::in_memory`] keeps
     /// it: for tests of what a restart brings back.
     pub fn in_memory_from(plugins: Plugins, state: AppState) -> Model<Ide> {
-        Self::with_state(plugins, state, Vec::new())
+        Self::with_state(plugins, state, Vec::new(), |_, _| None)
     }
 
-    /// The engine, starting from `state`, with what of it could not be brought back.
-    fn with_state(plugins: Plugins, state: AppState, mut not_restored: Vec<NotRestored>) -> Model<Ide> {
+    /// The engine, starting from `state`, with what of it could not be brought back; `core`
+    /// gives this machine's own engine, for one that shows it.
+    fn with_state(plugins: Plugins, state: AppState, mut not_restored: Vec<NotRestored>, core: impl FnOnce(&Plugins, &Events) -> Option<AttachedCore>) -> Model<Ide> {
+        let events = Events::default();
+        let core = core(&plugins, &events);
         let state: SharedState = Rc::new(RefCell::new(state));
         let mut saved = {
             let s = state.borrow();
             let mut saved = s.projects.clone();
             // First run with projects: start from the last solution.
-            if saved.is_empty() {
+            if saved.is_empty() && core.is_none() {
                 saved.extend(s.recent.first().map(|path| SavedProject { path: path.clone(), kind: plugins.kind_of(path).to_string(), remote: None }));
             }
             saved
         };
-        saved.retain(|p| p.remote.is_some() || p.path.exists());
-        let events = Events::default();
+        saved.retain(|p| p.remote.is_some() || (core.is_none() && p.path.exists()));
         let machines: Vec<MachineEntry> = state
             .borrow()
             .machines
             .iter()
             .filter_map(|saved| kept(restore_machine(&plugins, saved, &events), "A machine could not be restored", &mut not_restored))
             .collect();
-        let on_machine = |entry: &ProjectEntry| entry.remote().is_none_or(|remote| machines.iter().any(|m| m.name() == remote.location()));
+        let on_machine = |entry: &ProjectEntry| entry.machine().is_none_or(|machine| machines.iter().any(|m| m.name() == machine));
         // A plain folder opens with the plugin that claims it now, if one has come since.
         let kind_now = |p: &SavedProject| match p.kind.as_str() {
             FOLDER_KIND => plugins.kind_of(&p.path).to_string(),
@@ -215,11 +229,16 @@ impl Ide {
             frontend: FrontendId::next(),
             activity: activity.clone(),
             not_restored,
+            core,
+            windows: Vec::new(),
+            ends_with_uis: false,
+            mcp_port: None,
             chat_here: Rc::new(crate::chat::open_here),
         });
         activity::watch(&ide, &activity);
         let machines: Vec<_> = ide.read().machines.iter().map(|entry| entry.machine.clone()).collect();
-        for machine in machines {
+        let core = ide.read().core.as_ref().map(|attached| attached.entry.machine.clone());
+        for machine in core.into_iter().chain(machines) {
             follow_machine(ide.downgrade(), &machine);
         }
         ide
@@ -227,10 +246,16 @@ impl Ide {
 
     /// Show `open` (a project file or folder), else the project shown last, else the
     /// first one; and install the tools the listed projects' plugins need. Projects of
-    /// other machines are passed over: each connects when the user first shows it.
+    /// other machines are passed over: each connects when the user first shows it. An
+    /// attached engine connects to the core, and shows it once the core said its projects.
     pub fn restore(&mut self, open: Option<PathBuf>) -> anyhow::Result<()> {
         for NotRestored { title, message } in std::mem::take(&mut self.not_restored) {
             self.events.emit(Event::Error { workspace: None, title: title.to_string(), message });
+        }
+        if self.core.is_some() {
+            self.connect_core(open);
+            self.connect_shown();
+            return Ok(());
         }
         let restored = match open {
             Some(path) => self.open_project(path.clone()).map(|_| ()).with_context(|| format!("Could not open {}", path.display())),
@@ -319,7 +344,7 @@ impl Ide {
     pub fn loaded_workspace(&mut self, ix: usize) -> anyhow::Result<Model<Workspace>> {
         anyhow::ensure!(ix < self.projects.len(), "No project {ix}");
         if let Some(remote) = self.projects[ix].remote() {
-            anyhow::bail!("{} runs on {}", self.projects[ix].name, remote.location());
+            anyhow::bail!("{} runs on {}", self.projects[ix].name, label(&remote.location()));
         }
         if self.projects[ix].workspace.is_none() {
             let opened = self.plugins.open(&self.projects[ix].path, &self.projects[ix].kind)?;
@@ -443,11 +468,17 @@ impl Ide {
         if from == to || from >= self.projects.len() || to >= self.projects.len() {
             return;
         }
+        self.reorder(from, to);
+        self.tell_core_moved(to);
+        self.persist();
+        self.changed();
+    }
+
+    /// Move the project at `from`, in the list, to `to`; the project shown stays shown.
+    fn reorder(&mut self, from: usize, to: usize) {
         let project = self.projects.remove(from);
         self.projects.insert(to, project);
         self.selection.follow_move(from, to);
-        self.persist();
-        self.changed();
     }
 
     /// Take the project at `ix` out of the list and shut its workspace down.
@@ -460,7 +491,7 @@ impl Ide {
     pub fn persist(&self) {
         let mut state = self.state.borrow_mut();
         let added_here = |name: &str| reached_through(name).is_none();
-        state.projects = self.projects.iter().filter(|p| p.remote().is_none_or(|remote| added_here(&remote.location()))).map(ProjectEntry::saved).collect();
+        state.projects = self.projects.iter().filter(|p| p.machine().is_none_or(|machine| added_here(&machine))).map(ProjectEntry::saved).collect();
         state.active_project = self.active().map(|ix| self.projects[ix].path.clone());
         state.machines = self
             .machines

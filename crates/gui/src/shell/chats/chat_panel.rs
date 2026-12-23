@@ -71,17 +71,28 @@ pub struct ChatPanel {
     git: HashMap<WorkspaceId, Option<ProjectGit>>,
     /// The workspace the project shown shows.
     shown_workspace: Option<WorkspaceId>,
+    focus: FocusHandle,
+    /// The keyboard went to the panel before it showed a chat, whose message is to get it.
+    focus_once_shown: bool,
 }
 
 impl ChatPanel {
     /// The panel at the width it had last time, showing nothing yet.
-    pub(in crate::shell) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
+    pub(in crate::shell) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState, cx: &mut App) -> Self {
         let width = state.borrow().window.chat_width.map(px).unwrap_or(px(460.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-        Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None, active: None, last_project: None, new_when_shown: None, git: HashMap::new(), shown_workspace: None }
+        Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None, active: None, last_project: None, new_when_shown: None, git: HashMap::new(), shown_workspace: None, focus: cx.focus_handle(), focus_once_shown: false }
     }
 
     pub fn width(&self) -> Pixels {
         self.width
+    }
+
+    /// Make it as wide as `width`, within its limits; saved with the next state write
+    /// (switching projects, opening files, closing).
+    pub fn set_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        self.width = width.clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+        self.state.borrow_mut().window.chat_width = Some(f32::from(self.width));
+        cx.notify();
     }
 
     /// Whether the panel is shown: while it shows a project's chat.
@@ -132,6 +143,9 @@ impl ChatPanel {
                 Some((source, id)) => chat.view.update(cx, |view, cx| view.start_new_from(source, id, cx)),
                 None => chat.start_new_thread(cx),
             }
+        }
+        if self.shown.is_some() && std::mem::take(&mut self.focus_once_shown) {
+            self.focus_message(window, cx);
         }
         cx.notify();
     }
@@ -209,10 +223,25 @@ impl ChatPanel {
         cx.notify();
     }
 
+    /// Give the keyboard to the message being written in the chat shown, or in the one that
+    /// is about to show.
+    pub fn focus_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.shown.as_ref().and_then(|shown| self.chats.get(shown)) {
+            Some(chat) => chat.focus_message(window, cx),
+            None => self.focus_once_shown = true,
+        }
+    }
+
     /// Hide the panel when it shows a chat, else show the chat of the project shown;
     /// remembered.
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         let _ = self.shell.update(cx, |shell, cx| shell.toggle_chat_panel(cx));
+    }
+}
+
+impl Focusable for ChatPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
     }
 }
 
@@ -222,14 +251,11 @@ impl Render for ChatPanel {
         let shown = self.shown.as_ref().and_then(|shown| self.chats.get(shown)).map(|shown| shown.element());
         v_flex()
             .id("chat-panel")
+            .track_focus(&self.focus)
             .relative()
             .size_full()
             .bg(background)
-            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| {
-                this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-                this.state.borrow_mut().window.chat_width = Some(f32::from(this.width));
-                cx.notify();
-            }))
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| this.set_width(column::dragged_width(e), cx)))
             .children(shown.map(|view| div().flex_1().min_h_0().child(view)))
             .test_support()
     }

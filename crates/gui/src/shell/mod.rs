@@ -26,9 +26,8 @@ use code_code_core::Ide;
 use code_code_core::events::{Event, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::ide::ProjectRef;
-use code_code_core::plugin::Plugins;
 use code_code_core::plugin::remote::Opening;
-use code_code_core::runtime::Model;
+use code_code_core::runtime::{self, Model};
 use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
@@ -38,7 +37,7 @@ pub use machines::RemoteCommand;
 pub use project_keys::bind_keys;
 pub use projects_panel::ProjectsPanel;
 
-use window_tools::DesktopWindowTools;
+pub(crate) use window_tools::DesktopWindow;
 use crate::ui::toasts::Toasts;
 use crate::updates;
 use crate::workspace::{Panels, ThreadNotice, WorkspaceEvent, WorkspaceView};
@@ -76,24 +75,13 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(open: Option<PathBuf>, plugins: Plugins, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let ide = Ide::new(plugins);
-        let port = ide.read().state().borrow().mcp_port();
-        let (pages, opened_pages) = smol::channel::unbounded();
-        let window_tools = Rc::new(DesktopWindowTools::new(ide.downgrade(), pages));
-        let mcp_error = code_code_mcp::serve(&ide, port, Some(window_tools)).err();
-        let remote_error = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)).err().map(|error| format!("{error:#}"));
-        let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
-        Self::open_pages(opened_pages, cx);
-        let this = Self::showing(ide, open, window, cx);
-        if let Some(error) = startup_error {
-            this.show_error("Agents and other machines cannot connect", &error, cx);
-        }
-        this
+    /// The window of `ide`, with `open` shown, opening in the browser the files `pages` gives.
+    pub fn new(ide: Model<Ide>, open: Option<PathBuf>, pages: smol::channel::Receiver<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::open_pages(pages, cx);
+        Self::showing(ide, open, window, cx)
     }
 
-    /// The window of `ide`, which serves neither agents nor other machines: the projects
-    /// of the last session, with `open` shown.
+    /// The window of `ide`: the projects of the last session, with `open` shown.
     fn showing(ide: Model<Ide>, open: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (open_commands, remote_commands): (Rc<[Opening]>, Rc<[RemoteCommand]>) = {
             let ide = ide.read();
@@ -104,8 +92,8 @@ impl Shell {
         let opener = Opener::new(&ide);
         let state = ide.read().state().clone();
         let toasts = cx.new(|_| Toasts::default());
-        let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), state.clone()));
-        let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener.clone(), state.clone()));
+        let lead = cx.new(|cx| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), state.clone(), cx));
+        let chat = cx.new(|cx| ChatPanel::new(weak.clone(), ide.clone(), opener.clone(), state.clone(), cx));
         let threads = cx.new(|_| ProjectThreads::new(weak.clone(), ide.clone(), chat.clone(), lead.clone(), opener));
         let projects = cx.new(|cx| ProjectsPanel::new(weak, ide.clone(), threads.clone(), state, remote_commands.clone(), window, cx));
         let mut this = Self { ide, projects, lead, chat, threads, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, flows: flows::Flows::default(), notice: None };
@@ -119,10 +107,7 @@ impl Shell {
         })
         .detach();
         let quit = this.ide.clone();
-        cx.on_app_quit(move |_, _| {
-            quit.update(Ide::shutdown);
-            async {}
-        })
+        cx.on_app_quit(move |_, _| runtime::run(quit.update(Ide::quit)))
         .detach();
         let restored = this.ide.update(|ide| ide.restore(open));
         if let Err(error) = restored {
@@ -200,6 +185,7 @@ impl Shell {
             Event::OpenUrl(url) => cx.open_url(&url),
             Event::CopyToClipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Event::Ask(question) => self.ask(question, window, cx),
+            Event::StopRequested => cx.quit(),
             Event::PasteRequested { workspace, terminal, format } => {
                 let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
                 if let Some(workspace) = self.handle_by_id(workspace, cx) {
@@ -233,8 +219,8 @@ impl Shell {
             if !self.views.contains_key(&id) {
                 let panels = Panels { projects: self.projects.clone(), lead: self.lead.clone(), chat: self.chat.clone(), threads: self.threads.clone() };
                 let (open_commands, remote_commands) = (self.open_commands.clone(), self.remote_commands.clone());
-                let state = self.ide.read().state().clone();
-                let view = cx.new(|cx| WorkspaceView::new(workspace, panels, state, open_commands, remote_commands, window, cx));
+                let ide = self.ide.clone();
+                let view = cx.new(|cx| WorkspaceView::new(workspace, panels, ide, open_commands, remote_commands, window, cx));
                 cx.subscribe_in(&view, window, Self::on_workspace_event).detach();
                 cx.observe(&view, Self::follow_git).detach();
                 self.views.insert(id, view);

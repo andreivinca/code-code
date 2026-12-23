@@ -1,7 +1,9 @@
 // Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed for the embedded chat. Per-thread state and rows separated from the host connection.
 //! One conversation's model, timeline rows, scroll position and rendered documents.
 
-use super::{AppStore, request_in, turns};
+use agent_chat_model::turns;
+
+use super::{AppStore, is_noise, request_in};
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::{AppContext as _, Context, Entity, WeakEntity};
@@ -941,7 +943,7 @@ impl ThreadState {
                 // thread's own agent is on.
                 let busy = work.iter().any(|&i| {
                     items[i].status == ItemStatus::InProgress
-                        && !crate::items::in_background(&items[i])
+                        && !agent_chat_model::items::in_background(&items[i])
                 }) || model.open_requests().next().is_some();
                 // Only once things have gone quiet: the gap between one tool
                 // call ending and the next starting would flash it.
@@ -1750,18 +1752,6 @@ pub(crate) fn agent_running(
                     .as_deref()
                     .and_then(spawned_thread_id)
                     .is_some_and(|id| live_spawned.contains(&id))
-        }
-        _ => false,
-    }
-}
-
-/// Left out of timelines: Claude's internal deferred-tool loading, and a
-/// finished thought with nothing to show (just a blank row).
-pub(crate) fn is_noise(item: &loft_protocol::Item) -> bool {
-    match &item.body {
-        ItemBody::ToolCall { tool, .. } => tool == "ToolSearch",
-        ItemBody::Reasoning { text } => {
-            text.trim().is_empty() && item.status != ItemStatus::InProgress
         }
         _ => false,
     }

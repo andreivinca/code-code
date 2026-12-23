@@ -86,6 +86,18 @@ jobs:
           tar -czf "$name.tar.gz" "$name"
           echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
 
+      # The headless install: the service and the terminal UI, for computers without the
+      # desktop's libraries.
+      - name: Package without the desktop (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --locked -p code-code --no-default-features --features sql --target-dir target/headless
+          name="code-code-${TAG}-${{ matrix.suffix }}-headless"
+          cp -r "code-code-${TAG}-${{ matrix.suffix }}" "$name"
+          cp target/headless/release/code-code "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          echo "HEADLESS=$name.tar.gz" >> "$GITHUB_ENV"
+
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -125,6 +137,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ env.TAG }}" "${{ env.ASSET }}" --clobber
+
+      - name: Attach the headless package to the release
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ env.TAG }}" "${{ env.HEADLESS }}" --clobber
 
       - name: Attach the installer to the release
         if: runner.os == 'Windows'

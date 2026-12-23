@@ -5,6 +5,24 @@
 /// the name of a machine another machine added (`workpc/buildbox`).
 pub const THROUGH: char = '/';
 
+/// The name, as [`RemoteMachine::name`](crate::plugin::remote::RemoteMachine::name) gives it,
+/// of this machine itself: a UI shows what this machine's engine runs in a process of its own
+/// ([`crate::plugin::remote::Core`]).
+pub const HERE: &str = "";
+
+/// The machine `name` is, as the list of projects names it: `None` for this one.
+pub fn elsewhere(name: String) -> Option<String> {
+    Some(name).filter(|name| name != HERE)
+}
+
+/// What people are told machine `name` is.
+pub fn label(name: &str) -> &str {
+    match name {
+        HERE => "this machine",
+        name => name,
+    }
+}
+
 /// The machine that added machine `name`, when another one did; `None` for one added here.
 pub fn reached_through(name: &str) -> Option<&str> {
     name.rsplit_once(THROUGH).map(|(through, _)| through)
@@ -30,9 +48,18 @@ pub fn added_here(name: &str) -> &str {
     name.split(THROUGH).next().unwrap_or(name)
 }
 
-/// The name of the machine that machine `through` added as `name`.
+/// The name of the machine that machine `through` added as `name`; one this machine added
+/// is reached through none.
 pub fn joined(through: &str, name: &str) -> String {
-    format!("{through}{THROUGH}{name}")
+    match through {
+        HERE => name.to_string(),
+        through => format!("{through}{THROUGH}{name}"),
+    }
+}
+
+/// The machine that added machine `name`: this one ([`HERE`]) unless it is reached through another.
+pub fn added_by(name: &str) -> &str {
+    reached_through(name).unwrap_or(HERE)
 }
 
 /// The name machine `name` has once `machine` is named `to`: another one when it is
@@ -51,7 +78,7 @@ pub fn is_under(machine: Option<&str>, root: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{added_here, is_within, joined, own_name, renamed, through_all};
+    use super::{HERE, added_by, added_here, elsewhere, is_within, joined, own_name, renamed, through_all};
 
     #[test]
     fn a_machine_holds_those_reached_through_it() {
@@ -75,5 +102,12 @@ mod tests {
         assert_eq!(own_name("workpc/buildbox"), "buildbox");
         assert_eq!(own_name("workpc"), "workpc");
         assert_eq!(joined("workpc", "buildbox"), "workpc/buildbox");
+    }
+
+    #[test]
+    fn what_this_machine_added_is_reached_through_none() {
+        assert_eq!(joined(HERE, "workpc"), "workpc");
+        assert_eq!((added_by("workpc"), added_by("workpc/buildbox")), (HERE, "workpc"));
+        assert_eq!((elsewhere(HERE.into()), elsewhere("workpc".into())), (None, Some("workpc".into())));
     }
 }

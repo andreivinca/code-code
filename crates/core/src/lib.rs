@@ -10,6 +10,7 @@
 pub mod agent_instructions;
 pub mod artifacts;
 pub mod chat;
+pub mod core_seat;
 pub mod debugger;
 pub mod document;
 pub mod events;

@@ -4,15 +4,21 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
-use code_code_core::events::Events;
-use code_code_core::machine_name::{own_name, reached_through};
-use code_code_core::plugin::remote::{Connection, RemoteMachine as _};
+use code_code_core::events::{Event, Events};
+use code_code_core::machine_name::{HERE, own_name, reached_through};
+use code_code_core::plugin::remote::{Connection, RemoteMachine as _, Window};
+use code_code_core::runtime;
 use code_code_remote_protocol::{DEFAULT_PROGRAM, Welcome};
 
 use crate::askpass::KnownPasswords;
-use crate::host::Host;
+use crate::host::{Host, retry_after};
 use crate::machine::CodeCodeMachine;
+
+/// How long this machine's own code-code gets to come back after its connection ended (a
+/// service that starts again), before a UI starts one.
+const STARTS_AGAIN_WITHIN: Duration = Duration::from_secs(15);
 
 /// The connections to other machines, by name, shared by the plugin's machines and projects.
 #[derive(Clone, Default)]
@@ -25,6 +31,8 @@ pub(crate) struct Hosts {
     passwords: Rc<RefCell<HashMap<String, KnownPasswords>>>,
     /// The machines added here, by name: each connection to one follows its list of projects.
     machines: Rc<RefCell<HashMap<String, Weak<CodeCodeMachine>>>>,
+    /// This engine's window, which each connection to this machine's own code-code serves it.
+    window: Rc<RefCell<Option<Rc<dyn Window>>>>,
 }
 
 impl Hosts {
@@ -57,6 +65,7 @@ impl Hosts {
             Some(host) => host,
             None => {
                 let host = match reached_through(machine) {
+                    _ if machine == HERE => self.connect_local(events),
                     Some(through) => Host::connect_through(&self.connected(through, events, even_declined), machine, own_name(machine), events.clone()),
                     None => Host::connect(machine, &self.program_or_default(machine), self.passwords(machine), events.clone()),
                 };
@@ -69,6 +78,32 @@ impl Hosts {
             host.follow_machines(added.heard_machines());
         }
         host
+    }
+
+    /// A new connection to this machine's own code-code. One that ran until now may be
+    /// starting again, so another one starts only once that had its time.
+    fn connect_local(&self, events: &Events) -> Rc<Host> {
+        let ran = self.connections.borrow().get(HERE).is_some_and(|host| host.welcome().is_some());
+        let patience = match ran {
+            true => STARTS_AGAIN_WITHIN,
+            false => Duration::ZERO,
+        };
+        let host = Host::connect_local(patience, events.clone());
+        if let Some(window) = self.window.borrow().clone() {
+            host.serve_window(window);
+        }
+        host
+    }
+
+    /// Reach `machine` by `host` from now on.
+    #[cfg(test)]
+    pub(crate) fn reach_by(&self, machine: &str, host: Rc<Host>) {
+        self.connections.borrow_mut().insert(machine.to_string(), host);
+    }
+
+    /// Have `window` serve this machine's own code-code, from the next connection on.
+    pub(crate) fn serve_window(&self, window: Rc<dyn Window>) {
+        self.window.borrow_mut().replace(window);
     }
 
     /// Whether `machine` can be reached: not until something connects to it.
@@ -168,5 +203,32 @@ impl Reach {
     /// The connection to `machine` as [`Hosts::get_unless_declined`] makes it.
     pub(crate) fn host_unless_declined(&self, machine: &str) -> Rc<Host> {
         self.hosts.get_unless_declined(machine, &self.events)
+    }
+    /// Stay connected to this machine's own code-code, connecting again each time the
+    /// connection ended; the user is told, once for each reason, when it cannot be reached.
+    pub(crate) fn keep_core(self) {
+        runtime::spawn(async move {
+            let mut failures = 0;
+            let mut told = None;
+            loop {
+                let host = self.host(HERE);
+                host.end_of_connection().await;
+                let reason = match host.connection() {
+                    Connection::Offline(reason) if host.welcome().is_none() => Some(reason),
+                    _ => None,
+                };
+                failures = match reason {
+                    Some(_) => failures + 1,
+                    None => 0,
+                };
+                if let Some(message) = reason.clone().filter(|_| reason != told) {
+                    self.events.emit(Event::Error { workspace: None, title: "This machine's code-code cannot be reached".to_string(), message });
+                }
+                told = reason;
+                drop(host);
+                runtime::sleep(retry_after(failures)).await;
+            }
+        })
+        .detach();
     }
 }

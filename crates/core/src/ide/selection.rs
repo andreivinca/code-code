@@ -8,14 +8,15 @@ use std::time::{Duration, Instant};
 use super::entries::describe;
 use super::{Ide, ProjectRef, ResolvedWorkspace, WorkspaceKey};
 use crate::handle::WorkspaceHandle;
+use crate::machine_name::label;
 use crate::plugin::remote::{Connection, RemoteWorkspace};
 use crate::runtime::{self, Model};
 use crate::workspace::{Focus, Workspace};
 
 /// How long [`Ide::show_remote`] waits for the machine at most.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
 /// How often it looks whether the machine answered.
-const CONNECT_POLL: Duration = Duration::from_millis(20);
+pub(super) const CONNECT_POLL: Duration = Duration::from_millis(20);
 
 /// One-shot handoff to the panel of the active owner. Open and Resume need workspace resolution.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +109,7 @@ impl Ide {
             start.update(Workspace::shutdown);
         }
         self.selection.active = Some(ix);
+        self.tell_core_shown(ix);
         if local.is_some() && self.plugins.works_in_files(&self.projects[ix].kind) {
             let project = &mut self.projects[ix];
             project.detail = describe(&project.path);
@@ -254,7 +256,7 @@ impl Ide {
         })?;
         let deadline = Instant::now() + CONNECT_TIMEOUT;
         while workspace.connection() == Connection::Connecting {
-            anyhow::ensure!(Instant::now() < deadline, "Still connecting to {}", workspace.location());
+            anyhow::ensure!(Instant::now() < deadline, "Still connecting to {}", label(&workspace.location()));
             runtime::sleep(CONNECT_POLL).await;
         }
         match workspace.connection() {

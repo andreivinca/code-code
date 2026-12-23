@@ -103,6 +103,22 @@ impl Session {
         Ok(Response::Project(info_of(&ide.read().projects()[opened.index])))
     }
 
+    /// The client's window shows the project at `path` now.
+    pub(super) fn project_shown(&self, path: &Path) -> anyhow::Result<Response> {
+        let ide = self.ide()?;
+        let ix = self.project_index(&ide, path)?;
+        ide.update(|ide| ide.shown_in_window(self.frontend, ix))?;
+        Ok(Response::Reply(Reply::Done))
+    }
+
+    /// Move the project at `path` to index `to` of the projects of this machine.
+    pub(super) fn move_project(&self, path: &Path, to: usize) -> anyhow::Result<Response> {
+        let ide = self.ide()?;
+        let ix = self.project_index(&ide, path)?;
+        ide.update(|ide| ide.move_among_own(ix, to))?;
+        Ok(Response::Reply(Reply::Done))
+    }
+
     pub(super) fn edit_form(&self, path: &Path) -> anyhow::Result<Response> {
         let ide = self.ide()?;
         let ix = self.project_index(&ide, path)?;

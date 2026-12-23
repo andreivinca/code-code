@@ -53,7 +53,7 @@ fn artifacts() -> anyhow::Result<Artifacts> {
 
 /// `artifact` as the tools give it: with the address this machine serves it at.
 fn described(ide: &Model<Ide>, artifact: &Artifact) -> Value {
-    let port = ide.read().state().borrow().mcp_port();
+    let port = ide.read().mcp_port();
     let mut described = json!(artifact);
     described["url"] = json!(crate::artifact_url(port, None, &artifact.thread, &artifact.name));
     described

@@ -11,6 +11,7 @@ mod chat;
 mod listing;
 mod session;
 mod tunnel;
+mod window;
 
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, BufWriter};
@@ -18,6 +19,7 @@ use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;
 
 use code_code_core::Ide;
+use code_code_core::core_seat::{CoreAddress, CoreSeat};
 use code_code_core::plugin::remote::AgentTools;
 use code_code_core::runtime::{self, Model};
 use code_code_remote_protocol as protocol;
@@ -31,12 +33,23 @@ use session::Session;
 #[cfg(test)]
 pub(crate) use session::tests::{Threads, own_notebook};
 
+/// The endpoint file of this code-code, which goes with it.
+pub(crate) struct Published(Endpoint);
+
+impl Drop for Published {
+    fn drop(&mut self) {
+        self.0.withdraw();
+    }
+}
+
 /// Take connections from code-codes of other machines, straight from ssh or as the
-/// relay hands them over; `hosts` says where code-code is on the machines added here. Fails when no
-/// port can be had or the endpoint file cannot be written.
-pub(crate) fn serve(ide: &Model<Ide>, tools: Rc<dyn AgentTools>, hosts: &Hosts) -> anyhow::Result<()> {
+/// relay hands them over; `hosts` says where code-code is on the machines added here. They
+/// find this code-code for as long as what this returns is kept; the UIs of this machine
+/// find it through `seat`. Fails when no port can be had, or where it is cannot be written.
+pub(crate) fn serve(ide: &Model<Ide>, tools: Rc<dyn AgentTools>, hosts: &Hosts, seat: &CoreSeat) -> anyhow::Result<Published> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let endpoint = Endpoint::new(listener.local_addr()?.port());
+    seat.publish(&CoreAddress { port: endpoint.port, token: endpoint.token.clone(), mcp_port: ide.read().mcp_port() })?;
     endpoint.publish()?;
     let (clients, accepted) = unbounded::<Client>();
     let token = endpoint.token.clone();
@@ -60,10 +73,9 @@ pub(crate) fn serve(ide: &Model<Ide>, tools: Rc<dyn AgentTools>, hosts: &Hosts) 
             let session = Rc::new(RefCell::new(Session::new(ide.clone(), client.out, tools.clone(), hosts.clone())));
             runtime::spawn(Session::run(session, client.incoming, events)).detach();
         }
-        endpoint.withdraw();
     })
     .detach();
-    Ok(())
+    Ok(Published(endpoint))
 }
 
 /// A session of `ide`, whose agents' tools are `tools`, at the end of channels, as a

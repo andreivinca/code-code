@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 code-code-core.workspace = true
 agent-chat-connect.workspace = true
+agent-chat-model.workspace = true
 loft-protocol.workspace = true
 loft-client.workspace = true
 tokio.workspace = true

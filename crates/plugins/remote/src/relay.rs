@@ -5,24 +5,13 @@
 //! carries to the other machine.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use code_code_remote_protocol::endpoint::Endpoint;
-
-/// How long a code-code started here gets to take connections.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::running::{StartedFor, connect_or_start};
 
 /// Pass stdin and stdout to the code-code running here until either side ends.
 pub fn attach_stdio() -> anyhow::Result<()> {
-    let mut stream = match connect() {
-        Some(stream) => stream,
-        None => {
-            start_server()?;
-            wait_for_server()?
-        }
-    };
+    let mut stream = connect_or_start(Duration::ZERO, StartedFor::OtherMachine)?;
     let mut from_server = stream.try_clone()?;
     let upstream = std::thread::spawn(move || {
         let _ = std::io::copy(&mut std::io::stdin().lock(), &mut stream);
@@ -40,41 +29,4 @@ pub fn attach_stdio() -> anyhow::Result<()> {
     }
     drop(upstream);
     Ok(())
-}
-
-/// A connection to the code-code running here, past its token.
-fn connect() -> Option<TcpStream> {
-    let endpoint = Endpoint::read()?;
-    let mut stream = TcpStream::connect(("127.0.0.1", endpoint.port)).ok()?;
-    stream.write_all(endpoint.greeting().as_bytes()).ok()?;
-    Some(stream)
-}
-
-/// Start `code-code serve` on its own: it goes on when this connection ends.
-fn start_server() -> anyhow::Result<()> {
-    let mut command = Command::new(std::env::current_exe()?);
-    command.arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(code_code_core::process::CREATE_NO_WINDOW | code_code_core::process::DETACHED_PROCESS);
-    }
-    command.spawn()?;
-    Ok(())
-}
-
-fn wait_for_server() -> anyhow::Result<TcpStream> {
-    let started = Instant::now();
-    while started.elapsed() < START_TIMEOUT {
-        if let Some(stream) = connect() {
-            return Ok(stream);
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    anyhow::bail!("code-code serve did not start within {} seconds", START_TIMEOUT.as_secs())
 }

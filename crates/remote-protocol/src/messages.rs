@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use code_code_core::events::{DocumentId, FrontendId, WorkspaceId};
+use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::icons::KindLook;
-use code_code_core::plugin::remote::{Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
+use code_code_core::plugin::remote::{MachineChange, Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use code_code_core::workspace::{Command, Reply};
@@ -15,7 +16,7 @@ use crate::screen;
 use crate::text::TextDelta;
 use crate::version::Peer;
 #[cfg(doc)]
-use crate::version::{THREADS, TUNNEL_QUESTIONS};
+use crate::version::{OWN_UIS, THREADS, TUNNEL_QUESTIONS};
 use crate::wire::plain;
 use crate::workspace::WorkspaceUpdate;
 
@@ -39,6 +40,9 @@ pub enum ClientMessage {
     Chat { chat: u64, frame: String },
     /// The client is done with chat `chat`.
     CloseChat { chat: u64 },
+    /// What the client's window answers to call `call` ([`ServerMessage::WindowCall`]), or
+    /// why it failed.
+    WindowAnswer { call: u64, answer: Result<Value, String> },
 }
 
 /// What a client asks; each is answered by a [`ServerMessage::Response`] with its id.
@@ -136,6 +140,23 @@ pub enum Request {
     /// agents of its projects, starting it when none runs. Its frames come as
     /// [`ServerMessage::ChatFrame`], and [`ClientMessage::Chat`] sends it one.
     OpenChat,
+    /// Answers [`Response::Reply`]: end the code-code there, with every process of its
+    /// projects; refused while anything is unsaved there, unless `discard` says to throw
+    /// it away. Since protocol [`OWN_UIS`].
+    Stop { discard: bool },
+    /// Answers [`Response::Reply`]: the client is a UI of the same machine, whose window has
+    /// the tools `tools`. While it is the one used last, the server asks of it what only a
+    /// window can do ([`ServerMessage::WindowCall`]). Since protocol [`OWN_UIS`].
+    AttachWindow { tools: Vec<String> },
+    /// Answers [`Response::Reply`]: the client's window, attached, shows the project at
+    /// `path` now, which calls that name no project act on; it is the window used last.
+    /// Since protocol [`OWN_UIS`].
+    ProjectShown { path: PathBuf },
+    /// Answers [`Response::Reply`]: move the project at `path` to index `to` among those of
+    /// the server's machine. Since protocol [`OWN_UIS`].
+    MoveProject { path: PathBuf, to: usize },
+    /// Answers [`Response::Reply`]: change the machines added there. Since protocol [`OWN_UIS`].
+    ChangeMachines { change: MachineChange },
 }
 
 /// What a server says.
@@ -177,6 +198,30 @@ pub enum ServerMessage {
     ChatFrame { chat: u64, frame: String },
     /// Chat `chat` closed: the host's connection ended.
     ChatEnded { chat: u64 },
+    /// The server asks something of the client's window ([`Request::AttachWindow`]),
+    /// answered by [`ClientMessage::WindowAnswer`] with the same `call`.
+    WindowCall { call: u64, asks: WindowCall },
+    /// Something failed there in no workspace, for the user of an attached window to see.
+    Notice { title: String, message: String },
+    /// The server ends because it was asked to ([`Request::Stop`]), and the windows
+    /// attached to it with it.
+    Stopping,
+}
+
+/// What a code-code asks of a window attached to it.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum WindowCall {
+    /// Run the window's tool `name` with `args`; answers what the tool does.
+    Tool { name: String, args: Value },
+    /// Show `project`, in the workspace thread `thread` of its chat works in when one is
+    /// given; answers null, once the window's editors are attached to the server.
+    Show { project: ProjectRef, thread: Option<String> },
+    /// Show `project`, of another machine, and run the tool `open_file` there with `args`
+    /// for the window's own editors; answers what the tool does.
+    OpenFile { project: ProjectRef, args: Value },
+    /// Ask the user `prompt`, for `title`; `secret` says the answer is typed hidden.
+    /// Answers the text typed, or null when the user declines.
+    Ask { title: String, prompt: String, secret: bool },
 }
 
 /// What a server says of itself, and who the client is to it.
@@ -200,6 +245,12 @@ pub struct Welcome {
     /// How its plugins' projects are drawn, for a client without those plugins.
     #[serde(default)]
     pub looks: Vec<KindLook>,
+    /// The port it serves MCP on, for the UIs of its own machine.
+    #[serde(default)]
+    pub mcp_port: Option<u16>,
+    /// Whether it ends with the last UI attached to it.
+    #[serde(default)]
+    pub ends_with_uis: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

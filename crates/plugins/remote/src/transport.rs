@@ -1,13 +1,15 @@
 //! How a connection's messages travel to another machine's code-code: over an `ssh`
 //! process of this machine ([`spawn_connection`]), which a [`Host`] and a server's
-//! tunnel both start; or, for a `Host`, through a tunnel of the machine that added
-//! the other one.
+//! tunnel both start; for a `Host`, also through a tunnel of the machine that added
+//! the other one, or straight to the code-code of this machine ([`spawn_local`]).
 
 use std::cell::Cell;
-use std::io::BufWriter;
+use std::io::{BufRead, BufReader, BufWriter};
+use std::net::Shutdown;
 use std::process::Child;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use code_code_remote_protocol as protocol;
 use serde_json::Value;
@@ -17,6 +19,7 @@ use crate::askpass::{Askpass, Passwords};
 use crate::connect::{self, Connected, Ending, Ssh, last_line};
 use crate::forward::Forwards;
 use crate::host::Host;
+use crate::running::{self, StartedFor};
 
 /// What the reader of the connection hands the engine's thread.
 pub(crate) enum Incoming {
@@ -55,6 +58,8 @@ pub(crate) enum Transport {
     /// Through a tunnel of the machine that added this one, open for as long as the
     /// link lives.
     Tunnel(TunnelLink),
+    /// Straight to the code-code running on this machine.
+    Local,
     /// Over channels to a session of this process, in tests.
     #[cfg(test)]
     InProcess,
@@ -148,19 +153,52 @@ pub(crate) fn spawn_connection(ssh: Ssh, program: String, hello: Value, password
             return;
         }
         std::thread::spawn(move || protocol::write_all(&mut BufWriter::new(stdin), &outgoing));
-        let reason = loop {
-            match protocol::read(&mut stdout) {
-                Ok(Some(message)) => {
-                    if to_engine.send_blocking(Incoming::Message(message)).is_err() {
-                        return;
-                    }
-                }
-                Ok(None) => break "the connection closed".to_string(),
-                Err(error) => break error.to_string(),
-            }
+        let Some(reason) = read_on(&mut stdout, &to_engine) else {
+            return;
         };
         let said = connect::said(&mut stderr);
         let _ = to_engine.send_blocking(Incoming::Ended(Ending::because(last_line(&said).unwrap_or(reason))));
     });
     SshConnection { out, incoming, process }
+}
+
+/// Connect to the code-code of this machine on a thread of its own, starting it when none
+/// runs or comes back within `patience`, and pass messages through, `hello` first.
+pub(crate) fn spawn_local(hello: Value, patience: Duration) -> (Sender<Value>, Receiver<Incoming>) {
+    let (out, outgoing) = unbounded::<Value>();
+    let (to_engine, incoming) = unbounded::<Incoming>();
+    std::thread::spawn(move || {
+        let connected = running::connect_or_start(patience, StartedFor::Ui).and_then(|mut stream| {
+            protocol::write(&mut stream, &hello)?;
+            Ok((BufReader::new(stream.try_clone()?), stream))
+        });
+        let (mut reader, writer) = match connected {
+            Ok(connected) => connected,
+            Err(error) => {
+                let _ = to_engine.send_blocking(Incoming::Ended(Ending::because(format!("{error:#}"))));
+                return;
+            }
+        };
+        std::thread::spawn(move || {
+            let mut writer = BufWriter::new(writer);
+            protocol::write_all(&mut writer, &outgoing);
+            let _ = writer.get_ref().shutdown(Shutdown::Both);
+        });
+        if let Some(reason) = read_on(&mut reader, &to_engine) {
+            let _ = to_engine.send_blocking(Incoming::Ended(Ending::because(reason)));
+        }
+    });
+    (out, incoming)
+}
+
+/// Hand what `reader` says to the engine until the connection ends; why it did, unless the
+/// engine is done with it.
+fn read_on(reader: &mut impl BufRead, to_engine: &Sender<Incoming>) -> Option<String> {
+    loop {
+        match protocol::read(reader) {
+            Ok(Some(message)) => to_engine.send_blocking(Incoming::Message(message)).ok()?,
+            Ok(None) => return Some("the connection closed".to_string()),
+            Err(error) => return Some(error.to_string()),
+        }
+    }
 }

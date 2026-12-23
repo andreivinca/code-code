@@ -96,6 +96,9 @@ pub enum Event {
     /// Something failed that the user should know of; a window shows it until it is
     /// dismissed. `workspace` is the one it failed in, if any.
     Error { workspace: Option<WorkspaceId>, title: String, message: String },
+    /// Someone asked this code-code to end (`code-code stop`), nothing being unsaved or
+    /// to be thrown away: whoever runs the engine shuts it down.
+    StopRequested,
 }
 
 /// A question only the user can answer, asked by a plugin. A frontend that can

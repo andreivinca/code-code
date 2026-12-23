@@ -18,6 +18,7 @@ pub(super) use registry::{OwnWorkspace, WorkspaceRegistry};
 use super::{Ide, ProjectRef};
 use crate::events::WorkspaceId;
 use crate::handle::WorkspaceHandle;
+use crate::machine_name::label;
 use crate::paths;
 use crate::plugin::remote::ThreadTarget;
 use crate::plugin::{Provisioning, ThreadContext, ThreadSettings};
@@ -179,7 +180,7 @@ impl Ide {
         let resolved = Self::resolve_workspace(ide, WorkspaceRequest::Bound { owner, binding: Box::new(binding) }).await?;
         match resolved.handle {
             WorkspaceHandle::Local { workspace, .. } => Ok(workspace),
-            WorkspaceHandle::Remote(remote) => anyhow::bail!("This workspace runs on {}", remote.location()),
+            WorkspaceHandle::Remote(remote) => anyhow::bail!("This workspace runs on {}", label(&remote.location())),
         }
     }
 

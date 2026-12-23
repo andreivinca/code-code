@@ -7,7 +7,7 @@
 use code_code_chat::bindings::{owner_and_choices, prepare};
 use code_code_chat::branches::switch_thread_branch;
 use code_code_chat::control::{self, QueueAction, Settings, WorkIn};
-use code_code_chat::threads::{self, Chat, DEFAULT_AGENT, Message, NewThread, Thread};
+use code_code_chat::threads::{self, Chat, DEFAULT_AGENT, Message, NewThread, Start, Thread};
 use code_code_core::Ide;
 use code_code_core::chat::open_here;
 use code_code_core::kept_chats::ChatOwner;
@@ -22,6 +22,12 @@ use super::target::Target;
 use super::timeout;
 use crate::ToolArgs;
 use crate::tools::defaults;
+
+/// The argument of `send_chat_message` that says what the agent of a thread the call
+/// starts may do without asking, when `permission_mode` does not. The server gives it for
+/// a Lead's calls ([`super::with_leads_permissions`]), no caller being told of it; it goes
+/// with the call to the machine that runs it, which alone knows whether a thread is started.
+pub(super) const NEW_THREAD_PERMISSION_MODE: &str = "new_thread_permission_mode";
 
 pub(super) async fn list_chat_threads(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Value> {
     let chat = chat_of(ide, target)?;
@@ -51,13 +57,14 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, target: &Target, args: &
     let attachments = strings(args, "attachments")?.iter().map(|path| control::attachment(&chat.dir, path)).collect::<anyhow::Result<_>>()?;
     let message = Message { text, attachments, steer: args.boolean("steer", false)? };
     let settings = Settings { agent: None, ..settings(args)? };
+    let permission_mode = args.text(NEW_THREAD_PERMISSION_MODE).map(|mode| named(mode, NEW_THREAD_PERMISSION_MODE)).transpose()?;
     if let Some(folder) = folder {
         anyhow::ensure!(new_thread && existing.is_none(), "`folder` is for a new thread: give new_thread=true and no thread");
         let new = match target {
             Target::Lead => NewThread::Lead,
             _ => NewThread::InFolder,
         };
-        let thread = Thread::New { agent, new };
+        let thread = Thread::New(Start { agent, new, permission_mode });
         let sent = threads::send(open_here()?, Chat { dir: folder, owner: None, elsewhere: Vec::new() }, thread, message, settings).await?;
         let started = sent["thread_id"].as_str().ok_or_else(|| anyhow::anyhow!("The chat's host gave no thread_id"))?.to_string();
         ide.update(|ide| ide.add_chat_thread_elsewhere(None, &chat.dir, started));
@@ -67,10 +74,11 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, target: &Target, args: &
         Some(id) => Thread::Id(id),
         None => {
             let new = new_thread_of(ide, target, args, workspace.as_deref()).await?;
+            let starting = Start { agent, new, permission_mode };
             if new_thread {
-                Thread::New { agent, new }
+                Thread::New(starting)
             } else {
-                Thread::Latest { agent, new }
+                Thread::Latest(starting)
             }
         }
     };

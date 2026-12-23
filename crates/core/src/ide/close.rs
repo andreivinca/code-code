@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 use super::{Ide, ProjectRef, WorkspaceKey};
-use crate::events::{DocumentId, WorkspaceId};
+use crate::events::{DocumentId, Event, Events, WorkspaceId};
 use crate::handle::WorkspaceHandle;
 use crate::plugin::remote::{RemoteCloseReview, ReviewedClose, UnsavedDocument};
 use crate::runtime::Model;
@@ -115,6 +115,20 @@ impl Ide {
         Ok(CloseReview { owner: project.reference(), owner_generation: project.generation, dirty })
     }
 
+    /// Ask whoever runs this engine to end it ([`Event::StopRequested`]). One with unsaved
+    /// changes in the projects of this machine ends only when `discard` says to throw them
+    /// away; the error lists the files they are in.
+    pub fn request_stop(&self, discard: bool) -> anyhow::Result<()> {
+        let unsaved: Vec<String> = self
+            .loaded_here()
+            .iter()
+            .flat_map(|workspace| workspace.read().buffers().filter(|doc| doc.is_dirty()).map(|doc| doc.path.display().to_string()).collect::<Vec<_>>())
+            .collect();
+        anyhow::ensure!(discard || unsaved.is_empty(), "{} file(s) have unsaved changes: {}. Save them first, or discard them", unsaved.len(), unsaved.join(", "));
+        self.events.emit(Event::StopRequested);
+        Ok(())
+    }
+
     /// Validate every reviewed document before the first write or discard.
     fn validate_review(&self, review: &CloseReview) -> anyhow::Result<usize> {
         let ix = self.index_of(&review.owner)?;
@@ -218,9 +232,29 @@ impl Ide {
     }
 }
 
+/// Save all the files of `workspaces`, and say whether none is left unsaved; when one
+/// is, `events` tells the user that nothing was closed.
+pub async fn saved_all(workspaces: &[WorkspaceHandle], events: &Events) -> bool {
+    let saves: Vec<_> = workspaces.iter().map(|w| w.send(Command::SaveAll)).collect();
+    let mut unsent = None;
+    for saved in saves {
+        if let Err(error) = saved.await {
+            unsent.get_or_insert(error);
+        }
+    }
+    let unsaved: usize = workspaces.iter().map(|w| w.read().dirty_count()).sum();
+    if unsaved == 0 {
+        return true;
+    }
+    let why = unsent.map(|error| format!(": {error:#}")).unwrap_or_default();
+    events.emit(Event::Error { workspace: None, title: "Nothing was closed".to_string(), message: format!("{unsaved} file(s) could not be saved{why}") });
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CloseDecision, ProjectReview};
+    use crate::events::Event;
     use crate::ide::Ide;
     use crate::plugin::remote::ReviewedClose;
     use crate::ide::thread_workspaces::tests::{edit, in_checkout, opened, own_workspace, repository};
@@ -254,6 +288,26 @@ mod tests {
         ide.update(|ide| ide.close_reviewed(&again, CloseDecision::Discard)).unwrap();
         assert!(ide.read().projects().is_empty());
         assert_eq!(std::fs::read_to_string(app.join("lib.rs")).unwrap(), "fn main() {}\n", "discarding wrote nothing");
+    }
+
+    #[test]
+    fn a_stop_is_refused_while_a_file_is_unsaved_unless_it_is_to_be_thrown_away() {
+        let scratch = Scratch::new("stop");
+        let (app, _) = repository(&scratch);
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, _) = opened(&ide, &app);
+        let events = ide.read().events().subscribe();
+        let stops = || std::iter::from_fn(|| events.try_recv().ok()).filter(|event| matches!(event, Event::StopRequested)).count();
+        ide.read().request_stop(false).unwrap();
+        assert_eq!(stops(), 1);
+
+        let original = ide.update(|ide| ide.loaded_workspace(ix)).unwrap();
+        edit(&original, &app.join("lib.rs"));
+        let refused = ide.read().request_stop(false).unwrap_err();
+        assert!(format!("{refused:#}").contains("lib.rs"), "{refused:#}");
+        assert_eq!(stops(), 0);
+        ide.read().request_stop(true).unwrap();
+        assert_eq!(stops(), 1);
     }
 
     #[test]

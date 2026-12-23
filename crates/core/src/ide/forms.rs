@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::{Ide, Opened, ProjectEntry};
 use crate::handle::WorkspaceHandle;
+use crate::machine_name::{HERE, elsewhere};
 use crate::plugin::ProjectMaker;
 use crate::plugin::view::{Form, FormValues};
 use crate::runtime::LocalFuture;
@@ -15,7 +16,7 @@ impl Ide {
     /// The kinds of project made from a form on `machine` (this one for `None`), with
     /// their forms; another machine's once it said them.
     pub fn creation_forms(&self, machine: Option<&str>) -> Vec<(String, Form)> {
-        match machine {
+        match self.maker_of(machine) {
             None => self.plugins.creation_forms().into_iter().map(|(kind, form)| (kind.to_string(), form)).collect(),
             Some(name) => self.machine(name).map(|machine| machine.creation_forms()).unwrap_or_default(),
         }
@@ -24,7 +25,7 @@ impl Ide {
     /// Try `values` of the creation form of `kind` on `machine` (this one for `None`):
     /// connect to a SQL server from there, say. The answer says what was found.
     pub fn test_form(&self, machine: Option<&str>, kind: &str, values: &FormValues) -> LocalFuture<anyhow::Result<String>> {
-        match machine {
+        match self.maker_of(machine) {
             None => match self.maker(kind) {
                 Ok(maker) => maker.test_form(values),
                 Err(error) => failed(error),
@@ -39,7 +40,7 @@ impl Ide {
     /// Make a project of `kind` on `machine` (this one for `None`) from `values` of its
     /// creation form, add it and show it.
     pub fn create_project(&mut self, machine: Option<&str>, kind: &str, values: &FormValues) -> LocalFuture<anyhow::Result<()>> {
-        let Some(name) = machine else {
+        let Some(name) = self.maker_of(machine) else {
             return Box::pin(ready(self.create_local_project(kind, values).map(|_| ())));
         };
         let Some(entry) = self.machine_entry(name) else {
@@ -70,6 +71,12 @@ impl Ide {
         self.add_project(path)
     }
 
+    /// The engine that makes projects on `machine` (this one for `None`), by its machine's
+    /// name; `None` for this engine itself.
+    fn maker_of<'a>(&self, machine: Option<&'a str>) -> Option<&'a str> {
+        machine.or(self.core().map(|_| HERE))
+    }
+
     /// What makes this machine's projects of `kind`, which are made from a form.
     fn maker(&self, kind: &str) -> anyhow::Result<&dyn ProjectMaker> {
         self.plugins.of_kind(kind)?.maker().ok_or_else(|| anyhow::anyhow!("{kind} projects are opened, not created"))
@@ -82,8 +89,8 @@ impl Ide {
         let Some(project) = self.projects.get(ix) else {
             return false;
         };
-        match project.machine() {
-            Some(machine) => self.creation_forms(Some(&machine)).iter().any(|(kind, _)| kind == project.kind()),
+        match project.remote() {
+            Some(remote) => self.creation_forms(elsewhere(remote.location()).as_deref()).iter().any(|(kind, _)| kind == project.kind()),
             None => self.editable_project(ix).is_ok(),
         }
     }

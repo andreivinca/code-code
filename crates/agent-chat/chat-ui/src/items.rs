@@ -2,6 +2,10 @@
 //! Timeline rows: user bubbles, assistant prose, collapsible reasoning,
 //! grouped tool activity with first-class approval prompts, turn footers.
 
+pub(crate) use agent_chat_model::items::human_duration;
+pub use agent_chat_model::items::{relative_to, summarize};
+use agent_chat_model::items::{compact_count, tool_label};
+
 use crate::spinner::Spinner;
 use crate::store::{AppStore, Row, ThreadState, WorkStats};
 use crate::theme::Palette;
@@ -1224,16 +1228,6 @@ fn render_signed_out(
 }
 
 // -- turn work ---------------------------------------------------------------
-
-/// "1m 58s", "12s", "1h 4m".
-pub(crate) fn human_duration(ms: i64) -> String {
-    let secs = (ms.max(0) / 1000) as u64;
-    match secs {
-        0..60 => format!("{secs}s"),
-        60..3600 => format!("{}m {}s", secs / 60, secs % 60),
-        _ => format!("{}h {}m", secs / 3600, (secs % 3600) / 60),
-    }
-}
 
 fn now_ms() -> i64 {
     web_time::SystemTime::now()
@@ -2856,13 +2850,6 @@ pub(crate) struct SubagentStatus {
     pub elapsed: Option<String>,
 }
 
-/// Whether a subagent was launched in the background: its call returned at
-/// once with a receipt, and it works on by itself.
-pub(crate) fn in_background(item: &Item) -> bool {
-    matches!(&item.body, ItemBody::ToolCall { output: Some(out), .. }
-        if out.trim_start().starts_with("Async agent launched"))
-}
-
 /// Whether a subagent is still at work. Its call stays open until the
 /// agent has finished, in the background too (the daemon closes it when the
 /// agent says so). Going by whether one of its steps happens to be running
@@ -2877,7 +2864,7 @@ pub(crate) fn subagent_status(model: &ThreadModel, item: &Item) -> SubagentStatu
         .iter()
         .filter(|i| i.parent_id.as_ref() == Some(&item.id))
         .collect();
-    let background = in_background(item);
+    let background = agent_chat_model::items::in_background(item);
     let stopped = item.status == ItemStatus::Declined;
     let running = subagent_running(item);
     let failed = matches!(item.status, ItemStatus::Failed | ItemStatus::Declined)
@@ -3761,70 +3748,6 @@ fn chevron(open: bool) -> AnyElement {
     })
     .xsmall()
     .into_any_element()
-}
-
-/// "Ran 2 commands, read 3 files" for a run of tool calls.
-pub fn summarize(items: &[&Item]) -> String {
-    let mut counts: Vec<(ToolKind, usize)> = Vec::new();
-    for item in items {
-        if let ItemBody::ToolCall { tool_kind, .. } = &item.body {
-            match counts.iter_mut().find(|(k, _)| k == tool_kind) {
-                Some((_, n)) => *n += 1,
-                None => counts.push((*tool_kind, 1)),
-            }
-        }
-    }
-    let phrase = |kind: ToolKind, n: usize| -> String {
-        let (verb, one, many) = match kind {
-            ToolKind::Command => ("ran", "command", "commands"),
-            ToolKind::FileChange => ("edited", "file", "files"),
-            ToolKind::FileRead => ("read", "file", "files"),
-            ToolKind::Search => ("ran", "search", "searches"),
-            ToolKind::WebFetch => ("fetched", "page", "pages"),
-            ToolKind::Mcp => ("called", "MCP tool", "MCP tools"),
-            ToolKind::Subagent => ("ran", "agent", "agents"),
-            ToolKind::Todo => ("updated", "todo list", "todo lists"),
-            ToolKind::Other => ("used", "tool", "tools"),
-        };
-        format!("{verb} {n} {}", if n == 1 { one } else { many })
-    };
-    let text = counts
-        .iter()
-        .map(|(k, n)| phrase(*k, *n))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => text,
-    }
-}
-
-/// Short display name for a tool (`mcp__server__tool` → `server·tool`).
-fn tool_label(tool: &str) -> String {
-    match tool.strip_prefix("mcp__") {
-        Some(rest) => rest.replacen("__", "·", 1),
-        None => tool.to_owned(),
-    }
-}
-
-/// Show paths inside the thread's working directory relative to it.
-pub fn relative_to(text: &str, cwd: &str) -> String {
-    let prefix = format!("{}/", cwd.trim_end_matches('/'));
-    let mut out = text.replace(&prefix, "");
-    // macOS canonical paths: /private/tmp ↔ /tmp, /private/var ↔ /var.
-    if let Some(short) = prefix.strip_prefix("/private") {
-        out = out.replace(short, "");
-    }
-    out
-}
-
-fn compact_count(n: u64) -> String {
-    match n {
-        0..=999 => n.to_string(),
-        1_000..=999_999 => format!("{:.1}k", n as f64 / 1_000.0),
-        _ => format!("{:.1}M", n as f64 / 1_000_000.0),
-    }
 }
 
 #[cfg(test)]

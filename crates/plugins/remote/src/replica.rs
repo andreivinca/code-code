@@ -11,6 +11,7 @@ use std::rc::Rc;
 use code_code_core::debugger::Breakpoints;
 use code_code_core::events::{DocumentId, FrontendId, TerminalId, WorkspaceId};
 use code_code_core::explorer::Node;
+use code_code_core::machine_name::label;
 use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::view::{PluginTree, TextRunner};
 use code_code_core::plugin::remote::{Connection, ThreadTarget};
@@ -112,7 +113,7 @@ pub(crate) struct TextEdit {
 impl Replica {
     /// The copy of the workspace `of` the project at `path` on `machine`.
     pub(crate) fn new(machine: &str, path: PathBuf, of: CopyOf) -> Self {
-        let data = WorkspaceData { status: format!("Connecting to {machine}..."), ..WorkspaceData::default() };
+        let data = WorkspaceData { status: format!("Connecting to {}...", label(machine)), ..WorkspaceData::default() };
         Self {
             id: WorkspaceId::next(),
             machine: machine.to_string(),
@@ -491,14 +492,14 @@ impl Replica {
     pub(crate) fn reconnect(&mut self, host: Rc<Host>) {
         self.disconnect();
         self.host = Some(host);
-        self.data.status = format!("Connecting to {}...", self.machine);
+        self.data.status = format!("Connecting to {}...", label(&self.machine));
         self.connection = Connection::Connecting;
     }
 
     /// The connection is gone: say so where the status shows.
     pub(crate) fn go_offline(&mut self, reason: String) {
         self.disconnect();
-        self.data.status = format!("Disconnected from {}: {reason}", self.machine);
+        self.data.status = format!("Disconnected from {}: {reason}", label(&self.machine));
         self.connection = Connection::Offline(reason);
     }
 
@@ -506,7 +507,7 @@ impl Replica {
     /// reached: say so where the status shows.
     pub(crate) fn lose_connection(&mut self, reason: String) {
         self.disconnect();
-        self.data.status = format!("Reconnecting to {}: {reason}", self.machine);
+        self.data.status = format!("Reconnecting to {}: {reason}", label(&self.machine));
         self.connection = Connection::Offline(reason);
         self.lost = true;
     }

@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use code_code_core::events::{DocumentId, Event, WorkspaceId};
+use code_code_core::machine_name::label;
 use code_code_core::runtime::{self, LocalFuture, Model, WeakModel};
 use code_code_core::workspace::{Command as WorkspaceCommand, Pending, WorkspaceState as _};
 use code_code_remote_protocol::calls::Wait;
@@ -63,7 +64,7 @@ pub(crate) async fn keep_attached(copy: WeakModel<Replica>, mut host: Rc<Host>, 
 
 /// How long a copy waits before it attaches again after `failures` attempts in a row:
 /// longer the longer the machine stays away, as the chats there do.
-fn retry_after(failures: u32) -> Duration {
+pub(crate) fn retry_after(failures: u32) -> Duration {
     match failures {
         0 => Duration::from_millis(500),
         _ => Duration::from_secs(2u64.pow(failures.min(5)).min(30)),
@@ -145,7 +146,7 @@ impl Host {
     /// travels as the change it made, and the copy takes it at once.
     pub(crate) fn send(&self, copy: &Model<Replica>, mut command: WorkspaceCommand) -> Pending {
         let Some(workspace) = copy.read().remote_id() else {
-            return Box::pin(std::future::ready(Err(anyhow::anyhow!("Not connected to {}", self.machine))));
+            return Box::pin(std::future::ready(Err(anyhow::anyhow!("Not connected to {}", label(&self.machine)))));
         };
         let tab = match self.speaks(PRIVATE_EDITORS) {
             true => copy.update(|replica| replica.tab_gesture(&mut command)),
@@ -199,7 +200,7 @@ impl Host {
     /// the text there, and `why`.
     fn say_not_kept(&self, copy: &Model<Replica>, title: &str, why: &str) {
         let message = format!("{why}. What was typed last in it on this machine was not kept.");
-        self.events.emit(Event::Error { workspace: Some(copy.read().id()), title: format!("{title} was not changed on {}", self.machine), message });
+        self.events.emit(Event::Error { workspace: Some(copy.read().id()), title: format!("{title} was not changed on {}", label(&self.machine)), message });
     }
 
     /// The other machine answered an attach of `copy` as `asked`: the copy shows that
@@ -241,7 +242,7 @@ impl Host {
             Ok(_) => copy.update(|copy| copy.go_offline("unexpected answer".into())),
             Err(error) => {
                 copy.update(|copy| copy.go_offline(error.clone()));
-                let title = format!("Could not open {} on {}", copy.read().path().display(), self.machine);
+                let title = format!("Could not open {} on {}", copy.read().path().display(), label(&self.machine));
                 self.events.emit(Event::Error { workspace: Some(copy.read().id()), title, message: error.clone() });
             }
         }

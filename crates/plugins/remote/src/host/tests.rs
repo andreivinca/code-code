@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use smol::channel::{Receiver, unbounded};
 
 use super::Host;
+use crate::RemoteCodeCodePlugin;
 use crate::connect::Ending;
 use crate::replica::{CopyOf, Replica};
 use crate::server::{Threads, own_notebook, session_in_process};
@@ -23,25 +24,25 @@ use crate::transport::{Incoming, Transport};
 
 /// A notebook project open on the machine there, whose threads `t1` and `t2` share
 /// its own workspace.
-struct There {
-    dir: PathBuf,
-    ide: Model<Ide>,
+pub(super) struct There {
+    pub(super) dir: PathBuf,
+    pub(super) ide: Model<Ide>,
 }
 
 impl There {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("code-code-host-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = paths::canonical(&dir).unwrap();
         std::fs::write(dir.join(fixture::MARKER), "").unwrap();
-        let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
+        let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], vec![Box::new(RemoteCodeCodePlugin::default())]));
         ide.update(|ide| ide.open_project(dir.clone())).unwrap();
         Self { dir, ide }
     }
 
     /// The threads of the project's chat, as the chat's host there keeps them.
-    fn tools(&self) -> Rc<dyn AgentTools> {
+    pub(super) fn tools(&self) -> Rc<dyn AgentTools> {
         let shared = |thread: &str| ThreadBinding { provisioning: Provisioning::ReuseOriginal, ..own_notebook(thread, &self.dir) };
         Rc::new(Threads(vec![shared("t1"), shared("t2")]))
     }
@@ -52,6 +53,11 @@ impl There {
     }
 
     fn connected_with(&self, tools: Rc<dyn AgentTools>) -> Rc<Host> {
+        self.connected_as("box", tools, Events::default())
+    }
+
+    /// The connection, to what is called `machine` here, of an engine whose events are `events`.
+    pub(super) fn connected_as(&self, machine: &str, tools: Rc<dyn AgentTools>, events: Events) -> Rc<Host> {
         let (to_session, from_session) = session_in_process(&self.ide, tools);
         let _ = to_session.try_send(protocol::hello());
         let (out, outgoing) = unbounded::<Value>();
@@ -72,7 +78,7 @@ impl There {
             }
         })
         .detach();
-        Host::start_with("box", out, incoming, Transport::InProcess, Events::default())
+        Host::start_with(machine, out, incoming, Transport::InProcess, events)
     }
 
     /// A copy here of the workspace thread `thread` works in there, at `revision`.
@@ -649,7 +655,7 @@ fn an_answer_that_cannot_be_read_fails_its_request_only() {
 
 /// What a code-code of `peer` says of itself first.
 fn welcome(peer: Peer) -> Welcome {
-    Welcome { peer, frontend: FrontendId::next(), computer: String::new(), home: None, openings: Vec::new(), forms: Vec::new(), looks: Vec::new() }
+    Welcome { peer, frontend: FrontendId::next(), computer: String::new(), home: None, openings: Vec::new(), forms: Vec::new(), looks: Vec::new(), mcp_port: None, ends_with_uis: false }
 }
 
 /// Whether nothing was sent through `outgoing`.

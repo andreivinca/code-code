@@ -2,6 +2,7 @@
 //! each project and each chat keeps.
 
 mod chats;
+mod panel;
 mod sessions;
 mod window;
 
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use chats::{ActiveChatThread, ChatAgentChoice, ChatThread, ChatThreadElsewhere, ThreadSelection};
+pub use panel::{Panel, Side};
 pub use sessions::{ProjectState, legacy_path_key, path_key};
 pub use window::{ChangesLayout, RightPanelTab, WindowState};
 
@@ -123,7 +125,12 @@ impl From<SavedProjectForm> for SavedProject {
 pub type SharedState = Rc<RefCell<AppState>>;
 
 fn state_path() -> Option<PathBuf> {
-    paths::config_dir().map(|d| d.join("state.json"))
+    file_of("state")
+}
+
+/// The state file called `name`.
+fn file_of(name: &str) -> Option<PathBuf> {
+    paths::config_dir().map(|dir| dir.join(name).with_extension("json"))
 }
 
 /// A state file that is there but cannot be used.
@@ -157,6 +164,8 @@ impl Unreadable {
 }
 
 impl AppState {
+    /// The port the MCP server listens on when it is free
+    /// ([`Ide::mcp_port`](crate::Ide::mcp_port) says where it does).
     pub fn mcp_port(&self) -> u16 {
         self.mcp_port.unwrap_or(DEFAULT_MCP_PORT)
     }
@@ -176,9 +185,31 @@ impl AppState {
         Ok(Self { file: state_path(), ..state })
     }
 
+    /// The state the UI called `ui` saved last in its own file, its layout and what it had
+    /// open; the first time, what the engine's own state has of them. The port of the MCP
+    /// server is always the engine's.
+    pub fn load_of(ui: &str) -> Result<Self, Unreadable> {
+        Self::of_ui(Self::load(), file_of(ui))
+    }
+
+    /// What [`Self::load_of`] makes of the engine's state as it was read and the UI's `file`.
+    fn of_ui(engine: Result<Self, Unreadable>, file: Option<PathBuf>) -> Result<Self, Unreadable> {
+        let mcp_port = engine.as_ref().map_or(None, |engine| engine.mcp_port);
+        let state = match file.clone().filter(|path| !matches!(path.try_exists(), Ok(false))) {
+            Some(path) => Self::read(path)?,
+            None => engine.unwrap_or_else(|_| Self::first()),
+        };
+        Ok(Self { file, mcp_port, ..state })
+    }
+
     /// The state of a first start, saved to code-code's state file from now on.
     pub fn first_start() -> Self {
         Self { file: state_path(), ..Self::first() }
+    }
+
+    /// The same state, kept in memory only from now on: saving it writes no file.
+    pub fn in_memory(self) -> Self {
+        Self { file: None, ..self }
     }
 
     /// The state the file at `path` holds.
@@ -190,10 +221,10 @@ impl AppState {
         serde_json::from_str(&text).map_err(|error| Unreadable { path, error: error.to_string() })
     }
 
-    /// The state of a first start: what the fields' serde defaults make of nothing. It
-    /// is kept in memory only: saving it writes no file.
+    /// The state of a first start: nothing listed, in a window laid out as
+    /// [`WindowState::first`] says. It is kept in memory only: saving it writes no file.
     pub fn first() -> Self {
-        serde_json::from_str("{}").unwrap_or_default()
+        Self { window: WindowState::first(), ..Self::default() }
     }
 
     /// Write the state file.
@@ -242,6 +273,18 @@ mod tests {
         state.write(&path).unwrap();
         assert_eq!(AppState::read(path).unwrap().recent, state.recent);
         assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_ui_starts_from_the_engines_state_then_keeps_its_own() {
+        let folder = Scratch::new("state-of-a-ui");
+        let file = Some(folder.0.join("tui.json"));
+        let engine = |recent: &str, port| Ok(AppState { recent: vec![PathBuf::from(recent)], mcp_port: Some(port), ..AppState::first() });
+        let first = AppState::of_ui(engine("/src/a", 1), file.clone()).unwrap();
+        assert_eq!((first.recent.clone(), first.mcp_port), (vec![PathBuf::from("/src/a")], Some(1)));
+        first.save().unwrap();
+        let next = AppState::of_ui(engine("/src/b", 2), file).unwrap();
+        assert_eq!((next.recent, next.mcp_port), (vec![PathBuf::from("/src/a")], Some(2)));
     }
 
     #[test]
@@ -298,15 +341,15 @@ mod tests {
             "projects_width": null,
             "projects_hidden": false,
             "lead_width": null,
-            "lead_hidden": false,
+            "lead_hidden": true,
             "chat_width": null,
-            "chat_shown": false,
+            "chat_shown": true,
             "bottom_panel_height": null,
             "results_height": null,
             "right_panel_width": null,
             "right_panel_tab": null,
             "right_panel_hidden": false,
-            "editor_area_hidden": false,
+            "editor_area_hidden": true,
             "editor_area_shown_for_tabs": false,
             "changes_layout": "tree",
             "mcp_port": null,

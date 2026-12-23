@@ -4,15 +4,17 @@
 
 code-code is a headless engine with frontends. The engine (`code-code-core`) holds every
 project, document, terminal, build, run and debug session, and knows nothing about how they are
-shown. Two frontends drive it today, both through the same methods:
+shown. Three frontends drive it, all through the same methods:
 
 - the **desktop app** (`code-code-gui`): a window that shows the engine and passes what the
   user does on to it;
+- the **terminal UI** (`code-code-tui`): the same window laid out in a terminal;
 - the **MCP server** (`code-code-mcp`): tools coding agents call over HTTP or stdio.
 
-`code-code` opens the window with both running. `code-code serve` runs the engine and the MCP
-server with no window at all, as a service piloted by agents. A terminal UI would be a third
-frontend of the same engine.
+One engine runs per machine (D-38): the core, `code-code serve`, with the MCP server and no
+window. The desktop (`code-code desktop`) and the terminal UI (`code-code tui`, D-37) are
+processes of their own that show it over the protocol machines speak to each other, as the phone
+does, and start it when none runs. One that a UI started ends with the last UI.
 
 A project can also run in another machine's code-code (D-16), added as a machine (D-18). A
 remote plugin gives the local engine a replica of that workspace. Both machines edit the same
@@ -22,10 +24,12 @@ run in agent-chat's host on that machine, reached through the remote connection 
 
 ```mermaid
 graph TD
-    Main[code-code: main.rs] -->|window| Gui[code-code-gui]
-    Main -->|serve| Mcp
-    Gui --> Core
-    Gui --> Mcp[code-code-mcp]
+    Main[code-code: main.rs] -->|desktop| Gui[code-code-gui]
+    Main -->|tui| Tui[code-code-tui]
+    Main -->|serve, the core| Mcp[code-code-mcp]
+    Gui -->|a thin engine of replicas| Ui[code-code-remote]
+    Tui -->|a thin engine of replicas| Ui
+    Ui -->|its port on this machine| Mcp
     Agent[Coding agent] -->|HTTP or stdio bridge| Mcp
     Mcp --> Core[code-code-core]
     Main -->|registers at start| Plugins[Plugins: .NET, Node.js, Go, Rust, SQL, remote]
@@ -61,18 +65,22 @@ The workspace shares file storage, remote messages and views across clients.
 | `crates/agent-chat/host` (`agent-chat-host`) | The program that runs `agent-chat-core` on a machine, serving its clients on a local socket, or one over stdin and stdout (`bridge`), which code-code starts. |
 | `crates/agent-chat/connect` (`agent-chat-connect`) | How the chat's client reaches a host: its socket, or a `Link` code-code gives it. |
 | `crates/agent-chat/chat-ui` (`agent-chat-ui`) | The chat's view on GPUI Kit (`ChatView`) and its store, the host's client. |
+| `crates/agent-chat/chat-model` (`agent-chat-model`) | The rules of the chat that draw nothing, shared by its views: which threads are active and how their dots stand, whose threads a chat lists and how it makes them, what a row says of a tool, completion, recall. |
+| `crates/agent-chat/chat-tui` (`agent-chat-tui`) | The chat's view in a terminal (`Chat`) and its store, the host's client. Like `chat-ui` it knows nothing of projects or panels: it draws in the area it is given and asks whoever shows it for the rest (`StoreEvent`). |
+| `crates/tui-kit` (`code-code-tui-kit`) | What both the terminal window and its chat are drawn with: a painter that remembers what a click on each place does, lists, text fields, an editing buffer, Markdown, highlighting, and the desktop's colors. |
 | `crates/checkout` (`code-code-checkout`) | A shared OS lock per Git checkout for agent turns and an exclusive one for branch changes. Both the engine and the chat host use it independently. |
 | `crates/core` (`code-code-core`) | The engine. No UI dependency: it compiles and runs without a display. |
 | `crates/mcp` (`code-code-mcp`) | The MCP server and its tools, over the engine. |
 | `crates/gui` (`code-code-gui`) | The desktop app on GPUI Kit: views of the engine's state. |
-| `crates/chat` (`code-code-chat`) | The projects' chats with coding agents, on the chat's crates (`crates/agent-chat`, taken from Agentloft): `runtime.rs` (the tokio runtime agent-chat's client needs, apart from the engine's), `link.rs` (`Opener`, which reaches a machine's `agent-chat-host` through the engine, and the stream a client talks over), `threads.rs` and `control.rs` (what the MCP tools do with a project's threads: list, send, read, wait, stop; and what else the Chat panel does with one: its model and permissions, its queue, answering its requests), `bindings.rs` (where a thread works, in the engine's terms), `branches.rs` (switching the branch of the folder a thread works in). |
+| `crates/tui` (`code-code-tui`) | The terminal UI on ratatui: the loop that waits, handles and draws (`app/`), where the panels are (`layout.rs`, in the desktop's sizes), the panels (`panels/`), the documents (`documents/`), the menus, palettes and questions (`overlays/`), the bars (`bars/`) and the chats in their panels (`chats/`). |
+| `crates/chat` (`code-code-chat`) | The projects' chats with coding agents, on the chat's crates (`crates/agent-chat`, taken from Agentloft): `runtime.rs` (the tokio runtime agent-chat's client needs, apart from the engine's), `link.rs` (`Opener`, which reaches a machine's `agent-chat-host` through the engine, and the stream a client talks over), `threads.rs` and `control.rs` (what the MCP tools do with a project's threads: list, send, read, wait, stop; and what else the Chat panel does with one: its model and permissions, its queue, answering its requests), `bindings.rs` (where a thread works, in the engine's terms), `branches.rs` (switching the branch of the folder a thread works in), `kept.rs` (what the engine remembers of a chat) and `shown.rs` (where the thread a chat shows works), both used by the desktop and the terminal. |
 | `crates/plugins/dotnet` (`code-code-dotnet`) | The .NET plugin: solutions, `dotnet build` / `dotnet run`, netcoredbg, Roslyn. |
 | `crates/plugins/nodejs` (`code-code-nodejs`) | The Node.js plugin: `package.json` scripts, npm/pnpm/yarn/bun, js-debug, TypeScript's language server. |
 | `crates/plugins/go` (`code-code-go`) | The Go plugin: modules and their `main` packages, `go build`, Delve, gopls. |
 | `crates/plugins/rust` (`code-code-rust`) | The Rust plugin: Cargo packages and workspaces (`cargo metadata`), their binaries and examples, `cargo build`, CodeLLDB, rust-analyzer. |
 | `crates/plugins/remote` (`code-code-remote`) | The remote plugin for another machine's code-code, over ssh: the palette steps that add one (`flow.rs`), reaching it (`connect.rs`, `transport.rs`, `askpass.rs`), its connection and the workspaces shown through it (`hosts.rs`, `host.rs`, `host/`, `machine.rs`), the copy of a remote workspace (`workspace.rs`, `replica.rs`, `replica/`), its ports brought here (`forward.rs`), serving this engine's projects to other machines (`server/`, `relay.rs`), its MCP tools (`tools.rs`). |
 | `crates/plugins/sql` (`code-code-sql-plugin`) | The SQL Server plugin: a PostgreSQL or SQL Server server as a project added from a form (`settings.rs`: its folder in code-code's configuration folder, the password apart), its connections per database (`session.rs`), the database tree (`tree.rs`) and its actions (`actions.rs`: Select Top, Edit Top, Design, Script as...), query results (`results.rs`), editing rows (`editing.rs`) and a table's design (`design.rs`), autocomplete (`completion.rs`), and its database drivers (`drivers/`): a `Connection` to a PostgreSQL (tokio-postgres) or SQL Server (tiberius-ng) database on a tokio runtime of its own (`runtime.rs`), its catalog (`schema.rs`), running scripts and their results (`results.rs`, `values.rs`), splitting a script into statements or batches (`script.rs`), quoting and literals per engine (`dialect.rs`), the statements that edit a table's rows (`edit.rs`). |
-| `code-code` (`src/main.rs`) | The binary: opens the window, or serves headless (`serve`), plus `--dump <solution>` (parser diagnostic), `--mcp-stdio` (MCP bridge), `context` (the user's editor context as JSON, for agents' hooks) and the hidden `--remote-stdio` (the remote plugin's relay, run by ssh). |
+| `code-code` (`src/main.rs`) | The binary: its commands (`command_line.rs`) open a UI or run the core (`serve`, with `status` and `stop`: `service.rs`), plus `--dump <solution>` (parser diagnostic), `--mcp-stdio` (MCP bridge), `context` (the user's editor context as JSON, for agents' hooks) and the hidden `--remote-stdio` (the remote plugin's relay, run by ssh). |
 
 ### The engine (`crates/core/src`)
 
@@ -110,6 +118,8 @@ changes; `Ide::index_of` finds where it is in the list now.
 | --- | --- |
 | `mod.rs` | `Ide`: the project list, lazy loading, opening (`Opened`: where the project is, and whether that added it), closing, the start page's workspace, shutdown. |
 | `entries.rs` | `ProjectEntry`, `ProjectRef` and `MachineEntry`: what the lists hold. |
+| `attached.rs` | A UI's `Ide`, which shows the core running on this machine: starting or reaching it, opening projects there, keeping its list in the core's order, and leaving it when the UI quits, with what is lost then. |
+| `windows.rs` | In the core: the UIs attached to it, which one the user used last, and ending with the last of them when a UI started it. |
 | `selection.rs` | What shows: a project, one of its workspaces and the thread of its chat that works in it. Everything that changes what shows goes through here. |
 | `project_paths.rs` | Finding a project by its `ProjectRef`, by path, name or branch, or the one holding a path. |
 | `machines.rs` | The other machines added, whose Lead shows, and keeping the list in step with the projects each has open and the machines each added. |
@@ -165,7 +175,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `tools/mod.rs`, `tools/class.rs` | `Tool`, the list of the server's tools (a tool's name is its variant's in snake_case), and what `tools/list` answers; the `Class` of each tool: what it acts on (`Scope`), what it needs of a project (`Feature`) and whether it only changes what the window shows. |
 | `tools/definitions.rs`, `tools/schema.rs`, `tools/defaults.rs` | Each tool's title, description and input schema; the arguments several tools share; what an argument is when a call leaves it out, named once for the schema and the handler. |
 | `tools/args.rs`, `tools/id.rs`, `tools/plugin.rs` | `ToolArgs`, the arguments of a call; `ToolId`, which tool a call is for (the server's, a plugin's or the window's); `PluginTool`, a tool a plugin adds. |
-| `window.rs` | `WindowTools`: the tools the window that serves MCP adds for its own layout, listed as UI tools; `serve` has none. |
+| `window.rs`, `layout.rs` | The tools of the windows attached to the engine, listed as UI tools and run in the window used last that has them; what the desktop and the terminal UI answer them with (`LayoutWindow`). |
 | `handlers/mod.rs` | The dispatch: the handler of each tool, and what a call does before and after it. |
 | `handlers/target.rs` | What a call acts on, by the tool's `Scope` and who asks (`Asker`: a thread's agent, told by the chat's host which project and workspace its thread works in, or a client that is no thread's): the project it names, the one holding its `path`, the Lead (only the chat tools and `wait_for_events` take it), or, for a thread's agent that names none, the workspace its thread works in whatever the IDE shows. A path outside that workspace is refused before anything changes. |
 | `handlers/remote_calls.rs` | The tools as other machines call them. A call that names a `machine` is forwarded to that machine, and a call for a remote project to where it runs. |
@@ -190,11 +200,11 @@ changes; `Ide::index_of` finds where it is in the list now.
 
 | File | Responsibility |
 | --- | --- |
-| `mod.rs` | `Shell`: it owns the `Ide`, starts the MCP server and the remote plugins' serving, keeps one `WorkspaceView` per loaded workspace (this engine's or a remote one) and hands each the engine's events. |
+| `mod.rs` | `Shell`: it owns the desktop's `Ide`, attached to the core, keeps one `WorkspaceView` per loaded workspace (this engine's or a remote one) and hands each the engine's events. |
 | `projects.rs`, `machines.rs` | Opening, showing and closing projects; adding and removing machines, opening projects on them, showing their Leads. |
 | `flows.rs` | What the window asks in a palette whatever project shows: the steps of a remote plugin's flow, and a question asked meanwhile. An open flow keeps the keyboard. |
 | `close_guard.rs` | Asking to save before the window or a project closes. |
-| `project_keys.rs`, `window_tools.rs`, `column.rs` | The keys that switch projects; the window's MCP tools, which change its layout; resizing the panels by dragging their edge. |
+| `project_keys.rs`, `window_tools.rs`, `column.rs` | The keys that switch projects; the desktop as the core asks things of it (`DesktopWindow`): its MCP tools and showing projects; resizing the panels by dragging their edge. |
 | `projects_panel/` | The Projects panel, a tree rooted at the Lead's machine: its projects, then each machine it added, which shows its projects and machines once expanded (`mod.rs` the panel, `tree.rs` the levels and a machine's row, `rows.rs` a project's row, `numbers.rs` picking one by its number, `open.rs` the button that opens a project). |
 | `forms/` | The dialog that asks for a form's values (`dialog.rs`), for a project made from one (`project_forms.rs`) and for where a person's new thread works (`thread_forms.rs`). |
 | `chats/chat_panel.rs`, `chats/lead_panel.rs` | The Chat panel, right of the Projects panel, with the chat of the project shown; the Lead panel, left of it, with the Lead's chat of the machine chosen last. |
@@ -378,8 +388,12 @@ the click turns into a window move and never reaches the element.
 | `lead_width`, `lead_hidden`, `lead_machine` | Width of the Lead panel, whether it is hidden, and the machine added whose Lead it shows (this machine's when absent). |
 | `chats` | Per machine, folder and owner (the machine's Lead, or one project of the folder): the thread its chat showed last and its active threads (`kept_chats.rs`). The older lists kept by folder alone (`chat_threads`, `active_chat_threads`) are only where a chat of that folder starts the first time; each thread found there is checked before it is used. |
 | `thread_selections` | Per project: the thread it showed last with the workspace that thread works in (none for its own files), and whether the Projects panel folds its threads' rows. |
-| `mcp_port` | MCP server port (default 47811). |
+| `mcp_port` | MCP server port (default 47811); while another program has it, the core takes a free one and does not save it. |
 | `solutions[<path>]` | Per project: `open_files`, `active_file`, breakpoints and watches, `bottom_panel_hidden`, plus the plugin's own settings beside them (for .NET: `configuration`, `startup` (profile name or `project:<path>`), `run_profiles` (launch profile per project); for Node.js: `script`; for Go: `startup` (the main package's folder in the module, `.` for the module's own) and `configuration` (`Debug` or `Release`); for Rust: `startup` (`package/binary`, or `example:package/example`) and `configuration` (`Debug` or `Release`)). |
+
+These are the core's. Each UI keeps the same fields in a file of its own beside it, `desktop.json`
+or `tui.json`, for its layout, tabs and chats shown; the first time it starts from the core's. The
+port is always read from `state.json`.
 
 The app writes a unique temporary file next to the state file and moves it into place once complete, so
 it holds the last state or the new one, never half of one. A save that fails is an
@@ -563,16 +577,33 @@ sequenceDiagram
   helper (`askpass.rs`) sends ssh's prompt to the code-code that started ssh over a local port
   with a token; the engine emits `Event::Ask` with a `Question`, the window asks it in the
   palette's place (hidden typing for a secret; a flow waiting there goes on after it) and the
-  answer goes back to ssh. `serve` declines.
+  answer goes back to ssh. The core passes the question to the window used last, and declines
+  while none is attached.
 - **Connecting** (`connect.rs`): a code-code running there is found through its `remote.json`,
   read with the command of the shell the probe found, and reached with `ssh -W` to its port.
   When none runs, ssh runs `code-code --remote-stdio` (quoted for that shell), which starts
   one. When that shell says there is no such program, the flow asks where code-code is there;
   `Hosts` keeps it per machine and the machine's projects save it. A password typed for the
   first ssh is reused by the next ones once ssh got in with it.
-- **Serving:** `RemotePlugin::serve` runs in every code-code (window or `serve`). It listens on
+- **Serving:** `RemotePlugin::serve` runs in the core. It listens on
   `127.0.0.1` and writes the port and a token to `remote.json` (private to the user), where
-  other machines (through ssh) and the relay find them.
+  other machines find them through ssh. It is withdrawn when the core stops.
+- **One core (`core_seat.rs`):** the core holds a lock on `core.lock`, beside the `state.json` it
+  saves, for as long as it runs; the system takes it back however the core ends. Only its holder
+  writes `core.json` (private to the user): the port and token for this machine's UIs, commands
+  and relay, and the port MCP is served on.
+- **This machine's UIs (D-38):** a UI's `Ide` (`ide/attached.rs`) holds the core as one more
+  machine, named `HERE` (the empty name, which a project's `machine()` gives as none), and its
+  projects as replicas. `running.rs` finds the core by its `core.json` or starts it, saying what it says in
+  `serve.log`; `Transport::Local` reaches it. `AttachWindow` makes the connection a window of the
+  core's: the core sends it `WindowCall`s (a tool, a project or file to show, a question) through
+  `server/window.rs`, answered in `host/window.rs`. `ProjectShown` says which window was used
+  last; `MoveProject` and `ChangeMachines` change the core's lists. A UI started with another
+  protocol than the core refuses, saying how to end that one. When the connection is lost the UI waits for a
+  core to come back, then starts one. A core started so (`serve --for-ui`, `Welcome::ends_with_uis`)
+  ends once no window is attached, or none came within 30 seconds: the system closes a killed
+  UI's connection, which detaches its window. A quitting UI waits for the core's answer to what was
+  typed last (`Core::settle`).
 - **MCP:** a tool naming a remote project is forwarded to the other machine's tools, with
   `project` as that machine names it.
 - **Threads' workspaces:** protocol 2 (`VALIDATED_THREADS`) checks every action on a thread's

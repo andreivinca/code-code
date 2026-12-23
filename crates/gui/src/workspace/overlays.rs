@@ -65,6 +65,12 @@ impl WorkspaceView {
         }
     }
 
+    /// Close the open palette, if one is, for a panel that gets the keyboard instead.
+    pub(super) fn leave_palette(&mut self, cx: &mut Context<Self>) {
+        self.palette = None;
+        cx.notify();
+    }
+
     pub(super) fn palette_view<V: Render>(&self) -> Option<Entity<V>> {
         self.palette.as_ref()?.view.clone().downcast::<V>().ok()
     }

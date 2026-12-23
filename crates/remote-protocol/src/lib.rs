@@ -21,10 +21,10 @@ mod wire;
 mod workspace;
 
 pub use messages::{
-    ClientMessage, Entry, Listing, Request, Response, ServerMessage, Welcome, answer_tunnel, chat, chat_ended, chat_frame, close_chat, close_tunnel, hello, tunnel, tunnel_asks,
+    ClientMessage, Entry, Listing, Request, Response, ServerMessage, Welcome, WindowCall, answer_tunnel, chat, chat_ended, chat_frame, close_chat, close_tunnel, hello, tunnel, tunnel_asks,
     tunnel_ended, tunnelled,
 };
-pub use version::{PRIVATE_EDITORS, PROTOCOL, Peer, TERMINAL_WATCH, THREADS, TUNNEL_QUESTIONS};
+pub use version::{OWN_UIS, PRIVATE_EDITORS, PROTOCOL, Peer, TERMINAL_WATCH, THREADS, TUNNEL_QUESTIONS};
 pub use wire::{decode, encode, read, request_id, response_id, write, write_all};
 pub use workspace::{RowInfos, WorkspaceData, WorkspaceUpdate, shown_screens};
 

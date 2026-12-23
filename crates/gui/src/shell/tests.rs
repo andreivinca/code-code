@@ -38,6 +38,7 @@ mod chat;
 mod data;
 mod documents;
 mod flows;
+mod panel_keys;
 mod program;
 mod project_picker;
 mod projects_panel;

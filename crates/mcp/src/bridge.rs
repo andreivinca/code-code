@@ -15,8 +15,9 @@ use crate::Tool;
 
 /// `code-code --mcp-stdio [--thread <id>]`: relay newline-delimited JSON-RPC between stdin/stdout and the
 /// running code-code, telling it in each request the folder the client works in and, for the agent of a chat's
-/// thread, the thread.
-pub fn stdio_bridge(port: u16, thread: Option<&str>) -> anyhow::Result<()> {
+/// thread, the thread. `port` says where that code-code serves MCP, which another one started
+/// meanwhile may have changed.
+pub fn stdio_bridge(port: impl Fn() -> u16, thread: Option<&str>) -> anyhow::Result<()> {
     let folder = std::env::current_dir()?;
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -28,7 +29,7 @@ pub fn stdio_bridge(port: u16, thread: Option<&str>) -> anyhow::Result<()> {
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(mut request) => {
                 mark_payload(&mut request, &folder, thread);
-                match post(port, &request) {
+                match post(port(), &request) {
                     Ok(reply) => reply,
                     Err(error) => transport_error(&request, &format!("{error:#}")),
                 }
@@ -144,12 +145,24 @@ fn mark_caller(message: &mut Value, folder: &Path, thread: Option<&str>) {
     }
 }
 
-fn post(port: u16, request: &Value) -> anyhow::Result<Option<Value>> {
+/// Whether what listens on `port` answers MCP as a code-code does.
+pub(crate) fn is_code_code(port: u16) -> bool {
+    let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} });
+    let reply = exchange(port, wire(port, &request).as_bytes(), true);
+    reply.is_ok_and(|reply| reply.is_some_and(|reply| reply["result"]["serverInfo"]["name"] == "code-code"))
+}
+
+/// `request` as it goes to the MCP server on `port`.
+fn wire(port: u16, request: &Value) -> String {
     let body = request.to_string();
-    let wire = format!(
+    format!(
         "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
-    );
+    )
+}
+
+fn post(port: u16, request: &Value) -> anyhow::Result<Option<Value>> {
+    let wire = wire(port, request);
     deliver(request, |discovery| {
         exchange(port, wire.as_bytes(), discovery)
             .inspect_err(|error| {

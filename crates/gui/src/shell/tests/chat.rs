@@ -59,15 +59,15 @@ fn stop_resyncs_a_stale_chat_when_the_host_has_no_running_turn(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn the_window_and_its_close_tool_share_activity_with_the_host(cx: &mut TestAppContext) {
-    use code_code_mcp::{ToolArgs, WindowTools};
+    use code_code_core::plugin::remote::Window as _;
 
     let fixture = Fixture::start(cx);
     let id = fixture.new_thread(cx);
     fixture.until_both_show(&id, &fixture.app, cx);
     fixture.until("the host heard the opening", cx, |this, _| this.thread(&id).active_at_ms.is_some_and(|at| at > 0));
-    let tools = crate::shell::window_tools::DesktopWindowTools::new(fixture.ide.downgrade(), smol::channel::unbounded().0);
-    let args = ToolArgs::new(serde_json::json!({ "project": fixture.app, "thread": id }));
-    let result = code_code_core::runtime::block_on(tools.call("close_chat_thread", &args)).unwrap();
+    let tools = crate::shell::window_tools::DesktopWindow::new(fixture.ide.downgrade(), smol::channel::unbounded().0);
+    let args = serde_json::json!({ "project": fixture.app, "thread": id });
+    let result = code_code_core::runtime::block_on(tools.call("close_chat_thread".into(), args)).unwrap();
     assert_eq!(result["active"], serde_json::json!([]));
     assert_eq!(fixture.thread(&id).active_at_ms, Some(0));
     fixture.until("closing the last thread hides Chat", cx, |this, cx| this.shows_files_only(&this.app, cx));

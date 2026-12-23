@@ -50,6 +50,10 @@ jobs:
       - name: Check
         run: cargo check --locked --workspace --all-targets
 
+      # The headless install, whose build has none of the desktop's code.
+      - name: Check without the desktop
+        run: cargo check --locked -p code-code --no-default-features --features sql
+
       - name: Test
         run: cargo test --locked --workspace --no-fail-fast
 

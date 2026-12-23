@@ -6,6 +6,7 @@ use std::cell::Ref;
 use std::rc::{Rc, Weak};
 
 use crate::events::{FrontendId, WorkspaceId};
+use crate::machine_name::elsewhere;
 use crate::plugin::remote::{Connection, RemoteWorkspace};
 use crate::runtime::{Model, WeakModel};
 use crate::workspace::{Command, Pending, Workspace, WorkspaceState};
@@ -51,11 +52,11 @@ impl WorkspaceHandle {
         }
     }
 
-    /// Where the workspace runs, when it is a remote project's.
+    /// The machine the workspace runs on; `None` for this one.
     pub fn location(&self) -> Option<String> {
         match self {
             Self::Local { .. } => None,
-            Self::Remote(remote) => Some(remote.location()),
+            Self::Remote(remote) => elsewhere(remote.location()),
         }
     }
 

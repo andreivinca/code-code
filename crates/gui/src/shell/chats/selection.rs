@@ -14,81 +14,37 @@
 use std::rc::Rc;
 
 use agent_chat_ui::store::AppStore;
-use code_code_chat::bindings;
 use code_code_chat::control::WorkIn;
+use code_code_chat::shown::ShownThread;
 use code_code_core::Ide;
-use code_code_core::ide::{BindingState, ProjectRef, ResolvedWorkspace, ThreadBinding, WorkspaceRequest};
+use code_code_core::ide::{ProjectRef, ResolvedWorkspace, ThreadBinding};
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
 use crate::shell::Shell;
 use crate::workspace::{NoticeAction, ThreadNotice};
 
-/// Where the thread a project's chat shows works, as the project shows it.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum ShownThread {
-    /// The host has not confirmed the destination yet.
-    Loading,
-    /// The ID is missing or belongs to a different owner.
-    Missing,
-    /// An unbound legacy conversation.
-    Original,
-    /// A verified destination, including Local.
-    Bound(ThreadBinding),
-    Pending(ThreadBinding),
+/// Where the thread `id` of the chat of `store` works.
+pub(super) fn shown_thread(store: &AppStore, id: &ThreadId) -> ShownThread {
+    match store.selection_loading(id) {
+        true => ShownThread::Loading,
+        false => ShownThread::of(store.listed_threads().find(|thread| thread.id == *id)),
+    }
 }
 
-impl ShownThread {
-    pub(super) fn of(store: &AppStore, id: &ThreadId) -> Self {
-        if store.selection_loading(id) {
-            return Self::Loading;
-        }
-        let Some(thread) = store.listed_threads().find(|thread| thread.id == *id) else {
-            return Self::Missing;
-        };
-        match bindings::binding_of(thread) {
-            None => Self::Original,
-            Some(binding) if binding.state != BindingState::Ready => Self::Pending(binding),
-            Some(binding) => Self::Bound(binding),
-        }
-    }
-
-    pub(super) fn request(&self, owner: ProjectRef) -> Option<WorkspaceRequest> {
-        match self {
-            Self::Original => Some(WorkspaceRequest::Original(owner)),
-            Self::Bound(binding) => Some(WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) }),
-            Self::Loading | Self::Pending(_) | Self::Missing => None,
-        }
-    }
-
-    /// What shows in place of the project's editors while the thread's workspace cannot
-    /// show; its buttons ask the chat's `store` to make the worktree now, or to have the
-    /// thread work in the project instead.
-    pub(super) fn notice(&self, store: &Entity<AppStore>) -> Option<ThreadNotice> {
-        let ShownThread::Pending(binding) = self else {
-            return None;
-        };
-        let thread = ThreadId(binding.thread.clone());
-        let notice = match (&binding.state, &binding.checkout) {
-            (BindingState::Draft, Some(checkout)) => ThreadNotice {
-                title: format!("This thread will work in worktree {}", checkout.name).into(),
-                detail: format!(
-                    "It is made from {} at {}, without the project's uncommitted changes, as soon as it is chosen or the thread's first message is sent.",
-                    checkout.base_branch,
-                    short(&checkout.base_oid)
-                )
-                .into(),
-                actions: vec![
-                    action("Open IDE", store, thread.clone(), |store, thread, cx| store.prepare_thread_workspace(thread, cx)),
-                    action("Work in the Project Instead", store, thread, |store, thread, cx| store.set_thread_workspace(thread, WorkIn::Local, cx)),
-                ],
-            },
-            (BindingState::Draft, None) => ThreadNotice { title: "This thread's workspace is made when its first message is sent".into(), detail: SharedString::default(), actions: Vec::new() },
-            (BindingState::Unavailable(reason), _) => ThreadNotice { title: "This thread's workspace cannot be opened".into(), detail: reason.clone().into(), actions: Vec::new() },
-            (BindingState::Ready, _) => return None,
-        };
-        Some(notice)
-    }
+/// What shows in place of the project's editors while the workspace of the thread `id`,
+/// which works where `shown` says, cannot show; its buttons ask the chat's `store` to make
+/// the worktree now, or to have the thread work in the project instead.
+fn notice_of(shown: &ShownThread, id: &ThreadId, store: &Entity<AppStore>) -> Option<ThreadNotice> {
+    let (title, detail) = shown.held_back()?;
+    let actions = match shown.waits_for_worktree() {
+        true => vec![
+            action("Open IDE", store, id.clone(), |store, thread, cx| store.prepare_thread_workspace(thread, cx)),
+            action("Work in the Project Instead", store, id.clone(), |store, thread, cx| store.set_thread_workspace(thread, WorkIn::Local, cx)),
+        ],
+        false => Vec::new(),
+    };
+    Some(ThreadNotice { title: title.into(), detail: detail.into(), actions })
 }
 
 /// A request of a project's chat to show the workspace of the thread it shows, as the
@@ -125,11 +81,6 @@ fn shell_action(label: &'static str, shell: &WeakEntity<Shell>, run: impl Fn(&mu
     }
 }
 
-/// The first characters of commit `oid`, as Git shows it short.
-fn short(oid: &str) -> &str {
-    oid.get(..7).unwrap_or(oid)
-}
-
 impl Shell {
     /// Resolve a user selection or a destination change for the same selected thread.
     pub(super) fn select_chat_thread(&mut self, project: ProjectRef, thread: ThreadId, store: WeakEntity<AppStore>, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,7 +92,7 @@ impl Shell {
             return;
         }
         drop(ide);
-        let shown = ShownThread::of(live.read(cx), &thread);
+        let shown = shown_thread(live.read(cx), &thread);
         let generation = self.ide.update(Ide::begin_selection);
         let shell = cx.entity().downgrade();
         let notice = match &shown {
@@ -152,7 +103,7 @@ impl Shell {
             ShownThread::Pending(binding) => {
                 match self.ide.update(|ide| ide.observe_binding(&project, binding)) {
                     Ok(_) => {
-                        let Some(mut notice) = shown.notice(&live) else {
+                        let Some(mut notice) = notice_of(&shown, &thread, &live) else {
                             return;
                         };
                         notice.actions.push(self.original_action(&project, &shell));
@@ -194,7 +145,7 @@ impl Shell {
         };
         if self.ide.read().selection_generation() != ticket.generation
             || store.read(cx).requested_thread() != Some(&ticket.thread)
-            || ShownThread::of(store.read(cx), &ticket.thread) != ticket.shown
+            || shown_thread(store.read(cx), &ticket.thread) != ticket.shown
         {
             return;
         }

@@ -9,7 +9,7 @@ use agent_chat_connect::{start_lead_thread, start_thread, thread_workspace};
 use code_code_core::chat::ChatLink;
 use code_code_core::plugin::PreparedThread;
 use loft_client::Client;
-use loft_protocol::{Attachment, ClientKind, HarnessId, ReadDetail, Request, Response, ThreadId, ThreadWorkspace};
+use loft_protocol::{Attachment, ClientKind, HarnessId, PermissionMode, ReadDetail, Request, Response, ThreadId, ThreadWorkspace};
 use serde_json::{Value, json};
 
 use crate::bindings::make;
@@ -50,11 +50,27 @@ impl Chat {
 pub enum Thread {
     /// The one with this id.
     Id(String),
-    /// The one that changed last; a new one with this agent, made as `new` says, when
-    /// there is none.
-    Latest { agent: String, new: NewThread },
-    /// A new one with this agent, made as `new` says.
-    New { agent: String, new: NewThread },
+    /// The one that changed last; a new one, started so, when there is none.
+    Latest(Start),
+    /// A new one, started so.
+    New(Start),
+}
+
+/// What a new thread is started with.
+pub struct Start {
+    pub agent: String,
+    pub new: NewThread,
+    /// What its agent may do without asking, unless the message's settings say; the
+    /// agent's default when `None`.
+    pub permission_mode: Option<PermissionMode>,
+}
+
+impl Start {
+    /// What the new thread is set to run with, the message sent to it asking for `asked`.
+    fn settings(&self, asked: Settings) -> Settings {
+        let permission_mode = asked.permission_mode.or(self.permission_mode.map(Some));
+        Settings { agent: None, permission_mode, ..asked }
+    }
 }
 
 /// How a new thread is made.
@@ -116,11 +132,11 @@ pub async fn send(link: ChatLink, chat: Chat, thread: Thread, message: Message, 
         let client = connect(link).await?;
         let (observed, settings) = match thread {
             Thread::Id(id) => (of_chat(&client, &chat, ThreadId(id)).await?, settings),
-            Thread::Latest { agent, new } => match latest_of(&client, &chat).await? {
+            Thread::Latest(starting) => match latest_of(&client, &chat).await? {
                 Some(latest) => (thread_workspace(&client, latest).await?, settings),
-                None => (start(&client, &chat, agent, new).await?, Settings { agent: None, ..settings }),
+                None => start(&client, &chat, starting, settings).await?,
             },
-            Thread::New { agent, new } => (start(&client, &chat, agent, new).await?, Settings { agent: None, ..settings }),
+            Thread::New(starting) => start(&client, &chat, starting, settings).await?,
         };
         let thread_id = observed.id.clone();
         apply(&client, &thread_id, settings).await?;
@@ -141,20 +157,23 @@ pub async fn send(link: ChatLink, chat: Chat, thread: Thread, message: Message, 
     .await
 }
 
-/// A new thread of `chat` with `agent`, made as `new` says.
-async fn start(client: &Client, chat: &Chat, agent: String, new: NewThread) -> anyhow::Result<loft_protocol::Thread> {
-    let agent = HarnessId(agent);
-    match new {
+/// A new thread of `chat`, started as `starting` says, and what it is to run with, the
+/// message sent to it asking for `asked`.
+async fn start(client: &Client, chat: &Chat, starting: Start, asked: Settings) -> anyhow::Result<(loft_protocol::Thread, Settings)> {
+    let settings = starting.settings(asked);
+    let agent = HarnessId(starting.agent);
+    let thread = match starting.new {
         NewThread::InFolder => {
             let id = start_thread(client, chat.dir.clone(), agent).await?;
-            thread_workspace(client, id).await
+            thread_workspace(client, id).await?
         }
-        NewThread::Lead => start_lead_thread(client, chat.dir.clone(), agent).await,
+        NewThread::Lead => start_lead_thread(client, chat.dir.clone(), agent).await?,
         NewThread::Project(prepared) => {
             let request = uuid::Uuid::new_v4().to_string();
-            make(client, chat.dir.clone(), agent, &prepared, request).await
+            make(client, chat.dir.clone(), agent, &prepared, request).await?
         }
-    }
+    };
+    Ok((thread, settings))
 }
 
 /// Where `thread` works, as an answer says: its workspace's kind, its folder, and the
@@ -300,10 +319,11 @@ pub(crate) fn json_of(response: Response) -> anyhow::Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use loft_protocol::{ChatRole, HarnessId, IdeBinding, ProjectId, Thread, ThreadId, ThreadStatus};
+    use loft_protocol::{ChatRole, HarnessId, IdeBinding, PermissionMode, ProjectId, Thread, ThreadId, ThreadStatus};
     use serde_json::json;
 
-    use super::Chat;
+    use super::{Chat, DEFAULT_AGENT, NewThread, Start};
+    use crate::control::Settings;
 
     /// A thread of the host's project `folder`, bound to the IDE project `owner` if any.
     fn thread(folder: &ProjectId, owner: Option<&str>, role: Option<ChatRole>) -> Thread {
@@ -353,5 +373,18 @@ mod tests {
         };
         let project = thread(&folder, Some("/src/shop/Shop.sln"), Some(ChatRole::Project));
         assert!(!lead.holds(&project, &folder), "Lead accepted a bound project thread");
+    }
+
+    #[test]
+    fn a_new_thread_takes_the_permission_mode_it_is_started_with_unless_the_message_sets_one() {
+        let mode_of = |started_with, asked| {
+            let starting = Start { agent: DEFAULT_AGENT.into(), new: NewThread::Lead, permission_mode: started_with };
+            starting.settings(Settings { permission_mode: asked, ..Settings::default() }).permission_mode
+        };
+        let auto = Some(PermissionMode::Auto);
+        assert_eq!(mode_of(auto, None), Some(auto));
+        assert_eq!(mode_of(auto, Some(Some(PermissionMode::ReadOnly))), Some(Some(PermissionMode::ReadOnly)));
+        assert_eq!(mode_of(auto, Some(None)), Some(None));
+        assert_eq!(mode_of(None, None), None);
     }
 }

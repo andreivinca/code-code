@@ -8,9 +8,8 @@ use serde_json::Value;
 use super::pages;
 use super::protocol::{Router, error_response, handle_payload};
 
-/// Listen on localhost in the background. Fails when the port is taken (e.g. by another code-code).
-pub fn serve(port: u16, router: Router) -> std::io::Result<()> {
-    let listener = TcpListener::bind(("127.0.0.1", port))?;
+/// Serve what comes to `listener` in the background.
+pub fn serve(listener: TcpListener, router: Router) -> std::io::Result<()> {
     std::thread::Builder::new().name("mcp-server".into()).spawn(move || {
         for incoming in listener.incoming() {
             let stream = match incoming {

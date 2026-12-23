@@ -2,9 +2,11 @@
 //! by path, name or branch, or the one whose folder holds a path.
 
 use std::path::Path;
+use std::rc::Rc;
 
 use super::{Ide, ProjectEntry, ProjectRef};
 use crate::paths;
+use crate::plugin::remote::RemoteWorkspace;
 
 impl Ide {
     /// Where the project `project` names is in the list.
@@ -13,6 +15,12 @@ impl Ide {
             .iter()
             .position(|listed| listed.is(project.machine.as_deref(), &project.path))
             .ok_or_else(|| anyhow::anyhow!("{} is not open", project.path.display()))
+    }
+
+    /// What names the project whose original workspace is `workspace`.
+    pub fn reference_of(&self, workspace: &Rc<dyn RemoteWorkspace>) -> anyhow::Result<ProjectRef> {
+        let project = self.projects.iter().find(|project| project.remote().is_some_and(|remote| Rc::ptr_eq(remote, workspace)));
+        project.map(ProjectEntry::reference).ok_or_else(|| anyhow::anyhow!("The project was closed"))
     }
 
     /// Where the project of this machine at `path` is in the list, if it is listed.

@@ -63,6 +63,8 @@ impl ScriptedMachine {
                         openings: Vec::new(),
                         forms: vec![(SQL_KIND.to_owned(), sql_form())],
                         looks: looks(),
+                        mcp_port: None,
+                        ends_with_uis: false,
                     };
                     say(&out, &ServerMessage::Welcome(welcome));
                 }
@@ -154,6 +156,7 @@ impl ScriptedMachine {
                         }
                     }
                 }
+                ClientMessage::WindowAnswer { .. } => {}
             }
         }
     }

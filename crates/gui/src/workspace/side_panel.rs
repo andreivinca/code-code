@@ -45,7 +45,7 @@ struct RightTab {
 
 impl WorkspaceView {
     /// The right side: Solution Explorer, Search and (in a git repository) Changes, as tabs.
-    pub(super) fn render_right_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_right_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (sidebar, border, foreground, muted) = (theme.sidebar, theme.border, theme.foreground, theme.muted_foreground);
         if self.shows_plugin_tree() {
@@ -53,10 +53,7 @@ impl WorkspaceView {
         }
         let changes = Some(self.changes.clone()).filter(|c| c.read(cx).is_repo());
         let change_count = changes.as_ref().map(|c| c.read(cx).count()).unwrap_or(0);
-        let current = match self.right_tab() {
-            RightPanelTab::Changes if changes.is_none() => RightPanelTab::Explorer,
-            tab => tab,
-        };
+        let current = self.right_tab_shown(cx);
 
         let mut panels = vec![
             RightTab { tab: RightPanelTab::Explorer, label: "Explorer", tooltip: self.explorer_title().into(), count: None, action: Rc::new(ShowExplorer) },
@@ -120,9 +117,31 @@ impl WorkspaceView {
             .into_any_element()
     }
 
+    /// The right panel, which keeps the keyboard while nothing in it takes it.
+    pub(super) fn render_focusable_right_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        div().size_full().track_focus(&self.parts_focus.right).child(self.render_right_panel(cx)).into_any_element()
+    }
+
     /// The tab the right panel shows, which agents can choose too.
     fn right_tab(&self) -> RightPanelTab {
         self.state.borrow().window.right_panel_tab()
+    }
+
+    /// The tab the right panel shows for this project: outside a git repository there is no
+    /// Changes tab.
+    pub(super) fn right_tab_shown(&self, cx: &App) -> RightPanelTab {
+        match self.right_tab() {
+            RightPanelTab::Changes if !self.changes.read(cx).is_repo() => RightPanelTab::Explorer,
+            tab => tab,
+        }
+    }
+
+    /// The tab `by` tabs after the one the right panel shows, among those the project has.
+    pub(super) fn right_tab_beside(&self, by: isize, cx: &App) -> RightPanelTab {
+        match self.right_tab_shown(cx).stepped(by) {
+            RightPanelTab::Changes if !self.changes.read(cx).is_repo() => RightPanelTab::Changes.stepped(by),
+            tab => tab,
+        }
     }
 
     pub(super) fn show_right_tab(&mut self, tab: RightPanelTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -188,7 +207,7 @@ impl WorkspaceView {
     pub(super) fn render_sized_right_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let content = match &self.notice {
             Some(notice) => notice.panel(cx).w_full().into_any_element(),
-            None => self.render_right_panel(cx),
+            None => self.render_focusable_right_panel(cx),
         };
         div()
             .id("right-panel")
@@ -198,10 +217,15 @@ impl WorkspaceView {
             .flex_none()
             .child(content)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<RightPanelResize>, _, cx| {
-                let width = (e.bounds.right() - e.event.position.x).clamp(RIGHT_PANEL_WIDTHS.start, RIGHT_PANEL_WIDTHS.end);
-                this.state.borrow_mut().window.right_panel_width = Some(f32::from(width));
-                cx.notify();
+                this.set_right_panel_width(e.bounds.right() - e.event.position.x, cx);
             }))
+    }
+
+    /// Make the right panel as wide as `width`, within its limits; saved with the next state write.
+    pub(super) fn set_right_panel_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        let width = width.clamp(RIGHT_PANEL_WIDTHS.start, RIGHT_PANEL_WIDTHS.end);
+        self.state.borrow_mut().window.right_panel_width = Some(f32::from(width));
+        cx.notify();
     }
 
     /// Show the right panel, or hide it; saved with the next state write.

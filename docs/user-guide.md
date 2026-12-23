@@ -3,13 +3,42 @@
 ## Starting
 
 ```sh
-code-code                      # reopens the projects from last time
-code-code path\to\App.slnx     # opens (or switches to) a solution
-code-code path\to\folder       # opens (or switches to) a folder
-code-code serve [path]         # no window: a service agents drive over MCP, until Ctrl+C
-code-code context [project]    # what you have in front of you, as JSON, for agents' hooks
-code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file edit made
+code-code [path]            # the desktop app, or the terminal UI where there is no display
+code-code desktop [path]    # the desktop app
+code-code tui [path]        # the terminal UI, in this terminal
+code-code serve [path]      # no UI, for agents, other machines and the phone, until Ctrl+C
+code-code status            # what runs on this machine, and its projects
+code-code stop              # stop it, with its terminals and apps
+code-code update            # install the latest release
 ```
+
+`path` is a solution, a project file or a folder to open; without it the projects of last time
+are there.
+
+One code-code runs on a machine, without a window, and the desktop, the terminal UI and the phone
+show it. The first UI you open starts it when none runs.
+
+- **Started by a UI,** it ends with the last one you close, with its terminals, builds and apps,
+  even when that one is killed or its terminal goes away. Closing a UI asks first whether to save
+  what is unsaved; a killed one cannot ask, so that is lost.
+- **Started on its own,** with `code-code serve` (as a service, say) or by another machine or the
+  phone that connected, the UIs show that one and leave it running, unsaved files too.
+  `code-code stop` ends it. It refuses while files have unsaved changes, unless you add
+  `--discard`.
+
+The chats' agents run in a process apart (`agent-chat-host`), so they go on with their work either
+way.
+
+- **Shared by every UI:** the projects, the machines added, files' texts (unsaved ones too),
+  terminals, builds, debugging and chats.
+- **Each UI's own:** its panels and their sizes, the project it shows, its tabs and cursors.
+
+On Linux there is also a headless install (`…-headless.tar.gz`), with `serve` and `tui` only,
+which needs none of the desktop's libraries. The terminal UI does not run on Windows yet.
+
+Two commands are for agents' hooks: `code-code context [project]` prints what you have in front of
+you as JSON, and `code-code hook post-edit` is a Claude Code PostToolUse hook that reports the
+errors a file edit made.
 
 ## Folders with several projects
 
@@ -199,6 +228,8 @@ Open a nested folder separately to use its own Makefile.
   as its picture, as from the Explorer. Right-click a file, or a folder for every file in it,
   and **Revert** to undo its changes once you
   confirm: it goes back to its last commit, and a new file is deleted.
+- The first time, the Projects panel, the Chat and the Solution Explorer show; the Lead and the
+  editor area are hidden, and the editor area shows once a file opens.
 - The layout is remembered: which panels are shown or hidden (the editor area too), their
   widths and heights, and the right panel's tab. Each project remembers whether its bottom panel was shown.
 - **Status bar:** purple when idle, orange while building or running. Its left part, under
@@ -341,7 +372,7 @@ Open a nested folder separately to use its own Makefile.
   Connection** connects from that machine, and the server's settings and password are kept
   there. **Edit...** on such a server changes it there.
 - code-code reaches the machine with `ssh`, like VS Code's Remote-SSH. When code-code runs
-  there (its window, or `code-code serve`), it connects to that one; nothing needs to be on
+  there, it connects to that one; nothing needs to be on
   the machine's `PATH`. When none runs, it starts one without a window, which keeps running:
   that needs `code-code` on the machine's `PATH`, or the palette asks where it is
   (`C:\Tools\code-code\code-code.exe`) and the machine's projects remember it.
@@ -543,6 +574,28 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 
 ## Keyboard shortcuts
 
+The first of these go around the whole app, in the window and [in a terminal](#in-a-terminal)
+alike:
+
+| Keys | Action |
+| --- | --- |
+| Alt+M / Alt+P / Alt+C | Go to the Lead / Projects / Chat |
+| Alt+E / Alt+T / Alt+R | Go to the editor / terminals / right panel |
+| Alt+H / Alt+J / Alt+K / Alt+L | Go to the panel to the left / below / above / to the right |
+| Alt+Shift+H / J / K / L | Resize the panel with the keyboard: its edge moves left / down / up / right |
+| Alt+1 … Alt+9 | Show that project of the machine |
+| Alt+X, F1 or Ctrl+Shift+P | Command palette: run any command by name; each shows its key |
+| Alt+S | List the active threads of every project, to go to one |
+| Alt+N or Ctrl+N | Start a new thread |
+| Alt+Shift+T | New terminal |
+| Ctrl+PageDown / Ctrl+PageUp | Next / previous tab of the panel with the keyboard: its terminals, the right panel's tabs, or the documents |
+
+Going to a hidden panel shows it; going to the one that has the keyboard already hides it. In
+Projects, Up and Down choose a row, Enter shows it, and Left and Right fold and unfold what is
+under it. On macOS hold Ctrl+Option instead of Alt for the letters, as Option types characters.
+
+In the window there are also:
+
 | Keys | Action |
 | --- | --- |
 | F5 | Start under the debugger, or Continue when paused |
@@ -557,16 +610,14 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Ctrl+S / Ctrl+Shift+S | Save / Save all |
 | Ctrl+O / Ctrl+Shift+O | Open file / Open solution |
 | Ctrl+P | Go to File: fuzzy search the solution's files |
-| Ctrl+Shift+P | Command palette: run any command by name; each shows its key |
 | Ctrl+F | Find (and replace) in the current file |
 | Ctrl+Shift+F | Search in all the solution's files |
 | F4 / Shift+F4 | Next / previous search result |
 | Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes (git) |
 | Ctrl+F4 | Close tab |
-| Ctrl+N | Start a new thread |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous active thread |
 | Alt+Left / Alt+Right | Back / forward through the current project's editor locations |
-| Alt+1 … Alt+9 | Show that project of the chosen machine: holding Alt numbers its projects on their tiles; at first it is the shown project's machine |
+| Alt, held | Number the chosen machine's projects on their tiles, for Alt+1 … Alt+9; at first it is the shown project's machine |
 | Alt+Up / Alt+Down | While Alt is held: choose the previous / next machine of the Projects panel, expanding it |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / New terminal |
 | Ctrl+Alt+B | Show or hide the right panel (Solution Explorer, Search, Changes) |
@@ -577,6 +628,72 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Shift+click, Ctrl+click, Shift+Up/Down, Ctrl+A | In a grid: select rows from the last one clicked, add or take out a row, extend, select all |
 
 On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
+
+## In a terminal
+
+`code-code tui` shows code-code in the terminal it is started from, over ssh too: the Lead,
+Projects, Chat, the documents over the terminals, and Explorer, Search and Changes, laid out as
+in the window. It needs a terminal with a mouse and, to look the same, true color. On the screen of
+a Linux machine without a desktop it has 16 colors, chosen near these, and no mouse; the
+console's font lacks some of the icons. It does not
+run on Windows yet.
+
+- **Keys:** the ones [for the whole app](#keyboard-shortcuts) work here too, the Alt+arrows go to
+  the panel beside as Alt+H/J/K/L do, and Alt+Shift+Left/Right goes back and forward. Alt+G puts a
+  letter or two on everything that can be clicked, the buttons under a chat's message too: type them
+  to click it. Shift+F10 or the Menu key opens the menu of the row selected.
+- **Panels:** click a panel's icon in the status bar (lit while it shows; under
+  the pointer the bar says which panel it is and its key) to hide or show it; Alt+T or Alt+`` ` `` does that for
+  the terminals.
+  While a machine cannot be reached the bar is amber and says **Offline**, and a notice in the
+  bottom right corner says why.
+  The panel with the keyboard has a violet shade. Drag the line between two panels to resize
+  them, or move it with Alt+Shift+H/J/K/L: the edge right of the panel with the keyboard, the left
+  one for the last panel, or the one between the documents and the terminals. In a terminal too narrow for all of them, the
+  ones needed least give way.
+- **Everything else** is where the window has it: Alt+X or F1 lists every command with its key,
+  a right click opens a menu, and F5, F9, F10 and F11 debug. A terminal gets every key but the
+  ones with Alt above, Ctrl+Shift+P/F/E/G/S/B, Ctrl+PageUp/PageDown and Ctrl+Tab.
+- **Threads of every project:** the dots in the title bar stand for the active threads of all
+  projects and Leads, the one used last first and those over six counted (`+4`). A ring in gold is
+  a Lead's. Click them, or press Alt+S, to list the active threads and under them the closed ones,
+  search both and go to one. **Load more** shows older closed threads, Delete or × closes an
+  active one, and **Close idle** closes all that are neither shown nor at work. **+** starts a
+  thread in the project shown. How many agents work is said before the dots.
+- **Projects:** each project's active threads hang under it, and a machine's projects under the
+  machine. A free line sets the projects apart while they all fit. Enter shows one, Delete closes
+  it, N on a project starts a thread, Left folds its threads into a count, and / searches the
+  projects. The row under the pointer, or selected, has **▾** (fold) and **+** (new thread). `*`
+  after a name means unsaved changes, and two letters say what kind of project it is (`Rs`, `C#`). A machine's crown shows its Lead.
+- **Adding projects:** **+** at the top of the Projects panel, or on a machine's row, has the
+  window's entries: Open .net Solution, Open Folder, [Add SQL Server](#sql-servers) and, for this
+  computer, Add Remote code-code Machine. With no system dialog to pick a file in, type its path or
+  choose along it; Ctrl+O takes any project's. In a form, Tab or the arrows go from field to field,
+  Left and Right change a choice, Space ticks a box or opens a list, Enter submits and Esc cancels.
+  A right click on a project or machine edits or removes it, and moves a project up or down.
+- **SQL servers:** the databases show in place of the Explorer. Right and Left open and close an
+  item, Enter or a double click does what a double click does in the window (a table's first rows),
+  / searches, R reads the tree again, and a right click has the rest. In a query, F5 or Ctrl+Enter runs it,
+  or what is selected of it; click **Database** over it to choose where. F6 or a click goes to
+  the results and F6 or Esc back. Editing a table's rows and exporting are only in the window for now.
+- **Chat:** Enter sends, Shift+Enter or Ctrl+J starts a new line, Ctrl+Enter sends now rather
+  than after the turn, Esc stops the agent. `/` lists the commands and `@` the files; paste a
+  picture's path to attach it. Ctrl+T lists the chat's threads, Alt+S (or Ctrl+Tab) those of every
+  project and Lead, and Shift+Tab chooses what the agent may do. When the agent asks for
+  something, the number of an answer or the arrows and Enter give it, and Tab goes between the
+  question and the message. Drag over the conversation to copy from it.
+- **Chat header:** beside the thread's name is where it works, as in the window: **⎇** with the
+  branch of the project's files, or its worktree. Click it to switch the branch while the agent
+  does not work and, until the first message, to choose a worktree or the project's files. In a
+  list opened from there, Esc goes back. **▤** with a number, or `/artifacts`, lists the changed
+  files, the artifacts and the subagents, as the window's Artifacts button does: choosing an
+  artifact copies its address, to open in the browser of your computer, and choosing a subagent
+  shows it in the conversation.
+- **Copying** asks the terminal to do it (OSC 52), which some must be told to allow. A middle or
+  right click pastes what was copied in code-code; your terminal's own paste works too.
+- **Beside the desktop** on the same machine, both show the same projects, texts, terminals and
+  chats, each in a layout of its own ([Starting](#starting)). Ctrl+Q leaves the terminal UI
+  only.
 
 ## ☰ menu
 

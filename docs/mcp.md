@@ -4,18 +4,20 @@ While code-code runs it serves the [Model Context Protocol](https://modelcontext
 coding agents can drive the F5 loop: build and read errors, start and stop apps, read their
 output, and debug them: breakpoints, stepping, call stack, locals and expressions.
 
-It serves the same tools with or without a window. `code-code serve [path]` runs headless: the
+It serves the same tools whichever UI shows it, or none (D-38): `code-code serve [path]` runs the
 engine and the MCP server only, opening `path` (else the projects of the last session), until
-Ctrl+C. Everything the tools do works the same there; URLs an app asks to open in the browser
-are printed instead.
+Ctrl+C or `code-code stop`. The desktop and the terminal UI show that one, and start it when none
+runs. While no UI is open everything the tools do works the same; URLs an app asks to open in the
+browser are printed instead.
 
 ## Connecting
 
 - **Endpoint:** `http://127.0.0.1:47811/mcp` (Streamable HTTP, JSON responses).
   ☰ > File > Copy MCP Server URL copies it.
-- **Port:** `mcp_port` in `%APPDATA%\code-code\state.json`. If the port is taken (for example by
-  a second code-code window), the window shows the error and the IDE runs without MCP; `serve`
-  exits with the error.
+- **Port:** `mcp_port` in `%APPDATA%\code-code\state.json`. If another program has the
+  port, code-code takes a free one for that run: the status bar and `code-code status` show it.
+  An agent set up with the fixed address then does not reach it; one that uses the stdio bridge
+  does, since the bridge asks where code-code is for each request.
 - **Stdio bridge:** `code-code --mcp-stdio` relays newline-delimited JSON-RPC from stdin to the
   running code-code, for clients that only launch servers as commands. The bridge retries
   individual `initialize` and `tools/list` requests briefly on transport failures or while
@@ -66,7 +68,9 @@ The handshake's `instructions` are made for the caller, who is one of three:
   carries out its task there;
 - **the Lead's agent** (a thread the Lead's chat started): the same facts, then how to hand a
   project's work to that project's agent and follow it (`send_chat_message` with `new_thread`,
-  `get_chat_thread` with `wait`, follow-ups to the same `thread_id`).
+  `get_chat_thread` with `wait`, follow-ups to the same `thread_id`). A thread it starts, of a
+  project or of another machine's Lead, runs in `auto` unless its call gives a
+  `permission_mode`, so it doesn't wait for approvals the user, who talks to the Lead, does not see.
 
 The chat's host says who a thread's agent is. When an explicit thread cannot be resolved,
 discovery returns error `-32002` so clients don't cache another project's tools.
@@ -245,9 +249,9 @@ What a project shows is the engine's, so every window of the project follows it,
 `move_terminal`, `select_terminal_text`, `set_bottom_panel_visibility`, `move_file_tab`, `set_file_view`,
 `move_project`, `open_agent_instructions` and `select_view`.
 
-How the window lays itself out is the window's own, so the window adds these tools when it starts
-and `code-code serve`, which has no window, does not list them. They act on this machine's window
-whatever project a call names:
+How a window lays itself out is the window's own. These tools act on the window of this machine,
+the desktop or the terminal UI, that the user used last, whatever project a call names, and fail
+while none is open (`open_in_browser` needs the desktop):
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
@@ -362,7 +366,7 @@ running there. Every tool that takes `machine` takes the path of one reached thr
 The remote plugin (D-16, D-18) adds tools that reach another machine's code-code over ssh, to the
 code-code running there (when none runs, one is started without a window: that needs
 `code-code` on the machine's `PATH`, or `program`). When the machine
-asks for a password, the code-code window asks the user; a headless `code-code serve` cannot
+asks for a password, the window used last asks the user; while none is open nobody can
 answer, so the call fails. Each tool also takes `program`: where code-code is on that machine
 when it is not on its `PATH` (`C:\Tools\code-code\code-code.exe`), remembered for the
 machine. Without it, a machine where none runs and none is on its `PATH` fails with that hint. `host` is the machine as ssh names it: a host name, `user@host` or a `Host` of

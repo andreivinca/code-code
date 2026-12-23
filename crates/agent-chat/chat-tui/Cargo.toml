@@ -1,0 +1,25 @@
+[package]
+name = "agent-chat-tui"
+description = "The chat's view in a terminal: conversations, approvals and composer, on ratatui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+loft-protocol.workspace = true
+loft-client.workspace = true
+agent-chat-connect.workspace = true
+agent-chat-model.workspace = true
+code-code-tui-kit.workspace = true
+ratatui.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# Unsafe code is denied, as in Agentloft's crates.
+[lints.rust]
+unsafe_code = "deny"

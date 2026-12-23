@@ -143,9 +143,10 @@ impl WorkspaceView {
         let center = editor_visible.then(|| {
             let bottom_height = self.state.borrow().window.bottom_panel_height.map_or(px(240.), px);
             let center = v_resizable("center")
+                .with_state(&self.center)
                 .on_resize(self.remember_size(|state, height| state.window.bottom_panel_height = Some(height)))
-                .child(resizable_panel().child(self.render_editor_area(cx)))
-                .child(resizable_panel().size(bottom_height).visible(show_terminal).child(self.render_terminal_panel(cx)));
+                .child(resizable_panel().child(div().size_full().track_focus(&self.parts_focus.editor).child(self.render_editor_area(cx))))
+                .child(resizable_panel().size(bottom_height).visible(show_terminal).child(div().size_full().track_focus(&self.parts_focus.terminals).child(self.render_terminal_panel(cx))));
             div().flex_1().min_w_0().h_full().child(center)
         });
         let right = right_visible.then(|| match editor_visible {
@@ -153,7 +154,7 @@ impl WorkspaceView {
                 let splitter = div().absolute().top_0().bottom_0().left_0().w_0().child(side_panel::right_panel_splitter());
                 self.render_sized_right_panel(cx).flex_shrink(1.).min_w(side_panel::RIGHT_PANEL_WIDTHS.start).child(splitter).into_any_element()
             }
-            false => div().flex_1().min_w_0().h_full().child(self.render_right_panel(cx)).into_any_element(),
+            false => div().flex_1().min_w_0().h_full().child(self.render_focusable_right_panel(cx)).into_any_element(),
         });
         h_flex().flex_1().min_w_0().h_full().children(center).children(right)
     }

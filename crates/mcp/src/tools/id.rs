@@ -10,7 +10,7 @@ pub enum ToolId {
     Plugin { kind: String, name: String },
     /// A tool of the remote plugin of `kind`.
     Remote { kind: String, name: String },
-    /// A tool of the window that serves MCP ([`crate::WindowTools`]).
+    /// A tool of a window attached to the engine ([`crate::window`]).
     Window(String),
 }
 

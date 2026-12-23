@@ -27,6 +27,7 @@ use smol::channel::{Receiver, Sender};
 use super::attached::{Attached, Unsent, project_closed};
 use super::chat::Chat;
 use super::tunnel::Tunnel;
+use super::window::ClientWindow;
 use crate::hosts::{Hosts, Reach};
 use watches::WatchedTerminal;
 
@@ -88,6 +89,8 @@ pub(super) struct Session {
     chats: HashMap<u64, Chat>,
     /// The id of the next chat.
     next_chat: u64,
+    /// The client's window, once it attached it.
+    window: Option<Rc<ClientWindow>>,
     /// Whether changes are waiting to be sent.
     batching: bool,
     /// When changes were last sent.
@@ -129,6 +132,7 @@ impl Session {
             next_tunnel: 1,
             chats: HashMap::new(),
             next_chat: 1,
+            window: None,
             batching: false,
             last_flush: None,
         }
@@ -158,6 +162,7 @@ impl Session {
                 Input::Ended => break,
             }
         }
+        this.borrow_mut().detach_window();
     }
 
     /// The client said something this code-code cannot read: a newer code-code may say
@@ -234,6 +239,11 @@ impl Session {
             ClientMessage::CloseChat { chat } => {
                 this.borrow_mut().chats.remove(&chat);
             }
+            ClientMessage::WindowAnswer { call, answer } => {
+                if let Some(window) = &this.borrow().window {
+                    window.answered(call, answer);
+                }
+            }
         }
     }
 
@@ -251,6 +261,8 @@ impl Session {
             openings: ide.as_ref().map(|ide| ide.plugins().project_file_openings()).unwrap_or_default(),
             forms: ide.as_ref().map(|ide| ide.creation_forms(None)).unwrap_or_default(),
             looks: ide.as_ref().map(|ide| ide.plugins().looks()).unwrap_or_default(),
+            mcp_port: ide.as_ref().map(|ide| ide.mcp_port()),
+            ends_with_uis: ide.as_ref().is_some_and(|ide| ide.ends_with_uis()),
         }));
     }
 
@@ -328,6 +340,17 @@ impl Session {
             }),
             Request::OpenTunnel { machine, hello } => Self::answer(this, id, |session| session.open_tunnel(machine, hello)),
             Request::OpenChat => Self::answer(this, id, Self::open_chat),
+            Request::Stop { discard } => Self::answer(this, id, |session| {
+                session.ide()?.read().request_stop(discard)?;
+                Ok(Response::Reply(Reply::Done))
+            }),
+            Request::AttachWindow { tools } => Self::answer(this, id, |session| session.attach_window(tools)),
+            Request::ProjectShown { path } => Self::answer(this, id, |session| session.project_shown(&path)),
+            Request::MoveProject { path, to } => Self::answer(this, id, |session| session.move_project(&path, to)),
+            Request::ChangeMachines { change } => Self::answer(this, id, |session| {
+                session.ide()?.update(|ide| ide.change_machines(change))?;
+                Ok(Response::Reply(Reply::Done))
+            }),
         }
     }
 
@@ -404,6 +427,29 @@ impl Session {
         self.next_chat += 1;
         self.chats.insert(chat, Chat::open(chat, self.out.clone())?);
         Ok(Response::Chat { chat })
+    }
+
+    /// The client is a UI of this machine from now on, whose window has the tools `tools`.
+    fn attach_window(&mut self, tools: Vec<String>) -> anyhow::Result<Response> {
+        let window = Rc::new(ClientWindow::new(tools, self.out.clone()));
+        self.ide()?.update(|ide| ide.attach_window(self.frontend, window.clone()));
+        if let Some(replaced) = self.window.replace(window) {
+            replaced.close();
+        }
+        Ok(Response::Reply(Reply::Done))
+    }
+
+    /// The client's window is gone, if it attached one.
+    fn detach_window(&mut self) {
+        if let Some(window) = self.window.take() {
+            window.close();
+            let _ = self.ide.update(|ide| ide.detach_window(self.frontend));
+        }
+    }
+
+    /// Whether the client's window is the one used last of those attached.
+    fn is_in_front(&self) -> bool {
+        self.window.is_some() && self.ide().is_ok_and(|ide| ide.read().window_in_front().is_some_and(|attached| attached.frontend == self.frontend))
     }
 
     fn attach(&mut self, path: PathBuf) -> anyhow::Result<Response> {
@@ -497,7 +543,7 @@ impl Session {
                 }
             }
             Event::CopyToClipboard(text) => {
-                if !session.attached.is_empty() || !session.chats.is_empty() {
+                if !session.attached.is_empty() || !session.chats.is_empty() || session.window.is_some() {
                     session.send(ServerMessage::CopyToClipboard(text));
                 }
             }
@@ -506,7 +552,22 @@ impl Session {
                     session.send(ServerMessage::Error { workspace, title, message });
                 }
             }
-            Event::PasteRequested { .. } | Event::Ask(_) | Event::Error { workspace: None, .. } => {}
+            Event::Error { workspace: None, title, message } => {
+                if session.window.is_some() {
+                    session.send(ServerMessage::Notice { title, message });
+                }
+            }
+            Event::Ask(question) => {
+                if let Some(window) = session.window.as_ref().filter(|_| session.is_in_front()) {
+                    window.ask(question);
+                }
+            }
+            Event::StopRequested => {
+                if session.window.is_some() {
+                    session.send(ServerMessage::Stopping);
+                }
+            }
+            Event::PasteRequested { .. } => {}
         }
     }
 

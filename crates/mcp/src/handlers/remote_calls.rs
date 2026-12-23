@@ -45,7 +45,7 @@ impl AgentTools for RemoteCalls {
         Box::pin(async move {
             let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             let ide = ide.ok_or_else(|| "code-code is closing".to_string())?;
-            call_tool(&ide, None, tool, &ToolArgs::new(args), Asker::Free { home: None }, frontend).await.map_err(|e| format!("{e:#}"))
+            call_tool(&ide, tool, &ToolArgs::new(args), Asker::Free { home: None }, frontend).await.map_err(|e| format!("{e:#}"))
         })
     }
 
@@ -68,7 +68,7 @@ impl AgentTools for RemoteCalls {
             }
             let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             let asker = Asker::Thread { binding: Box::new(binding), confined: true };
-            call_tool(&ide, None, tool, &ToolArgs::new(args), asker, frontend).await.map_err(|e| format!("{e:#}"))
+            call_tool(&ide, tool, &ToolArgs::new(args), asker, frontend).await.map_err(|e| format!("{e:#}"))
         })
     }
 

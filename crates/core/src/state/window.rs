@@ -72,7 +72,24 @@ pub enum RightPanelTab {
     Changes,
 }
 
+impl RightPanelTab {
+    /// The tabs, in the order they show.
+    pub const ALL: [RightPanelTab; 3] = [RightPanelTab::Explorer, RightPanelTab::Search, RightPanelTab::Changes];
+
+    /// The tab `by` tabs further, going round at the ends.
+    pub fn stepped(self, by: isize) -> Self {
+        let at = Self::ALL.iter().position(|tab| *tab == self).unwrap_or_default();
+        Self::ALL[(at as isize + by).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
 impl WindowState {
+    /// How a window shows the engine the first time: the Projects panel, the Chat panel and
+    /// the Explorer. The editor area shows once a file opens, the Lead panel once asked for.
+    pub fn first() -> Self {
+        Self { chat_shown: true, lead_hidden: true, editor_area_hidden: true, ..Self::default() }
+    }
+
     /// Whether the window shows its Projects panel.
     pub fn projects_panel_visible(&self) -> bool {
         !self.projects_hidden
@@ -191,7 +208,13 @@ fn replace<T: PartialEq>(slot: &mut T, value: T) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::WindowState;
+    use super::{RightPanelTab, WindowState};
+
+    #[test]
+    fn the_right_panels_tabs_go_round() {
+        assert_eq!(RightPanelTab::Explorer.stepped(1), RightPanelTab::Search);
+        assert_eq!(RightPanelTab::Explorer.stepped(-1), RightPanelTab::Changes);
+    }
 
     #[test]
     fn the_editor_area_shows_unless_it_was_hidden() {

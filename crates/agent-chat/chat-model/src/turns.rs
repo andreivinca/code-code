@@ -4,12 +4,14 @@
 use loft_client::model::ThreadModel;
 use loft_protocol::{Item, ItemStatus, RequestStatus, ThreadStatus, TurnId, TurnStatus};
 
+use crate::items::in_background;
+
 fn foreground(item: &Item) -> bool {
-    item.parent_id.is_none() && !crate::items::in_background(item)
+    item.parent_id.is_none() && !in_background(item)
 }
 
 /// Older pages can bring in steps of a turn already reconciled on the first page.
-pub(super) fn reconcile_page(model: &ThreadModel, items: &mut [Item]) {
+pub fn reconcile_page(model: &ThreadModel, items: &mut [Item]) {
     for item in items {
         if item.status == ItemStatus::InProgress && foreground(item)
             && model.turns.iter().any(|turn| item.turn_id.as_ref() == Some(&turn.id) && turn.status == TurnStatus::Interrupted)
@@ -21,7 +23,7 @@ pub(super) fn reconcile_page(model: &ThreadModel, items: &mut [Item]) {
 
 /// Trust an idle status only on snapshots and thread updates. A TurnStarted
 /// event precedes the corresponding update of the thread itself.
-pub(super) fn reconcile(model: &mut ThreadModel, check_idle: bool, absent: Option<&TurnId>) {
+pub fn reconcile(model: &mut ThreadModel, check_idle: bool, absent: Option<&TurnId>) {
     let Some(last) = model.last_turn() else {
         return;
     };

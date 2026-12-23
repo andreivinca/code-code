@@ -11,6 +11,12 @@ use serde::{Deserialize, Serialize};
 /// Version 2 groups the pre-release thread and terminal changes together.
 pub const PROTOCOL: u32 = 3;
 
+/// The first protocol with what the UIs of a machine say to its own code-code, which they
+/// show: they serve it their window ([`Request::AttachWindow`](crate::Request::AttachWindow)),
+/// change its lists of projects and of machines, and stop it
+/// ([`Request::Stop`](crate::Request::Stop)).
+pub const OWN_UIS: u32 = 3;
+
 /// The first protocol where what `ssh` asks to reach a machine added there, its
 /// password, is asked of the client that opened the tunnel
 /// ([`ServerMessage::TunnelAsks`](crate::ServerMessage::TunnelAsks)).

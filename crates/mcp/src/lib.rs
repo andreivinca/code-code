@@ -10,6 +10,7 @@
 mod bridge;
 mod caller;
 mod handlers;
+mod layout;
 mod pages;
 mod protocol;
 mod reports;
@@ -17,6 +18,7 @@ mod server;
 mod tools;
 mod window;
 
+use std::net::{Ipv4Addr, TcpListener};
 use std::rc::Rc;
 
 use code_code_core::Ide;
@@ -25,8 +27,9 @@ use code_code_core::runtime::{self, Model};
 use smol::channel::unbounded;
 
 pub use bridge::{post_edit_hook, print_context, stdio_bridge};
+pub use layout::LayoutWindow;
 pub use tools::ToolArgs;
-pub use window::WindowTools;
+pub use window::OPEN_IN_BROWSER;
 
 pub(crate) use protocol::ToolCall;
 pub(crate) use tools::{Tool, ToolId};
@@ -70,13 +73,16 @@ pub fn artifact_url(port: u16, machine: Option<&str>, thread: &str, name: &str) 
 
 /// Serve MCP on localhost; tool calls run against `ide` on the engine's thread, each
 /// as a task of its own so a call that waits (for a build, say) holds up no other.
-/// `window` adds the tools of the window that shows the engine, when one does.
-/// Fails when the port is taken (e.g. by another code-code).
-pub fn serve(ide: &Model<Ide>, port: u16, window: Option<Rc<dyn WindowTools>>) -> Result<(), String> {
+/// The tools of the windows that show the engine run in the one attached to it, if any.
+/// It listens on the port of `ide`'s settings, or on any free one when another program has
+/// that: [`Ide::mcp_port`] says which. Fails when a code-code has it.
+pub fn serve(ide: &Model<Ide>) -> anyhow::Result<()> {
+    let listener = listen(ide.read().mcp_port())?;
+    let port = listener.local_addr()?.port();
     let (calls, incoming) = unbounded::<Request>();
-    let window_tools = window.as_ref().map(|window| window.definitions()).unwrap_or_default();
     let offered = Feature::offered(ide.read().plugins().capabilities());
-    server::serve(port, Router::new(calls, plugin_tools(ide), window_tools, offered)).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
+    server::serve(listener, Router::new(calls, plugin_tools(ide), window::definitions(), offered))?;
+    ide.update(|ide| ide.serves_mcp(port));
     let ide = ide.downgrade();
     let threads = Rc::new(Threads::of_host());
     runtime::spawn(async move {
@@ -86,7 +92,7 @@ pub fn serve(ide: &Model<Ide>, port: u16, window: Option<Rc<dyn WindowTools>>) -
             };
             let threads = threads.clone();
             match request {
-                Request::Tool(call) => runtime::spawn(handlers::run(ide, window.clone(), threads, call)).detach(),
+                Request::Tool(call) => runtime::spawn(handlers::run(ide, threads, call)).detach(),
                 Request::Caller { origin, reply } => runtime::spawn(async move {
                     let _ = reply.try_send(Calling::of(&ide, &threads, &origin).await.map_err(|error| format!("{error:#}")));
                 })
@@ -96,6 +102,19 @@ pub fn serve(ide: &Model<Ide>, port: u16, window: Option<Rc<dyn WindowTools>>) -
     })
     .detach();
     Ok(())
+}
+
+/// Listen on `port` of localhost, or on any free one when another program has it. A
+/// code-code there is one that does not know of the core's seat
+/// ([`CoreSeat`](code_code_core::core_seat::CoreSeat)), so it may run the same projects: that fails.
+fn listen(port: u16) -> anyhow::Result<TcpListener> {
+    match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+        Ok(listener) => Ok(listener),
+        Err(_) if bridge::is_code_code(port) => {
+            anyhow::bail!("An older code-code runs on this machine, serving MCP on port {port}: end it first, or give this one another `mcp_port` in its state.json")
+        }
+        Err(_) => Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?),
+    }
 }
 
 /// The tools as others call them on this machine's projects, for the remote
@@ -110,4 +129,32 @@ fn plugin_tools(ide: &Model<Ide>) -> Vec<PluginTool> {
     let projects = ide.plugins().agent_tools().into_iter().map(|(kind, definition)| PluginTool::project(kind, definition));
     let remotes = ide.plugins().remotes().iter().flat_map(|plugin| plugin.agent_tools().into_iter().map(|definition| PluginTool::remote(plugin.kind(), definition)));
     projects.chain(remotes).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use code_code_core::Ide;
+    use code_code_core::plugin::Plugins;
+
+    use super::{listen, serve};
+
+    #[test]
+    fn a_port_another_program_has_gives_way_to_a_free_one() {
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = other.local_addr().unwrap().port();
+        drop(std::thread::spawn(move || other.incoming().for_each(drop)));
+        assert_ne!(listen(taken).unwrap().local_addr().unwrap().port(), taken);
+    }
+
+    #[test]
+    fn a_code_code_on_the_port_is_not_joined_by_another() {
+        let first = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        first.read().state().borrow_mut().mcp_port = Some(port);
+        serve(&first).unwrap();
+        assert_eq!(first.read().mcp_port(), port);
+        assert!(listen(port).is_err());
+    }
 }

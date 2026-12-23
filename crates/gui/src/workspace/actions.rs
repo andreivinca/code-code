@@ -7,11 +7,12 @@ use agent_chat_ui::workspace::ShowActiveThreads;
 use code_code_core::agent_instructions;
 use code_code_core::plugin::BuildScope;
 use code_code_core::plugin::remote::Opening;
-use code_code_core::state::RightPanelTab;
+use code_code_core::state::{RightPanelTab, Side};
 use code_code_core::workspace::{Command, Document, Step};
 use gpui_kit::component::input::{Escape, GoToDefinition, Search};
 use gpui_kit::*;
 
+use super::panel_focus::{self, MoveEdge, alt_binding};
 use super::{KEY_CONTEXT, WorkspaceEvent, WorkspaceView, editor_area, query_bar};
 use crate::palettes::commands::{CommandChoice, CommandPalette};
 use crate::palettes::quick_open::QuickOpen;
@@ -93,9 +94,16 @@ macro_rules! m {
 }
 
 pub fn bind_keys(cx: &mut App) {
+    panel_focus::bind_keys(cx);
     let document_editor = format!("{} > {EDITOR}", editor_area::KEY_CONTEXT);
     let document_diff = format!("{} > {DIFF}", editor_area::KEY_CONTEXT);
+    let letters = [alt_binding('x', ShowCommands, cx), alt_binding('n', NewChatThread, cx), alt_binding('s', ShowActiveThreads, cx)];
+    cx.bind_keys(letters);
     cx.bind_keys([
+        KeyBinding::new("f1", ShowCommands, None),
+        KeyBinding::new("alt-shift-t", NewTerminal, None),
+        KeyBinding::new("ctrl-pagedown", NextTab, None),
+        KeyBinding::new("ctrl-pageup", PreviousTab, None),
         KeyBinding::new(m!("shift-p"), ShowCommands, None),
         KeyBinding::new(m!("shift-o"), OpenProjectFile, None),
         KeyBinding::new(m!("o"), OpenFile, None),
@@ -187,6 +195,10 @@ fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Debug: Toggle Breakpoint", Box::new(ToggleBreakpoint)),
         ("Terminal: Toggle Panel", Box::new(ToggleTerminal)),
         ("Terminal: New Terminal", Box::new(NewTerminal)),
+        ("View: Move Panel Edge Left", Box::new(MoveEdge(Side::Left))),
+        ("View: Move Panel Edge Down", Box::new(MoveEdge(Side::Down))),
+        ("View: Move Panel Edge Up", Box::new(MoveEdge(Side::Up))),
+        ("View: Move Panel Edge Right", Box::new(MoveEdge(Side::Right))),
         ("View: Toggle Lead", Box::new(ToggleLead)),
         ("View: Toggle Projects", Box::new(ToggleProjects)),
         ("View: Toggle Chat", Box::new(ToggleChat)),
@@ -205,6 +217,9 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_new_chat_thread))
             .on_action(cx.listener(|this, _: &ShowActiveThreads, window, cx| this.show_threads(None, window, cx)))
             .capture_key_down(cx.listener(Self::on_thread_tab))
+            .on_action(cx.listener(Self::on_go_to_panel))
+            .on_action(cx.listener(Self::on_go_beside))
+            .on_action(cx.listener(Self::on_move_edge))
             .on_action(cx.listener(Self::on_open_project_file))
             .on_action(cx.listener(Self::on_close_project))
             .on_action(cx.listener(|this, _: &ToggleLead, _, cx| this.toggle_lead(cx)))
@@ -224,8 +239,8 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_save))
             .on_action(sends(|_: &SaveAll| Command::SaveAll, cx))
             .on_action(cx.listener(Self::on_close_tab))
-            .on_action(cx.listener(Self::on_next_tab))
-            .on_action(cx.listener(Self::on_previous_tab))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)))
             .on_action(sends(|_: &NavigateBack| Command::NavigateHistory { backward: true }, cx))
             .on_action(sends(|_: &NavigateForward| Command::NavigateHistory { backward: false }, cx))
             .on_action(sends(|_: &Start| Command::StartOrContinue, cx))
@@ -357,20 +372,6 @@ impl WorkspaceView {
         let active = self.model.read().docs().active().map(Document::id);
         if let Some(id) = active {
             self.close_doc(id, window, cx);
-        }
-    }
-
-    fn on_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
-        let (active, n) = (self.model.read().docs().active_index(), self.model.read().docs().len());
-        if let Some(a) = active {
-            self.send(Command::ActivateDocument { ix: (a + 1) % n, focus: true }, window, cx);
-        }
-    }
-
-    fn on_previous_tab(&mut self, _: &PreviousTab, window: &mut Window, cx: &mut Context<Self>) {
-        let (active, n) = (self.model.read().docs().active_index(), self.model.read().docs().len());
-        if let Some(a) = active {
-            self.send(Command::ActivateDocument { ix: (a + n - 1) % n, focus: true }, window, cx);
         }
     }
 

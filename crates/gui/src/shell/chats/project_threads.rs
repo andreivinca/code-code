@@ -11,6 +11,7 @@ use agent_chat_ui::active::{ActiveDot, ActiveThreads as _, DotState, ThreadSet};
 use agent_chat_ui::chat::SwitchRow;
 use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::AppStore;
+use code_code_chat::kept::KeptChat;
 use code_code_chat::link::Opener;
 use code_code_core::Ide;
 use code_code_core::ide::{ProjectEntry, ProjectRef};
@@ -21,7 +22,6 @@ use gpui_kit::*;
 use loft_protocol::{Project, ThreadId};
 
 use super::agent_watch::AgentWatch;
-use super::kept::KeptChat;
 use crate::shell::{ChatPanel, LeadPanel, Shell};
 
 /// Whose chat lists a thread.

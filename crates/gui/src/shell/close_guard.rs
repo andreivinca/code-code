@@ -2,10 +2,10 @@
 //! and so does restarting into an update.
 
 use code_code_core::Ide;
-use code_code_core::events::{Event, Events};
+use code_code_core::events::Events;
 use code_code_core::handle::WorkspaceHandle;
+use code_code_core::ide::saved_all;
 use code_code_core::runtime::Model;
-use code_code_core::workspace::Command;
 use gpui_kit::*;
 
 use super::Shell;
@@ -24,31 +24,13 @@ async fn saved_or_discarded(answer: impl Future<Output = SaveChoice>, workspaces
     }
 }
 
-/// Save all the files of `workspaces`, and say whether none is left unsaved; when one
-/// is, `events` tells the user that nothing was closed.
-async fn saved_all(workspaces: &[WorkspaceHandle], events: &Events) -> bool {
-    let saves: Vec<_> = workspaces.iter().map(|w| w.send(Command::SaveAll)).collect();
-    let mut unsent = None;
-    for saved in saves {
-        if let Err(error) = saved.await {
-            unsent.get_or_insert(error);
-        }
-    }
-    let unsaved: usize = workspaces.iter().map(|w| w.read().dirty_count()).sum();
-    if unsaved == 0 {
-        return true;
-    }
-    let why = unsent.map(|error| format!(": {error:#}")).unwrap_or_default();
-    events.emit(Event::Error { workspace: None, title: "Nothing was closed".to_string(), message: format!("{unsaved} file(s) could not be saved{why}") });
-    false
-}
-
 impl Shell {
-    /// Ask before closing the window when any project has unsaved changes.
+    /// Ask before closing the window when a workspace has unsaved changes that this machine's
+    /// own code-code does not keep, as it ends with the UIs or never had them.
     pub(super) fn install_close_guard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ide = self.ide.clone();
         window.on_window_should_close(cx, move |window, cx| {
-            let asked = ask_to_save_then(&ide, window, cx, {
+            let asked = ask_to_save_then(&ide, Ide::lost_on_quit, window, cx, {
                 let ide = ide.clone();
                 move |window, _| {
                     ide.update(Ide::shutdown);
@@ -63,31 +45,36 @@ impl Shell {
         });
     }
 
-    /// Restart into the update the user downloaded: ask to save as closing does, then
-    /// start its installer and quit, so the installer replaces code-code and opens it
-    /// again. When the installer cannot start, code-code stays open and says why.
+    /// Restart into the update the user downloaded: ask to save what is unsaved anywhere, then
+    /// start its installer, end this machine's own code-code and quit, so the installer
+    /// replaces code-code and opens it again. When the installer cannot start, code-code stays open and says why.
     pub(super) fn restart_to_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ide = self.ide.clone();
         let install = move |cx: &mut App| {
             if updates::start_installer(cx) {
-                ide.update(Ide::shutdown);
-                cx.quit();
+                let stopping = ide.read().core().map(|core| core.stop());
+                cx.spawn(async move |cx| {
+                    if let Some(stopping) = stopping {
+                        let _ = stopping.await;
+                    }
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
             }
         };
         let install_later = install.clone();
-        if !ask_to_save_then(&self.ide, window, cx, move |_, cx| install_later(cx)) {
+        if !ask_to_save_then(&self.ide, Ide::loaded, window, cx, move |_, cx| install_later(cx)) {
             install(cx);
         }
     }
 }
 
-/// When any project has unsaved files, ask whether to save them first and say that it
+/// When any of `workspaces` has unsaved files, ask whether to save them first and say that it
 /// asked; after Save All (once all are saved) or Don't Save, `then` runs, not after
 /// Cancel. Without unsaved files it asks nothing and `then` does not run.
-fn ask_to_save_then(ide: &Model<Ide>, window: &mut Window, cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'static) -> bool {
+fn ask_to_save_then(ide: &Model<Ide>, workspaces: fn(&Ide) -> Vec<WorkspaceHandle>, window: &mut Window, cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'static) -> bool {
     ide.read().persist();
-    let workspaces = ide.read().loaded();
-    let dirty: usize = workspaces.iter().map(|w| w.read().dirty_count()).sum();
+    let dirty: usize = workspaces(&ide.read()).iter().map(|w| w.read().dirty_count()).sum();
     if dirty == 0 {
         return false;
     }
@@ -96,7 +83,7 @@ fn ask_to_save_then(ide: &Model<Ide>, window: &mut Window, cx: &mut App, then: i
     let events = ide.read().events().clone();
     window
         .spawn(cx, async move |cx| {
-            if saved_or_discarded(answer, || ide.read().loaded(), events).await {
+            if saved_or_discarded(answer, || workspaces(&ide.read()), events).await {
                 let _ = cx.update(|window, cx| then(window, cx));
             }
         })

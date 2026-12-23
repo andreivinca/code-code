@@ -12,8 +12,10 @@ use agent_chat_ui::project_threads::{ChatScope, CreationState};
 use agent_chat_ui::store::{AppStore, ChatDefaults, ProjectGit, StoreEvent};
 use agent_chat_ui::windows;
 use code_code_chat::bindings::{self, Proposal};
+use code_code_chat::kept::KeptChat;
 use code_code_chat::link::Opener;
 use code_code_chat::runtime;
+use code_code_chat::shown::ShownThread;
 use code_code_chat::threads::DEFAULT_AGENT;
 use code_code_core::Ide;
 use code_code_core::ide::ProjectRef;
@@ -25,9 +27,9 @@ use loft_protocol::{HarnessId, ThreadId};
 
 use super::actions::{ChatAction, ChatTarget};
 use super::branches::ChatBranches;
-use super::kept::{ChatFolders, KeptChat};
+use super::folders::ChatFolders;
 use super::project_picker;
-use super::selection::ShownThread;
+use super::selection::shown_thread;
 use crate::shell::Shell;
 use crate::theme;
 
@@ -135,7 +137,7 @@ impl AgentChat {
             self.store.update(cx, |store, cx| store.clear_selection(cx));
             return;
         };
-        match ShownThread::of(store, id) {
+        match shown_thread(store, id) {
             ShownThread::Original => return,
             ShownThread::Bound(binding) if binding.shares_original() && store.selected.as_ref() == Some(id) => return,
             _ => {}
@@ -232,6 +234,11 @@ impl AgentChat {
     /// The chat as the panels show it, at the chats' size.
     pub(super) fn element(&self) -> WithRemSize {
         with_rem_size(theme::CHAT_REM_SIZE, self.view.clone())
+    }
+
+    /// Give the keyboard to the message being written.
+    pub(super) fn focus_message(&self, window: &mut Window, cx: &mut App) {
+        self.view.update(cx, |view, cx| view.focus_composer(window, cx));
     }
 
     /// Start a new thread and show it.

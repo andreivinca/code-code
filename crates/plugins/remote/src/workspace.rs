@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use code_code_core::events::{Event, FrontendId, WorkspaceId};
+use code_code_core::machine_name::label;
 use code_code_core::plugin::remote::{Connection, RemoteProject, RemoteProjectInfo, RemoteWorkspace, ThreadTarget};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
@@ -88,7 +89,7 @@ impl RemoteWorkspace for CodeCodeWorkspace {
         let host = self.replica.read().host().cloned();
         match host {
             Some(host) => host.send(&self.replica, command),
-            None => Box::pin(ready(Err(anyhow::anyhow!("Not connected to {}", self.machine)))),
+            None => Box::pin(ready(Err(anyhow::anyhow!("Not connected to {}", label(&self.machine))))),
         }
     }
 
