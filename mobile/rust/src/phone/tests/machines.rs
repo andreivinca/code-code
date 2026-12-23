@@ -452,7 +452,7 @@ pub(super) fn connect_through(fixture: &Fixture, id: &str, cx: &mut TestAppConte
 
 /// Wait until `done`, which `what` names.
 #[track_caller]
-fn until(what: &str, cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
+pub(super) fn until(what: &str, cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
     let deadline = Instant::now() + PATIENCE;
     while !done(cx) {
         assert!(Instant::now() < deadline, "{what} didn't happen in time");

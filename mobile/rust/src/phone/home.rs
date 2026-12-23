@@ -151,11 +151,24 @@ impl HomeScreen {
 
     /// Open `thread` in the chat of `project` of machine `id`.
     fn open_thread(&mut self, id: &str, project: RemoteProjectInfo, thread: ThreadId, cx: &mut Context<Self>) {
-        let chat = ChatKey::project(id, &project);
-        if let Err(err) = self.fleet.read(cx).chats().borrow_mut().set_shown(&chat, Some(thread)) {
+        self.start_on(&ChatKey::project(id, &project), Some(thread), cx);
+        cx.emit(Ask::Project { machine: id.to_owned(), project });
+    }
+
+    /// Open the Lead of machine `id`, in its home folder `home`, on its active thread used
+    /// last, or on its list of threads when none is active.
+    fn open_lead(&mut self, id: &str, home: String, cx: &mut Context<Self>) {
+        let chat = ChatKey::lead(id, home.clone());
+        let thread = self.agents.read(cx).last_used(&chat, cx);
+        self.start_on(&chat, thread, cx);
+        cx.emit(Ask::Lead { machine: id.to_owned(), home });
+    }
+
+    /// Have `chat` open on `thread`, or on its list of threads for `None`.
+    fn start_on(&self, chat: &ChatKey, thread: Option<ThreadId>, cx: &App) {
+        if let Err(err) = self.fleet.read(cx).chats().borrow_mut().set_shown(chat, thread) {
             tracing::warn!("couldn't keep the thread to show in the chat of {}: {err:#}", chat.dir);
         }
-        cx.emit(Ask::Project { machine: id.to_owned(), project });
     }
 
     /// Show or hide the projects of machine `id` and the machines it added.
@@ -271,10 +284,10 @@ impl HomeScreen {
             p.muted_foreground
         };
         let lead = connection.and_then(Connection::lead_home).map(|home| {
-            let ask = Ask::Lead { machine: id.clone(), home };
-            ui::icon_action(SharedString::from(format!("lead-of-{id}")), MaterialIcon::new(IconName::Crown.path()), "Lead", p, cx.listener(move |_, _, _, cx| {
+            let machine = id.clone();
+            ui::icon_action(SharedString::from(format!("lead-of-{id}")), MaterialIcon::new(IconName::Crown.path()), "Lead", p, cx.listener(move |screen, _, _, cx| {
                 cx.stop_propagation();
-                cx.emit(ask.clone());
+                screen.open_lead(&machine, home.clone(), cx);
             }))
         });
         let open = online.then(|| self.open_button(&id, p, cx));

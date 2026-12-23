@@ -41,6 +41,10 @@ pub struct KeptChat {
     /// The thread it showed last; `None` when it showed its list of threads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<String>,
+    /// The thread it showed last, also while it shows its list; kept by the phone alone,
+    /// whose Lead opens on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_thread: Option<String>,
     /// Its active threads, in the order they became active.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active: Vec<KeptActiveThread>,
@@ -130,7 +134,7 @@ mod tests {
     /// folder's chat kept before, which stays for the other.
     #[test]
     fn the_chats_of_one_folder_start_from_its_old_chat_and_keep_apart() {
-        let legacy = || KeptChat { shown: Some("old".into()), active: vec![active("a"), active("b")] };
+        let legacy = || KeptChat { shown: Some("old".into()), active: vec![active("a"), active("b")], ..KeptChat::default() };
         let (api, web) = (ChatOwner::Project("/src/Api.slnx".into()), ChatOwner::Project("/src/Web.slnx".into()));
         let mut kept = KeptChats::<Option<String>>::default();
         assert_eq!(kept.get(&None, "/src", &api, legacy), legacy());
@@ -139,7 +143,7 @@ mod tests {
             chat.active.retain(|active| active.thread == "a");
             chat.shown = None;
         });
-        assert_eq!(kept.get(&None, "/src", &api, legacy), KeptChat { shown: None, active: vec![active("a")] });
+        assert_eq!(kept.get(&None, "/src", &api, legacy), KeptChat { active: vec![active("a")], ..KeptChat::default() });
         assert_eq!(kept.get(&None, "/src", &web, legacy), legacy());
         assert_eq!(kept.get(&Some("pc".into()), "/src", &api, KeptChat::default), KeptChat::default());
 

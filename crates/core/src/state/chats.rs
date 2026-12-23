@@ -209,6 +209,7 @@ impl AppState {
                 .filter(|active| of_folder(&active.machine, &active.dir))
                 .map(|active| KeptActiveThread { thread: active.thread.clone(), unread: active.unread, touched_at_ms: active.touched_at_ms })
                 .collect(),
+            ..KeptChat::default()
         }
     }
 

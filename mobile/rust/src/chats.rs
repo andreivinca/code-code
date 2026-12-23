@@ -120,6 +120,7 @@ impl Saved {
                 .filter(|active| active.machine == machine && active.dir == dir)
                 .map(|active| KeptActiveThread { thread: active.thread.clone(), unread: active.unread, touched_at_ms: active.touched_at_ms })
                 .collect(),
+            ..KeptChat::default()
         }
     }
 }
@@ -170,9 +171,20 @@ impl Chats {
         self.saved.chat(chat).shown.map(ThreadId)
     }
 
+    /// The thread `chat` showed last, also while it shows its list.
+    pub fn last_thread(&self, chat: &ChatKey) -> Option<ThreadId> {
+        let kept = self.saved.chat(chat);
+        kept.shown.or(kept.last_thread).map(ThreadId)
+    }
+
     /// `chat` shows `thread`, or its list for `None`.
     pub fn set_shown(&mut self, chat: &ChatKey, thread: Option<ThreadId>) -> Result<()> {
-        self.change(|saved| saved.change_chat(chat, |chat| chat.shown = thread.map(|thread| thread.0)))
+        self.change(|saved| {
+            saved.change_chat(chat, |chat| {
+                let left = std::mem::replace(&mut chat.shown, thread.map(|thread| thread.0));
+                chat.last_thread = chat.shown.clone().or(left).or(chat.last_thread.take());
+            })
+        })
     }
 
     /// Forget the chats of `machine`, which the phone forgets, and of those reached through it.
@@ -266,6 +278,21 @@ mod tests {
         assert_eq!(again.active(&web("pc")), vec![thread("c", false)]);
         assert_eq!(again.shown(&api("pc")), Some(ThreadId("b".into())));
         assert_eq!(again.shown(&web("pc")), None);
+    }
+
+    #[test]
+    fn a_chat_on_its_list_still_knows_the_thread_it_showed_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut chats = Chats::load(dir.path()).unwrap();
+        assert_eq!(chats.last_thread(&api("pc")), None);
+        chats.set_shown(&api("pc"), Some(ThreadId("a".into()))).unwrap();
+        chats.set_shown(&api("pc"), None).unwrap();
+        chats.set_shown(&api("pc"), None).unwrap();
+
+        let again = Chats::load(dir.path()).unwrap();
+        assert_eq!(again.shown(&api("pc")), None);
+        assert_eq!(again.last_thread(&api("pc")), Some(ThreadId("a".into())));
+        assert_eq!(again.last_thread(&web("pc")), None);
     }
 
     /// A Windows machine's host spells a folder with the prefix its canonical paths

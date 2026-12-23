@@ -10,7 +10,7 @@ use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::{AppStore, ChatDefaults};
 use agent_chat_ui::windows::AppEnv;
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
-use loft_protocol::{HarnessId, Project, Thread};
+use loft_protocol::{HarnessId, Project, Thread, ThreadId};
 
 use crate::chats::ChatKey;
 use crate::fleet::Fleet;
@@ -128,6 +128,18 @@ impl AgentWatch {
     /// The dots of the active threads of `chat`, the one it shows marked.
     pub fn active_and_shown(&self, chat: &ChatKey, cx: &App) -> Vec<ActiveDot> {
         self.dots(chat, true, cx)
+    }
+
+    /// The active thread of `chat` used last: the one it showed last on this phone, else the
+    /// one that worked last; `None` when none is active. Until the host says which are, the
+    /// one it showed last.
+    pub fn last_used(&self, chat: &ChatKey, cx: &App) -> Option<ThreadId> {
+        let last = self.fleet.read(cx).chats().borrow().last_thread(chat);
+        if !self.store(&chat.machine).is_some_and(|store| store.read(cx).knows_threads()) {
+            return last;
+        }
+        let used = self.active(chat, cx).into_iter().max_by_key(|dot| (last.as_ref() == Some(&dot.id), dot.touched_at_ms));
+        used.map(|dot| dot.id)
     }
 
     fn dots(&self, chat: &ChatKey, mark_shown: bool, cx: &App) -> Vec<ActiveDot> {

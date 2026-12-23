@@ -1,6 +1,8 @@
 //! The drawer of the threads of every project and machine.
 
-use super::machines::{ADDED, connect_behind, connect_through, until_threads_known};
+use std::collections::HashSet;
+
+use super::machines::{ADDED, connect_behind, connect_through, until, until_threads_known};
 use super::*;
 
 #[gpui_kit::test]
@@ -419,6 +421,62 @@ fn back_from_a_thread_chosen_in_a_lead_goes_to_its_project_then_to_the_machines(
     assert!(fixture.back(cx));
     fixture.wait(SharedString::from(format!("thread-{lead}")), false, cx);
     assert!(matches!(fixture.last(cx), Some(Place::Lead { .. })));
+}
+
+/// The crown opens the thread used last, not the one that worked last, for as long as it is
+/// active; then another active one, and the list once there is none.
+#[gpui_kit::test]
+fn a_lead_opens_on_its_active_thread_used_last_or_on_its_list(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let host = fixture.machine.host();
+    let home = fixture.machine.home().to_string_lossy().into_owned();
+    let machine = fixture.profile.id.clone();
+    let crown = fixture.of_machine("lead-of-{id}");
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    let set = |thread: &ThreadId, activity| {
+        fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive { thread_id: thread.clone(), activity })).unwrap();
+    };
+    let [used, newer] = ["Plan", "Review"].map(|title| {
+        let thread = fixture.runtime.block_on(host.draft_thread(home.clone(), None, title)).unwrap();
+        set(&thread, loft_protocol::ThreadActivity::Open);
+        thread
+    });
+    let chat = ChatKey::lead(&machine, home);
+    let active = |cx: &mut TestAppContext| -> HashSet<ThreadId> {
+        fixture.phone.read_with(cx, |phone, cx| phone.agents.read(cx).active(&chat, cx).into_iter().map(|dot| dot.id).collect())
+    };
+    let shown = |cx: &mut TestAppContext| fixture.phone.read_with(cx, |phone, cx| phone.shown_project().and_then(|(_, screen)| screen.read(cx).shown_thread(cx)));
+    let to_home = |cx: &mut TestAppContext| {
+        while fixture.screens(cx) > 1 {
+            assert!(fixture.back(cx));
+        }
+        fixture.wait(crown.clone(), false, cx);
+    };
+    until("both threads active", cx, |cx| active(cx).len() == 2);
+
+    fixture.tap(crown.clone(), cx);
+    fixture.wait("model-picker", false, cx);
+    assert!(fixture.back(cx));
+    fixture.tap(SharedString::from(format!("thread-{used}")), cx);
+    until("the thread used", cx, |cx| shown(cx).as_ref() == Some(&used));
+    to_home(cx);
+    set(&newer, loft_protocol::ThreadActivity::Open);
+
+    fixture.tap(crown.clone(), cx);
+    until("the thread used last", cx, |cx| shown(cx).as_ref() == Some(&used));
+    to_home(cx);
+
+    set(&used, loft_protocol::ThreadActivity::Close);
+    until("one thread active", cx, |cx| active(cx) == HashSet::from([newer.clone()]));
+    fixture.tap(crown.clone(), cx);
+    until("the other active thread", cx, |cx| shown(cx).as_ref() == Some(&newer));
+    to_home(cx);
+
+    set(&newer, loft_protocol::ThreadActivity::Close);
+    until("no thread active", cx, |cx| active(cx).is_empty());
+    fixture.tap(crown.clone(), cx);
+    fixture.wait(SharedString::from(format!("thread-{used}")), false, cx);
+    assert_eq!(shown(cx), None);
 }
 
 /// The drawer's row of the active `thread` of `machine`.
