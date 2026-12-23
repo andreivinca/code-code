@@ -734,6 +734,24 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
     assert_eq!(fixture.phone.read_with(cx, |phone, _| phone.screens.len()), 2);
 }
 
+/// Wait until the button of the active threads is called `expected`.
+#[track_caller]
+fn wait_for_label(fixture: &Fixture, expected: &str, cx: &mut TestAppContext) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        cx.run_until_parked();
+        let label = cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("active-threads").and_then(|button| button.label().map(str::to_owned))
+        }).unwrap();
+        if label.as_deref() == Some(expected) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "expected {expected}, got {label:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[gpui_kit::test]
 fn the_dots_button_and_the_drawer_load_while_the_machine_is_reached_again(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
@@ -741,32 +759,37 @@ fn the_dots_button_and_the_drawer_load_while_the_machine_is_reached_again(cx: &m
     fixture.tap("request-dismiss", cx);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.tap(fixture.conversation(), cx);
-    let wait_for_label = |expected: &str, cx: &mut TestAppContext| {
-        let deadline = Instant::now() + PATIENCE;
-        loop {
-            cx.run_until_parked();
-            let label = cx.update_window(fixture.window, |_, window, cx| {
-                window.render_frame(cx);
-                window.try_find("active-threads").and_then(|button| button.label().map(str::to_owned))
-            }).unwrap();
-            if label.as_deref() == Some(expected) {
-                break;
-            }
-            assert!(Instant::now() < deadline, "expected {expected}, got {label:?}");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    };
-    wait_for_label("Switch threads (1 active)", cx);
+    wait_for_label(&fixture, "Switch threads (1 active)", cx);
     fixture.machine.hang_up();
     fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
-    wait_for_label("Switch threads (0 active, loading)", cx);
+    wait_for_label(&fixture, "Switch threads (0 active, loading)", cx);
     fixture.tap("active-threads", cx);
     let loading = ElementId::from(("drawer-loading", 0usize));
     fixture.wait(loading.clone(), false, cx);
     cx.executor().advance_clock(Duration::from_secs(2));
-    wait_for_label("Switch threads (1 active)", cx);
+    wait_for_label(&fixture, "Switch threads (1 active)", cx);
     fixture.wait(loading, true, cx);
     assert!(fixture.drawer_open(cx));
+}
+
+/// The phone lists no machine behind one it lost, while the chat there is still being reached.
+#[gpui_kit::test]
+fn the_dots_button_loads_while_the_machine_its_chat_is_reached_through_is_lost(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (behind, second) = connect_behind(&fixture, cx);
+    fixture.tap("request-dismiss", cx);
+    let thread = fixture.runtime.block_on(Watcher::of(behind.host())).thread_id().clone();
+    fixture.tap(SharedString::from(format!("{second}-project-0")), cx);
+    fixture.tap(SharedString::from(format!("thread-{thread}")), cx);
+    wait_for_label(&fixture, "Switch threads (2 active)", cx);
+
+    fixture.machine.hang_up();
+    fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
+    wait_for_label(&fixture, "Switch threads (0 active, loading)", cx);
+
+    cx.executor().advance_clock(Duration::from_secs(2));
+    until_threads_known(&fixture, &second, cx);
+    wait_for_label(&fixture, "Switch threads (2 active)", cx);
 }
 
 #[gpui_kit::test]

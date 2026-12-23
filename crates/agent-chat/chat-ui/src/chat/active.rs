@@ -256,7 +256,8 @@ impl ChatView {
         if p.phone && dots.is_empty() {
             self.active_list.close();
         }
-        thread_buttons(&dots, self.drawer_loading, !p.phone, p, |trigger, cx| self.render_dots(trigger, cx), |button, cx| {
+        let loading = self.drawer_loading || p.phone && !self.store.read(cx).knows_threads();
+        thread_buttons(&dots, loading, !p.phone, p, |trigger, cx| self.render_dots(trigger, cx), |button, cx| {
             button.tooltip("New thread").on_click(cx.listener(|this, _, _, cx| this.start_new(cx)))
         }, cx)
     }
