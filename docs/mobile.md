@@ -156,6 +156,7 @@ for each machine being reached. The button of Projects does so for all the machi
 one that was not reached when tried again. Tap the dots to open the drawer. In the flat list the first rows
 match the dots from left to right, followed by the threads counted in +N.
 The + button starts a conversation in the current project or Lead chat.
+The dot of a Lead's thread has a golden border, and its title in the drawer is golden.
 
 The drawer highlights the row of the current conversation in both the
 flat list and grouped views. Its dot still shows the agent's status.

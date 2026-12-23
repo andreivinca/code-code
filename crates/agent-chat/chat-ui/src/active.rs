@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, Context, IntoElement as _, Styled as _, div, px};
+use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use loft_protocol::{IDLE_CLOSE_MS, Project, Thread, ThreadActivity, ThreadId, ThreadStatus};
 
 use crate::chat::threads::row_title;
@@ -38,12 +38,18 @@ pub trait ActiveThreads {
 /// The most dots shown for the active threads; the others are counted after them.
 const MOST_DOTS: usize = 6;
 
+/// The width of a dot, and of the border of one that has it, in pixels.
+const DOT_SIZE: f32 = 8.;
+const DOT_BORDER: f32 = 1.;
+
 /// Selection is independent of the agent's status. The title bar marks the
 /// current thread after collecting dots from all projects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DotState {
     pub shown: bool,
     pub status: ThreadStatus,
+    /// Listed by a machine's Lead among the threads of other chats.
+    pub lead: bool,
     unread: bool,
 }
 
@@ -89,7 +95,7 @@ impl ActiveDot {
     pub fn of(active: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>) -> Self {
         Self {
             touched_at_ms: active.touched_at_ms,
-            state: DotState { shown: shown == Some(&thread.id), status: thread.status, unread: active.unread },
+            state: DotState { shown: shown == Some(&thread.id), status: thread.status, lead: false, unread: active.unread },
             ..Self::from_thread(thread)
         }
     }
@@ -105,8 +111,14 @@ impl ActiveDot {
             workspace_revision: thread.workspace_revision,
             harness: thread.harness.as_str().to_string(),
             title: row_title(thread).to_owned(),
-            state: DotState { shown: false, status: ThreadStatus::Idle, unread: false },
+            state: DotState { shown: false, status: ThreadStatus::Idle, lead: false, unread: false },
         }
+    }
+
+    /// It, as the chat `scope` lists it.
+    fn listed_by(mut self, scope: &ChatScope) -> Self {
+        self.state.lead = *scope == ChatScope::Lead;
+        self
     }
 }
 
@@ -140,7 +152,7 @@ impl AppStore {
 
     /// Includes active threads so the switch can exclude them across all projects on the same host.
     pub fn history_of(&self, scope: &ChatScope, in_folder: impl Fn(&Project) -> bool, elsewhere: &[String]) -> Vec<ActiveDot> {
-        matching_threads(&self.workspace, scope, in_folder, elsewhere).filter_map(ActiveDot::history).collect()
+        matching_threads(&self.workspace, scope, in_folder, elsewhere).filter_map(ActiveDot::history).map(|dot| dot.listed_by(scope)).collect()
     }
 
     /// The dots of the chat `scope` of the folder whose host project `in_folder` tells
@@ -172,7 +184,7 @@ impl AppStore {
         let active = shared_threads(active.to_vec(), candidates.into_iter(), shown, now);
         active.iter().filter_map(|active| {
             let thread = listed.get(&active.id)?;
-            Some(ActiveDot::of(active, thread, shown))
+            Some(ActiveDot::of(active, thread, shown).listed_by(scope))
         }).collect()
     }
 }
@@ -202,16 +214,26 @@ pub fn shown_dots(states: &[DotState]) -> Vec<usize> {
     shown
 }
 
-/// The dot shows status. The switch puts the selected thread first.
+/// The dot shows status, within a golden border for a Lead's thread. The switch puts the
+/// selected thread first.
 pub fn dot(state: DotState, p: &Palette) -> AnyElement {
-    let dot = div().flex_none().size(px(8.)).rounded_full();
-    match state.status {
-        ThreadStatus::WaitingApproval => dot.bg(p.warning).into_any_element(),
-        ThreadStatus::Running => crate::items::pulsing_dot(8., p),
-        ThreadStatus::Error => dot.bg(p.danger).into_any_element(),
-        _ if state.unread() => dot.bg(p.info).into_any_element(),
-        _ => dot.border_1().border_color(p.muted_foreground).into_any_element(),
+    let bordered = |color| div().flex_none().size(px(DOT_SIZE)).rounded_full().border(px(DOT_BORDER)).border_color(color);
+    if state.lead {
+        return bordered(p.lead).children(filled_dot(state, DOT_SIZE - 2. * DOT_BORDER, p)).into_any_element();
     }
+    filled_dot(state, DOT_SIZE, p).unwrap_or_else(|| bordered(p.muted_foreground).into_any_element())
+}
+
+/// The status of `state` as a filled dot of `size`; `None` when there is none to tell.
+fn filled_dot(state: DotState, size: f32, p: &Palette) -> Option<AnyElement> {
+    let color = match state.status {
+        ThreadStatus::WaitingApproval => p.warning,
+        ThreadStatus::Running => return Some(crate::items::pulsing_dot(size, p)),
+        ThreadStatus::Error => p.danger,
+        _ if state.unread() => p.info,
+        _ => return None,
+    };
+    Some(div().flex_none().size(px(size)).rounded_full().bg(color).into_any_element())
 }
 
 /// A close asked of the host, until it comes back as a change of the thread. The host
@@ -542,7 +564,7 @@ mod tests {
 
     #[test]
     fn the_idle_dots_are_left_out_first() {
-        let idle = DotState { shown: false, status: ThreadStatus::Idle, unread: false };
+        let idle = DotState { shown: false, status: ThreadStatus::Idle, lead: false, unread: false };
         let shown = DotState { shown: true, ..idle };
         let working = DotState { status: ThreadStatus::Running, ..idle };
         let waiting = DotState { status: ThreadStatus::WaitingApproval, ..idle };

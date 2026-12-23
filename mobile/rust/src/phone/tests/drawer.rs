@@ -272,6 +272,21 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
         assert!(top(&current) < top(&drafts[1]), "the selected thread comes first");
         assert!(top(&drafts[1]) < top(&drafts[0]), "the newer Lead thread precedes the older project thread");
     }).unwrap();
+    let golden_dots = |id: ElementId, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let lead = agent_chat_ui::theme::Palette::of(cx).lead;
+            let part = window.find(id).bounds().scale(window.scale_factor());
+            let golden = |q: &&gpui_kit::Quad| part.contains(&q.bounds.center()) && q.border_color == lead && q.border_widths.left.0 > 0.;
+            // Each side of a border is a quad of its own, over the same bounds.
+            let mut dots: Vec<_> = window.painted_quads().iter().filter(golden).map(|q| q.bounds).collect();
+            dots.dedup();
+            dots.len()
+        }).unwrap()
+    };
+    assert_eq!(golden_dots("active-threads".into(), cx), 1, "only the Lead's thread is golden among the button's dots");
+    assert_eq!(golden_dots(row(&drafts[1]), cx), 1);
+    assert_eq!(golden_dots(row(&drafts[0]), cx), 0);
     fixture.tap("threads-project", cx);
     fixture.tap("threads-list", cx);
     cx.update_window(fixture.window, |_, window, _| {

@@ -9,7 +9,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, div, px,
+    Styled as _, TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_kit_material::components::{ButtonSize, IconButton, TileScale};
 use gpui_material_symbols::Symbol;
@@ -100,7 +100,7 @@ impl ThreadList {
             .bg(gpui_kit::transparent_black())
             .child(dot(state, p))
             .child(v_flex().min_w_0().flex_1().gap(px(2.))
-                .child(div().id(part(row, "drawer-title")).test_support().truncate().text_size(px(14.)).child(title.clone()))
+                .child(div().id(part(row, "drawer-title")).test_support().truncate().text_size(px(14.)).when(row.thread.state.lead, |title| title.text_color(p.lead)).child(title.clone()))
                 .child(h_flex().gap(px(8.)).text_size(px(12.)).text_color(p.muted_foreground)
                     .child(div().id(part(row, "drawer-branch")).test_support().min_w_0().flex_1().truncate().child(branch))
                     .child(h_flex().id(part(row, "drawer-changes")).test_support().flex_none().items_center().gap(px(4.))
@@ -127,7 +127,7 @@ impl ThreadList {
             .bg(gpui_kit::transparent_black())
             .child(Icon::new(IconName::Clock).small().text_color(p.muted_foreground))
             .child(v_flex().min_w_0().flex_1().gap(px(2.))
-                .child(div().truncate().text_size(px(14.)).child(title))
+                .child(div().truncate().text_size(px(14.)).when(row.thread.state.lead, |title| title.text_color(p.lead)).child(title))
                 .child(div().truncate().text_size(px(12.)).text_color(p.muted_foreground).child(chat)))
             .on_click(self.on_click(move |phone, window, cx| phone.select_thread(&key, window, cx)))
             .into_any_element()

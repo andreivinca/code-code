@@ -3,11 +3,15 @@
 
 use gpui_kit::component::button::ButtonCustomVariant;
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{App, Hsla, Pixels, SharedString, px};
+use gpui_kit::{App, Hsla, Pixels, SharedString, px, rgb};
 
 /// How much of the accent fills a [`ghost`] button while hovered, and while pressed.
 pub(crate) const GHOST_HOVER_OPACITY: f32 = 0.3;
 const GHOST_ACTIVE_OPACITY: f32 = 0.4;
+
+/// The gold of a Lead's threads, darker on a light theme so its text can be read.
+const LEAD_ON_DARK: u32 = 0xF2C230;
+const LEAD_ON_LIGHT: u32 = 0x8F6400;
 
 /// The look of a borderless button that only shows a fill while hovered: the accent,
 /// plainer than the faint one of the toolkit's ghost buttons.
@@ -50,6 +54,8 @@ pub struct Palette {
     pub warning_soft: Hsla,
     pub danger: Hsla,
     pub danger_soft: Hsla,
+    /// The gold that tells a Lead's threads from the projects'.
+    pub lead: Hsla,
     pub mono: SharedString,
     pub mono_size: Pixels,
     pub content_width: Pixels,
@@ -121,6 +127,10 @@ impl Palette {
             warning_soft: c.warning.opacity(0.10),
             danger: c.danger,
             danger_soft: c.danger.opacity(0.10),
+            lead: match theme.mode.is_dark() {
+                true => rgb(LEAD_ON_DARK).into(),
+                false => rgb(LEAD_ON_LIGHT).into(),
+            },
             mono: theme.mono_font_family.clone(),
             mono_size: theme.mono_font_size,
             content_width: px(780.),
