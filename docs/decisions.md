@@ -289,7 +289,7 @@ Short records of choices that are not obvious from the code. Newest last.
   machines that added them. A password an inner hop asks for cannot be typed from here: the
   machine that reaches it needs keys of its own. A page an app opens on a machine reached
   through another opens here without its port brought over.
-- **Amended:** a password an inner hop asks for is typed here (protocol 4). The machine that
+- **Amended:** a password an inner hop asks for is typed here (protocol 3). The machine that
   reaches it has its `ssh` ask through the askpass helper, as for its own connections, and
   sends the prompt to the client that opened the tunnel (`TunnelAsks`), which asks its user:
   the desktop in the palette, the phone on the machine's screen. A client older than that has
@@ -307,7 +307,7 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Decision:** code-code embeds agent-chat's view (`ChatView`) in a Chat panel and uses
   agent-chat's host as it is, on the machine the project is on. The view talks to the host
   through a `Link` code-code gives it: here, `agent-chat-host bridge` started as a child;
-  on another machine, a chat channel of the remote protocol (`OpenChat`, protocol 4), whose
+  on another machine, a chat channel of the remote protocol (`OpenChat`, protocol 3), whose
   server end starts the bridge there. So a remote project's chat goes through the
   connection code-code already has (passwords, relays through another machine), and only
   messages and events cross it; what is typed stays here. A project's chat opens the
