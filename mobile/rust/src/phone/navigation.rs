@@ -113,6 +113,11 @@ impl Screen {
     fn project(&self) -> Option<(&Place, Entity<ProjectScreen>)> {
         Some((self.place.as_ref()?, self.view.clone().downcast().ok()?))
     }
+
+    /// Whether it is the project or Lead `place`.
+    fn is_of(&self, place: &Place) -> bool {
+        self.project().is_some_and(|(at, _)| at.is(place))
+    }
 }
 
 impl Phone {
@@ -165,6 +170,7 @@ impl Phone {
             Ask::Reached => self.pop(cx),
             Ask::Forgotten => {
                 self.keep_screens(1, cx);
+                self.left.clear();
                 self.visited(cx);
             }
             Ask::Browse(id) => {
@@ -246,22 +252,49 @@ impl Phone {
         self.fleet.update(cx, |fleet, cx| fleet.machine(id, cx))
     }
 
-    /// Show `thread` in the chat of `place`: in its screen when it is on the stack, with
-    /// the drafts there, else in one opened above the others.
+    /// Show `thread` in the chat of `place`: in its screen when the user is on it, else in
+    /// one above the machines, whatever they came from, so that Back leads there. A chat
+    /// left this way comes back with the drafts in it.
     pub(super) fn show_thread(&mut self, place: Place, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_drawer(cx);
         self.cancel_project_switch(cx);
-        if let Some(index) = self.screens.iter().rposition(|screen| screen.project().is_some_and(|(at, _)| at.is(&place))) {
+        let Some(machine) = self.machine(place.machine(), cx) else {
+            return;
+        };
+        if let Some(index) = self.screens.iter().rposition(|screen| screen.is_of(&place)) {
             self.keep_screens(index + 1, cx);
             self.visited(cx);
         } else {
-            self.restore(place.clone(), window, cx);
+            self.leave_chats(cx);
+            match self.left.iter().rposition(|screen| screen.is_of(&place)) {
+                Some(index) => {
+                    let screen = self.left.remove(index);
+                    if matches!(place, Place::Lead { .. }) {
+                        self.list_machine(&machine, window, cx);
+                    }
+                    self.screens.push(screen);
+                    self.visited(cx);
+                }
+                None => self.restore(place.clone(), window, cx),
+            }
         }
-        // Nothing opened when the machine was forgotten.
         let Some((_, screen)) = self.shown_project().filter(|(at, _)| at.is(&place)) else {
             return;
         };
         screen.update(cx, |project, cx| project.open_thread(thread, window, cx));
+    }
+
+    /// Leave the screens above the machines, keeping the chats among them.
+    fn leave_chats(&mut self, cx: &mut Context<Self>) {
+        for mut screen in self.screens.split_off(1) {
+            if screen.visible {
+                screen.visible = false;
+                (screen.tell_visible)(false, cx);
+            }
+            if screen.project().is_some() {
+                self.left.push(screen);
+            }
+        }
     }
 
     /// Show `screen` above the others, the user staying where they are.
@@ -289,10 +322,14 @@ impl Phone {
         self.screens.last().is_some_and(|screen| (screen.go_back)(window, cx))
     }
 
-    /// Leave the screen shown for the one below; the first one stays.
+    /// Leave the screen shown for the one below; the first one stays. The chats left for
+    /// others are over once the user is back on a list of machines.
     pub(super) fn pop(&mut self, cx: &mut Context<Self>) {
         if self.screens.len() > 1 {
             self.keep_screens(self.screens.len() - 1, cx);
+            if self.shown_home().is_some() {
+                self.left.clear();
+            }
             self.visited(cx);
         }
     }

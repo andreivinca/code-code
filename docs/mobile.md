@@ -175,7 +175,8 @@ The list includes Lead chats and projects on collapsed machines. It uses
 the same host watches as Projects and the chat's idle timeout. Threads
 running or awaiting approval on another device appear even before the phone
 has opened them. There is no six-dot limit in the drawer. Selecting a thread
-reuses its project chat when possible.
+reuses its project chat when possible. Back from it goes to the threads of its chat, then to
+Projects (from a Lead, by the list of its machine), whatever screen it was chosen from.
 
 ### In-app requests
 

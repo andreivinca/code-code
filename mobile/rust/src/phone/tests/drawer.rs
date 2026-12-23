@@ -372,6 +372,55 @@ fn the_drawer_opens_a_working_thread_on_another_machine_even_if_collapsed(cx: &m
     check_selection(Some(&fixture.profile.id), cx);
 }
 
+/// Back follows the thread on screen, not the chats the user came through.
+#[gpui_kit::test]
+fn back_from_a_thread_chosen_in_a_lead_goes_to_its_project_then_to_the_machines(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (_behind, second) = connect_behind(&fixture, cx);
+    let host = fixture.machine.host();
+    let project = fixture.runtime.block_on(Watcher::of(host)).thread_id().clone();
+    let home = fixture.machine.home().to_string_lossy().into_owned();
+    let lead = fixture.runtime.block_on(host.draft_thread(home, None, "Plan")).unwrap();
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive { thread_id: lead.clone(), activity: loft_protocol::ThreadActivity::Open })).unwrap();
+    let machine = fixture.profile.id.clone();
+    let choose = |thread: &ThreadId, cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        fixture.wait("thread-drawer-panel", true, cx);
+        fixture.pan(8., 130., 0., TouchPhase::Ended, cx);
+        fixture.wait(active_row(&machine, thread), false, cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        fixture.tap(active_row(&machine, thread), cx);
+        fixture.wait("model-picker", false, cx);
+    };
+    let chat = |cx: &mut TestAppContext| fixture.phone.read_with(cx, |phone, _| phone.shown_project().map(|(_, screen)| screen.entity_id()));
+    fixture.tap("request-dismiss", cx);
+    fixture.tap(SharedString::from(format!("lead-of-{second}")), cx);
+    fixture.wait("chat-back", false, cx);
+
+    choose(&project, cx);
+    let first = chat(cx);
+    assert_eq!(fixture.screens(cx), 2);
+    choose(&lead, cx);
+    assert!(matches!(fixture.last(cx), Some(Place::Lead { .. })));
+    assert_eq!(fixture.screens(cx), 3, "a Lead is above the list of its machine");
+    choose(&project, cx);
+    assert_eq!(chat(cx), first, "the chat came back without its drafts");
+
+    assert!(fixture.back(cx));
+    fixture.wait(SharedString::from(format!("thread-{project}")), false, cx);
+    assert!(matches!(fixture.last(cx), Some(Place::Project { .. })));
+    assert!(fixture.back(cx));
+    assert_eq!(fixture.screens(cx), 1);
+    fixture.wait("add-machine", false, cx);
+    assert!(fixture.phone.read_with(cx, |phone, _| phone.left.is_empty()));
+
+    choose(&lead, cx);
+    assert!(fixture.back(cx));
+    fixture.wait(SharedString::from(format!("thread-{lead}")), false, cx);
+    assert!(matches!(fixture.last(cx), Some(Place::Lead { .. })));
+}
+
 /// The drawer's row of the active `thread` of `machine`.
 fn active_row(machine: &str, thread: &ThreadId) -> ElementId {
     ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{machine}/{thread}").into())

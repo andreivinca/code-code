@@ -82,6 +82,8 @@ pub struct Phone {
     notice_timer: Option<(gpui_kit::SharedString, Task<()>)>,
     /// The screens, the one shown last.
     screens: Vec<Screen>,
+    /// The chats left for a thread of another chat, kept with the drafts in them.
+    left: Vec<Screen>,
     /// Whether the app is in the foreground.
     active: bool,
     /// Holds the keys while no field of a screen does.
@@ -158,6 +160,7 @@ impl Phone {
             notices: Vec::new(),
             notice_timer: None,
             screens: Vec::new(),
+            left: Vec::new(),
             active: window.is_window_active(),
             focus,
             leaving: None,
