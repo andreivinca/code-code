@@ -22,6 +22,7 @@ use agent_chat_ui::store::AppStore;
 use code_code_core::ide::{ProjectEntry, ProjectRef};
 use code_code_core::plugin::remote::Opening;
 use gpui_kit::*;
+use loft_protocol::ThreadId;
 
 pub use chat_panel::ChatPanel;
 pub use lead_panel::LeadPanel;
@@ -120,9 +121,10 @@ impl Shell {
         self.reveal_chat(project, cx);
     }
 
-    /// The thread the chat of `project` showed was closed, and its `store` shows none:
-    /// show another of its active threads, else hide the Chat panel.
-    fn after_thread_closed(&mut self, project: &ProjectRef, store: &Entity<AppStore>, cx: &mut Context<Self>) {
+    /// The thread `closed`, which the chat of `project` showed, was closed, and its `store`
+    /// shows none: show another of its active threads, else the first of the other projects,
+    /// once the chat's update is over.
+    fn after_thread_closed(&mut self, project: &ProjectRef, closed: &ThreadId, store: &Entity<AppStore>, cx: &mut Context<Self>) {
         let shown = {
             let ide = self.ide.read();
             ide.chat_shown().map(|ix| ide.projects()[ix].reference())
@@ -133,7 +135,10 @@ impl Shell {
         let next = store.read(cx).active_threads().first().map(|(active, _)| active.id.clone());
         match next {
             Some(next) => store.update(cx, |store, cx| store.select_thread(next, cx)),
-            None => self.show_chat(None, cx),
+            None => {
+                let (threads, project, closed) = (self.threads.clone(), project.clone(), closed.clone());
+                cx.defer(move |cx| threads.update(cx, |threads, cx| threads.show_after(&project, &closed, cx)));
+            }
         }
     }
 

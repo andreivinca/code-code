@@ -121,8 +121,8 @@ Open a nested folder separately to use its own Makefile.
   for you, a pulsing dot means it is working, blue marks an unread result, and a hollow dot
   means idle. To close a thread without deleting it, click **×** in the menu or hover over
   the thread in **Projects** and click **×** on the right. Closing the selected thread
-  shows the next active thread in the same project. Closing the project's last active
-  thread hides Chat. **Close idle** removes idle threads across
+  shows the next active thread in the same project, or, after the project's last one, the
+  first in the menu, with its project. Closing the last active thread of all hides Chat. **Close idle** removes idle threads across
   projects and keeps the selected thread and agents that are working or waiting for you.
   The host's
   connection shows only while it is being made or made again. Pick the agent and model

@@ -53,7 +53,8 @@ impl Outgoing {
 pub enum StoreEvent {
     /// A chat write succeeded after a possible storage failure.
     ChatSaved,
-    ActiveThreadClosed,
+    /// The thread shown was closed, and none shows in its place.
+    ActiveThreadClosed { thread_id: ThreadId },
     /// The host created the thread requested by the current gesture.
     ThreadCreated { thread_id: ThreadId },
     /// A desktop project requests a selection, or the selected destination changed.
@@ -846,12 +847,15 @@ impl AppStore {
 
     /// Only a close for this thread can dismiss it. Other updates can arrive while a reopen is in flight.
     pub(crate) fn follow_close(&mut self, cx: &mut Context<Self>) {
+        let Some(thread_id) = self.selected.clone() else {
+            return;
+        };
         self.clear_selection(cx);
         // A project panel can draw another frame while the IDE is hiding it.
         if !matches!(self.selection, Selection::Immediate) {
             self.start_when_empty = false;
         }
-        cx.emit(StoreEvent::ActiveThreadClosed);
+        cx.emit(StoreEvent::ActiveThreadClosed { thread_id });
     }
 
     /// Allow an empty project chat to start a thread again when its panel reopens.

@@ -143,6 +143,27 @@ fn the_title_switch_spans_projects_and_creates_in_the_last_thread_project(cx: &m
 }
 
 #[gpui_kit::test]
+fn closing_the_last_thread_of_a_project_shows_the_next_of_another(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let first = fixture.new_thread(cx);
+    fixture.until_both_show(&first, &fixture.app, cx);
+    fixture.send(&first, cx);
+    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.until("notes starts a thread", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
+    let last = cx.update(|cx| fixture.chat_thread(&fixture.notes, cx).unwrap());
+    fixture.show_active_threads(cx);
+    fixture.click(format!("close-active-{last}"), cx);
+    fixture.until_both_show(&first, &fixture.app, cx);
+    assert!(fixture.ide.read().chat_shown().is_some(), "the Chat panel was hidden");
+    fixture.until("the thread closes on the host", cx, |this, _| this.thread(&last).active_at_ms == Some(0));
+    fixture.until_both_show(&first, &fixture.app, cx);
+
+    fixture.show_active_threads(cx);
+    fixture.click(format!("close-active-{first}"), cx);
+    fixture.until("closing the last thread of all hides Chat", cx, |this, cx| this.shows_files_only(&this.app, cx));
+}
+
+#[gpui_kit::test]
 fn the_global_switch_closes_background_and_last_threads_without_showing_history(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let first = fixture.new_thread(cx);

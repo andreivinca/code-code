@@ -157,6 +157,18 @@ impl ProjectThreads {
         }
     }
 
+    /// Show the first active thread of all the projects besides `closed` of `owner`, which its
+    /// host may still list as active; hide the Chat panel when there is none.
+    pub(super) fn show_after(&mut self, owner: &ProjectRef, closed: &ThreadId, cx: &mut Context<Self>) {
+        let next = self.rows(ThreadSet::Active, cx).into_iter().find(|row| row.owner.machine != owner.machine || row.dot.id != *closed);
+        match next {
+            Some(next) => self.select(&next.owner, next.dot.id, cx),
+            None => {
+                let _ = self.shell.update(cx, |shell, cx| shell.show_chat(None, cx));
+            }
+        }
+    }
+
     /// Close the thread `id` of the chat of `owner`: it is active no longer.
     pub fn close(&mut self, owner: &ProjectRef, id: &ThreadId, cx: &mut Context<Self>) {
         let panel = self.chats.read(cx);

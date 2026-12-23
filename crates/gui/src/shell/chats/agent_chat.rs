@@ -177,8 +177,8 @@ impl AgentChat {
     fn follow<T: 'static>(event: &StoreEvent, store: &Entity<AppStore>, shell: &WeakEntity<Shell>, machine: Option<&str>, project: Option<&ProjectRef>, window: &mut Window, cx: &mut Context<T>) {
         let (shell, machine, project) = (shell.clone(), machine.map(str::to_string), project.cloned());
         match (event, project) {
-            (StoreEvent::ActiveThreadClosed, Some(project)) => {
-                let _ = shell.update(cx, |shell, cx| shell.after_thread_closed(&project, store, cx));
+            (StoreEvent::ActiveThreadClosed { thread_id }, Some(project)) => {
+                let _ = shell.update(cx, |shell, cx| shell.after_thread_closed(&project, thread_id, store, cx));
             }
             (StoreEvent::SelectWorkspace { thread_id }, Some(project)) => {
                 let (thread, store) = (thread_id.clone(), store.downgrade());

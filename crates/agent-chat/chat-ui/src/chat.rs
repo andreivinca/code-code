@@ -304,7 +304,7 @@ impl ChatView {
                     self.move_draft(source, id, thread_id, window, cx);
                 }
             }
-            StoreEvent::ActiveThreadClosed => {
+            StoreEvent::ActiveThreadClosed { .. } => {
                 self.active_list.close();
                 self.show_threads(cx);
             }
