@@ -5,23 +5,20 @@
 
 mod phone;
 
-use super::{ChatView, ListTitle};
+use super::{ChatTitle, ChatView};
 use crate::store::{ConnState, request_in};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, Stateful, Task, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, Div, Stateful, Task, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use loft_protocol::{Project, Request, Response, Thread, ThreadId, ThreadStatus};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
-
-/// The size of the list's title, when the program that shows the chat gives it one.
-const LIST_TITLE_SIZE: gpui_kit::Pixels = px(18.);
 
 /// How often the list has the files its threads changed counted again, while it shows.
 const CHANGES_POLL: Duration = Duration::from_secs(10);
@@ -397,7 +394,7 @@ impl ChatView {
                     .xsmall()
                     .text_color(p.muted_foreground),
             );
-        let header = match self.list_title.clone() {
+        let header = match self.title.clone() {
             Some(title) => titled_header(title, start, search, p),
             None => h_flex()
                 .flex_none()
@@ -441,7 +438,7 @@ fn no_match(p: &Palette) -> AnyElement {
 }
 
 fn titled_header(
-    title: ListTitle,
+    title: ChatTitle,
     start: Option<AnyElement>,
     search: Input,
     p: &Palette,
@@ -454,16 +451,7 @@ fn titled_header(
         .gap_3()
         .items_center()
         .children(start)
-        .children(title.icon.map(|icon| Icon::new(icon).size(LIST_TITLE_SIZE).flex_none()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(LIST_TITLE_SIZE)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title.text),
-        );
+        .child(title.render());
     let field = h_flex()
         .h(p.touch)
         .items_center()

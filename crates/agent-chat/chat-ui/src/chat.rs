@@ -147,7 +147,7 @@ pub struct ChatView {
     /// The title the program that shows the chat gives the list of threads:
     /// the list then has it in its top row, and its search in a row of its own
     /// under it. `None`: the search is the top row.
-    list_title: Option<ListTitle>,
+    title: Option<ChatTitle>,
     /// The phone's global drawer, with IDs only for threads on this chat's machine.
     drawer_dots: Option<Vec<(Option<ThreadId>, crate::active::DotState)>>,
     /// Whether this chat's machine has yet to say which threads the drawer has of it.
@@ -164,12 +164,29 @@ pub struct ChatView {
     _subs: Vec<Subscription>,
 }
 
-/// The title the program that shows the chat gives the list of threads.
+/// The size of the chat's title, when the program that shows the chat gives it one.
+const CHAT_TITLE_SIZE: gpui_kit::Pixels = px(18.);
+
+/// The title the program that shows the chat gives it.
 #[derive(Clone)]
-struct ListTitle {
+struct ChatTitle {
     text: SharedString,
     /// Drawn before the text.
     icon: Option<IconName>,
+}
+
+impl ChatTitle {
+    /// It in the room its row leaves it, cut short with an ellipsis.
+    fn render(self) -> gpui_kit::Div {
+        let text = div().id("chat-title").min_w_0().truncate().text_size(CHAT_TITLE_SIZE).font_weight(FontWeight::SEMIBOLD).child(self.text.clone());
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_3()
+            .items_center()
+            .children(self.icon.map(|icon| Icon::new(icon).size(CHAT_TITLE_SIZE).flex_none()))
+            .child(text.role(gpui_kit::Role::Heading).aria_label(self.text).test_support())
+    }
 }
 
 /// Ignore brief window switches and consume each absence only once.
@@ -249,7 +266,7 @@ impl ChatView {
             header_start: None,
             project_picker: None,
             draft_source: None,
-            list_title: None,
+            title: None,
             drawer_dots: None,
             drawer_loading: false,
             active_list: Default::default(),
@@ -282,11 +299,11 @@ impl ChatView {
         self.header_start.as_ref().map(|start| start(cx))
     }
 
-    /// Title the list of threads `text`, after `icon` if any, from now on: a
-    /// phone's names the project whose threads it lists, or the computer
-    /// whose Lead it is.
-    pub fn set_list_title(&mut self, text: impl Into<SharedString>, icon: Option<IconName>) {
-        self.list_title = Some(ListTitle { text: text.into(), icon });
+    /// Title the chat `text`, after `icon` if any, from now on, above the list of
+    /// threads and in a thread's header: a phone's names the project whose chat it
+    /// is, or the computer whose Lead it is.
+    pub fn set_title(&mut self, text: impl Into<SharedString>, icon: Option<IconName>) {
+        self.title = Some(ChatTitle { text: text.into(), icon });
     }
 
     fn on_store_event(
@@ -2451,7 +2468,8 @@ impl ChatView {
     /// The thread's title above the conversation, after the thread switch unless a
     /// program's title bar shows it, and at the other end where the thread works (on a
     /// phone both on a row of their own below, where the header's buttons leave them
-    /// room), and the host being reached while it isn't.
+    /// room, and the chat's title at the start with the thread switch at the other
+    /// end), and the host being reached while it isn't.
     fn render_header(&mut self, title: String, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let work = self.render_work_menu(p, cx);
         let switch = (!self.switch_in_title_bar).then(|| self.render_thread_switch(p, cx));
@@ -2463,12 +2481,12 @@ impl ChatView {
             .font_weight(FontWeight::MEDIUM)
             .when(self.switch_in_title_bar, |d| d.pl_2())
             .child(title);
-        let (beside, below, destination) = match crate::layout::Layout::of(cx).is_phone() {
+        let (leading, trailing, below) = match crate::layout::Layout::of(cx).is_phone() {
             true => {
                 let below = h_flex().gap_3().items_center().justify_between().child(title).children(destination);
-                (None, Some(below), None)
+                (self.title.clone().map(ChatTitle::render), switch, Some(below))
             }
-            false => (Some(title), None, destination),
+            false => (Some(h_flex().min_w_0().gap_3().items_center().children(switch).child(title)), destination, None),
         };
         let store = self.store.read(cx);
         let trouble = match (&store.conn, store.remote()) {
@@ -2505,19 +2523,19 @@ impl ChatView {
             .justify_between()
             .child(
                 h_flex()
+                    .flex_1()
                     .min_w_0()
                     .gap_3()
                     .items_center()
                     .children(start)
-                    .children(switch)
-                    .children(beside),
+                    .children(leading),
             )
             .child(
                 h_flex()
                     .flex_none()
                     .gap_3()
                     .items_center()
-                    .children(destination)
+                    .children(trailing)
                     // Only while the host isn't reached: connected goes without saying.
                     .when(!p.phone, |d| d.children(connection.take()))
                     .children(work),

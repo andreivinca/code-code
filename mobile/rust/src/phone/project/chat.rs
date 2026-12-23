@@ -80,7 +80,7 @@ impl ProjectScreen {
             Some(project) => (project.name.clone(), None),
             None => (self.machine.read(cx).name().to_owned(), Some(IconName::Crown)),
         };
-        view.update(cx, |view, _| view.set_list_title(title, icon));
+        view.update(cx, |view, _| view.set_title(title, icon));
         store.update(cx, |store, _| store.set_active_threads(Rc::new(KeptActiveThreads::new(self.chats.clone(), self.key.clone()))));
         if let Some(project) = &self.project {
             store.update(cx, |store, cx| store.set_host_actions(HostActions { pages: true, ..HostActions::default() }, cx));

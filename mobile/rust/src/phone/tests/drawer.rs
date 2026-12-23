@@ -292,6 +292,17 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
     cx.update_window(fixture.window, |_, window, _| {
         assert!(window.find(row(&drafts[1])).bounds().top() < window.find(row(&drafts[0])).bounds().top());
     }).unwrap();
+
+    let title = |cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("chat-title").and_then(|title| title.label().map(str::to_owned))
+        }).unwrap()
+    };
+    assert_eq!(title(cx).as_deref(), Some(PROJECT));
+    fixture.tap(row(&drafts[1]), cx);
+    fixture.settle(cx);
+    assert_eq!(title(cx).as_deref(), Some("Scripted"), "a Lead's thread is under the name of its machine");
 }
 
 #[gpui_kit::test]

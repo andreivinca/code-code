@@ -22,6 +22,11 @@ fn the_empty_artifacts_menu_omits_project_tools(cx: &mut TestAppContext) {
             assert!(artifacts.size.height >= code_code_touch_kit::TOUCH_TARGET);
             assert_eq!(artifacts.center().y, new_thread.center().y);
             assert!(artifacts.left() > new_thread.right() && artifacts.right() <= px(width));
+            assert!(artifacts.left() - new_thread.right() < px(20.), "the thread controls stand at the right end");
+            let title = window.find("chat-title");
+            assert_eq!(title.label(), Some(PROJECT));
+            assert!(title.bounds().left() >= window.find("chat-back").bounds().right());
+            assert!(title.bounds().size.width > px(0.) && title.bounds().right() < window.find("active-threads").bounds().left());
             for old in ["chat-explorer", "chat-changes", "chat-run", "page-chat"] {
                 assert!(window.try_find(old).is_none());
             }
