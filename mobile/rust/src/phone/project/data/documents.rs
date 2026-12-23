@@ -403,8 +403,8 @@ impl DocumentsView {
             .children(doing.map(|doing| ui::detail(doing, p.muted_foreground).id("document-doing").test_support()))
     }
 
-    /// The document shown, or what to do while there is none.
-    fn body(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// The document shown, or that there is none.
+    fn body(&self, p: &Palette) -> AnyElement {
         match self.current() {
             Some(Opened::Query(query)) => return query.clone().into_any_element(),
             Some(Opened::View(view)) => return view.clone().into_any_element(),
@@ -413,11 +413,7 @@ impl DocumentsView {
         if self.listing.is_some() {
             return ui::page().child(ui::note("Loading…", p.muted_foreground, p)).into_any_element();
         }
-        let empty = self.seen.is_some().then(|| {
-            let new = ui::action("first-query", "New query", true, p).icon(IconName::Plus);
-            let new = new.on_click(cx.listener(|this, _, window, cx| this.open_query(String::new(), window, cx)));
-            v_flex().gap_3().child(ui::note("No query is open.", p.muted_foreground, p)).child(ui::actions().child(new))
-        });
+        let empty = self.seen.is_some().then(|| ui::note("No query is open.", p.muted_foreground, p).id("no-documents").test_support());
         ui::page().children(empty).into_any_element()
     }
 }
@@ -444,7 +440,7 @@ impl Render for DocumentsView {
             .child(self.header(&p, cx))
             .child(self.title(&p, cx))
             .children(error)
-            .child(div().flex_1().min_h_0().child(self.body(&p, cx)))
+            .child(div().flex_1().min_h_0().child(self.body(&p)))
     }
 }
 

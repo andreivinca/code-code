@@ -57,7 +57,8 @@ fn wait_for_rows(fixture: &Fixture, cx: &mut TestAppContext) {
 /// Open the first query and type `text` in it.
 fn write_query(fixture: &Fixture, text: &str, cx: &mut TestAppContext) {
     fixture.tap(destination("query"), cx);
-    fixture.tap("first-query", cx);
+    fixture.wait("no-documents", false, cx);
+    fixture.tap("new-query", cx);
     fixture.tap("query-text", cx);
     fixture.type_text(text, cx);
 }
@@ -309,7 +310,7 @@ fn a_query_that_fails_shows_why_first(cx: &mut TestAppContext) {
     fixture.tap("run-query", cx);
     fixture.wait(("result-tab", 0_usize), false, cx);
     assert!(!fixture.shows(&("result-tab", 1_usize).into(), cx));
-    assert!(fixture.shows(&"view-status".into(), cx), "it doesn't say why");
+    fixture.wait("view-status", false, cx);
 }
 
 #[gpui_kit::test]
