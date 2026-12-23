@@ -135,6 +135,12 @@ impl ProjectThreads {
         self.of_chat(&self.kept_lead(machine, &home), &ChatScope::Lead, self.shown_by_lead(machine, cx), set, cx)
     }
 
+    /// How the active threads of the Lead of `machine` stand, as the one that tells the most
+    /// does; `None` when none has anything to tell.
+    pub(in crate::shell) fn lead_state(&self, machine: &Option<String>, cx: &App) -> Option<DotState> {
+        DotState::most_telling(self.of_lead(machine, ThreadSet::Active, cx).into_iter().map(|dot| dot.state))
+    }
+
     /// The threads of `set` of the chat `kept`, which lists those of `scope` and shows
     /// `shown`.
     fn of_chat(&self, kept: &KeptChat, scope: &ChatScope, shown: Option<ThreadId>, set: ThreadSet, cx: &App) -> Vec<ActiveDot> {

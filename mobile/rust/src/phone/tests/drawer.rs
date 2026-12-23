@@ -479,6 +479,30 @@ fn a_lead_opens_on_its_active_thread_used_last_or_on_its_list(cx: &mut TestAppCo
     assert_eq!(shown(cx), None);
 }
 
+/// The crown of a machine tells how its Lead's threads stand, not its projects'.
+#[gpui_kit::test]
+fn the_crown_tells_what_the_lead_s_threads_ask(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let host = fixture.machine.host();
+    let labelled = |label: &str, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find_by_label(label).is_some_and(|found| found.path().last() == Some(&fixture.of_machine("lead-of-{id}").into()))
+        }).unwrap()
+    };
+    let mut project = fixture.runtime.block_on(Watcher::of(host));
+    fixture.runtime.block_on(project.until(|model| open_request(model).is_some()));
+    fixture.wait("request-dismiss", false, cx);
+    fixture.tap("request-dismiss", cx);
+    assert!(labelled("Lead", cx), "a project's question shows on the crown");
+
+    let home = fixture.machine.home().to_string_lossy().into_owned();
+    let lead = fixture.runtime.block_on(host.draft_thread(home, None, "Plan")).unwrap();
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    fixture.runtime.block_on(desktop.request(loft_protocol::Request::SendMessage { thread_id: lead, text: "Plan it".into(), attachments: Vec::new() })).unwrap();
+    until("the Lead's question", cx, |cx| labelled("Lead, Approve", cx));
+}
+
 /// The drawer's row of the active `thread` of `machine`.
 fn active_row(machine: &str, thread: &ThreadId) -> ElementId {
     ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{machine}/{thread}").into())

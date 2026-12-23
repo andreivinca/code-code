@@ -1245,16 +1245,20 @@ fn now_ms() -> i64 {
 /// A small pulsing accent dot for live work indicators.
 pub(crate) fn pulsing_dot(size: f32, p: &Palette) -> AnyElement {
     let accent = p.accent;
-    crate::spinner::looping(std::time::Duration::from_millis(1500), move |at| {
+    pulsing(move |opacity| {
         div()
             .flex_none()
             .size(px(size))
             .rounded_full()
             .bg(accent)
-            .opacity(gpui_kit::pulsating_between(0.35, 1.0)(at))
+            .opacity(opacity)
             .into_any_element()
     })
-    .into_any_element()
+}
+
+/// What `draw` makes for an opacity, which goes up and down while an agent works.
+pub(crate) fn pulsing(draw: impl FnOnce(f32) -> AnyElement + 'static) -> AnyElement {
+    crate::spinner::looping(std::time::Duration::from_millis(1500), move |at| draw(gpui_kit::pulsating_between(0.35, 1.0)(at))).into_any_element()
 }
 
 /// The header over a turn's work: live while it runs, a fold once done.

@@ -88,7 +88,9 @@ Open a nested folder separately to use its own Makefile.
   shows on a machine gone offline. **+** (on the heading for the Lead's machine, on its row
   for another) opens a project there; the crown on a machine's row shows its Lead, and the
   list then starts at that machine, showing its first project unless one of its projects
-  shows already. A right click on the row of a machine added here edits or removes it. While agents
+  shows already. The crown is golden, and filled as the dot of that Lead's thread that tells
+  the most: a question for you first, then an agent at work, which pulses, an error, and what
+  is unread. A right click on the row of a machine added here edits or removes it. While agents
   are at work, a bot beside the panel's heading counts them.
 - **Chat panel** (right of the Projects panel): the chat with coding agents of the project
   shown. It follows the project: switching projects switches chats, and coming back finds

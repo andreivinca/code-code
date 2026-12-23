@@ -10,7 +10,7 @@ pub(crate) const GHOST_HOVER_OPACITY: f32 = 0.3;
 const GHOST_ACTIVE_OPACITY: f32 = 0.4;
 
 /// The gold of a Lead's threads, darker on a light theme so its text can be read.
-const LEAD_ON_DARK: u32 = 0xF2C230;
+const LEAD_ON_DARK: u32 = 0xD1B464;
 const LEAD_ON_LIGHT: u32 = 0x8F6400;
 
 /// The look of a borderless button that only shows a fill while hovered: the accent,

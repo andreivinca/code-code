@@ -3,6 +3,8 @@
 
 use std::rc::Rc;
 
+use agent_chat_ui::active::{DotState, lead_crown};
+use agent_chat_ui::theme::Palette;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -25,6 +27,10 @@ use crate::ui::{buttons, sliding};
 
 /// The height of a machine's row.
 const MACHINE_HEIGHT: Pixels = px(34.);
+
+/// The size of the crown on a machine's row: it fills more of its box than the + beside it,
+/// and looks a little bigger than that one.
+const CROWN_SIZE: Pixels = px(14.);
 
 /// A machine added, here or by a machine added, as the panel shows it.
 pub(super) struct Machine {
@@ -222,7 +228,7 @@ impl<'a> Tree<'a> {
             .hover(|row| row.bg(theme.sidebar.blend(hover)))
             .child(label)
             .children(reconnect)
-            .children((self.lead != Some(name.as_str())).then(|| lead_button(SharedString::from(format!("lead-of-{name}")), Some(name.clone()), self.shell, cx)))
+            .children((self.lead != Some(name.as_str())).then(|| self.lead_button(&name, cx)))
             .child(open_button(SharedString::from(format!("open-on-{name}")), Some(name.clone()), &[], self.shell, cx))
             .map(|row| match removable {
                 Some((name, label)) => row
@@ -240,6 +246,20 @@ impl<'a> Tree<'a> {
                 None => row.into_any_element(),
             })
     }
+
+    /// The button that shows the Lead of `machine`: a golden crown, filled as the dot of the
+    /// Lead's thread that tells the most.
+    fn lead_button(&self, machine: &str, cx: &App) -> impl IntoElement {
+        let (id, machine, shell) = (SharedString::from(format!("lead-of-{machine}")), Some(machine.to_string()), self.shell.clone());
+        let state = self.threads.read(cx).lead_state(&machine, cx);
+        let tooltip = match state.and_then(DotState::word) {
+            Some(word) => format!("Show Lead · {word}"),
+            None => "Show Lead".to_owned(),
+        };
+        buttons::drawn_button(id, lead_crown(state, CROWN_SIZE, &Palette::of(cx)), tooltip, cx).on_click(move |_, window, cx| {
+            let _ = shell.update(cx, |s, cx| s.show_lead(machine.as_deref(), window, cx));
+        })
+    }
 }
 
 /// The rows of a machine's `level`, under the machine's row: further in, with a line
@@ -256,12 +276,4 @@ fn connection_state(connection: &Connection) -> &'static str {
         Connection::Online => "Online",
         Connection::Offline(_) => "Offline",
     }
-}
-
-/// The button that shows the Lead of `machine` (`None` for this one).
-fn lead_button(id: impl Into<ElementId>, machine: Option<String>, shell: &WeakEntity<Shell>, cx: &App) -> impl IntoElement {
-    let shell = shell.clone();
-    buttons::icon_button(id, AssetIcon::Crown, "Show Lead", cx).on_click(move |_, window, cx| {
-        let _ = shell.update(cx, |s, cx| s.show_lead(machine.as_deref(), window, cx));
-    })
 }

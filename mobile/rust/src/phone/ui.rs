@@ -17,7 +17,7 @@ use crate::phone::colors::Palette;
 pub(super) use code_code_touch_kit::icon_segments;
 pub(super) use self::data::item_icon;
 pub(super) use self::forms::{action, actions, card, choice, code, field, group_label, main_button, switch_field};
-pub(super) use self::navigation::{app_bar, back, colored_button, header, header_button, header_row, icon_action, round_button};
+pub(super) use self::navigation::{app_bar, back, colored_button, header, header_button, header_row, drawn_action, icon_action, round_button};
 pub(super) use self::project::{disclosure, folder_icon, tile, tree, tree_row};
 
 /// Sabra2's spacing scale (its `SabraSpacing`): every padding and gap of the

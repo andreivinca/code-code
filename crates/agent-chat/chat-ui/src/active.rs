@@ -8,9 +8,12 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::{AnyElement, Context, Hsla, IntoElement as _, ParentElement as _, Pixels, Styled as _, div, px};
 use loft_protocol::{IDLE_CLOSE_MS, Project, Thread, ThreadActivity, ThreadId, ThreadStatus};
 
+use crate::assets::CROWN_FILLING;
 use crate::chat::threads::row_title;
 use crate::project_threads::ChatScope;
 use crate::store::AppStore;
@@ -71,6 +74,20 @@ impl DotState {
             _ if self.unread() => Some("unread"),
             _ => None,
         }
+    }
+
+    /// The one of `states` that tells the most, for a place with room for one: a question
+    /// for the user, then an agent at work, an error, and what is unread; `None` when none
+    /// has anything to tell.
+    pub fn most_telling(states: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let rank = |state: &Self| match state.status {
+            ThreadStatus::WaitingApproval => 4,
+            ThreadStatus::Running => 3,
+            ThreadStatus::Error => 2,
+            _ if state.unread() => 1,
+            _ => 0,
+        };
+        states.into_iter().filter(|state| rank(state) > 0).max_by_key(rank)
     }
 }
 
@@ -226,14 +243,31 @@ pub fn dot(state: DotState, p: &Palette) -> AnyElement {
 
 /// The status of `state` as a filled dot of `size`; `None` when there is none to tell.
 fn filled_dot(state: DotState, size: f32, p: &Palette) -> Option<AnyElement> {
+    in_status_color(state, p, move |color| div().flex_none().size(px(size)).rounded_full().bg(color).into_any_element())
+}
+
+/// What `draw` makes in the color that tells the status of `state`, pulsing while its agent
+/// works; `None` when there is nothing to tell.
+fn in_status_color(state: DotState, p: &Palette, draw: impl FnOnce(Hsla) -> AnyElement + 'static) -> Option<AnyElement> {
     let color = match state.status {
         ThreadStatus::WaitingApproval => p.warning,
-        ThreadStatus::Running => return Some(crate::items::pulsing_dot(size, p)),
+        ThreadStatus::Running => p.accent,
         ThreadStatus::Error => p.danger,
         _ if state.unread() => p.info,
         _ => return None,
     };
-    Some(div().flex_none().size(px(size)).rounded_full().bg(color).into_any_element())
+    Some(match state.status {
+        ThreadStatus::Running => crate::items::pulsing(move |opacity| draw(color.opacity(opacity))),
+        _ => draw(color),
+    })
+}
+
+/// The crown of a Lead, of `size`: golden, and filled as the dot of `state`, the one of its
+/// threads that tells the most.
+pub fn lead_crown(state: Option<DotState>, size: Pixels, p: &Palette) -> AnyElement {
+    let layer = move |icon: Icon, color| icon.absolute().top_0().left_0().with_size(size).text_color(color);
+    let filling = state.and_then(|state| in_status_color(state, p, move |color| layer(Icon::empty().path(CROWN_FILLING), color).into_any_element()));
+    div().relative().flex_none().size(size).children(filling).child(layer(Icon::new(IconName::Crown), p.lead)).into_any_element()
 }
 
 /// A close asked of the host, until it comes back as a change of the thread. The host
@@ -559,6 +593,20 @@ mod tests {
             assert_eq!(chat.state.word(), word);
             assert!(!chat.state.unread());
             assert!(!chat.state.can_close_as_idle());
+        }
+    }
+
+    #[test]
+    fn a_question_tells_more_than_work_an_error_and_what_is_unread() {
+        let idle = DotState { shown: false, status: ThreadStatus::Idle, lead: true, unread: false };
+        let unread = DotState { unread: true, ..idle };
+        let [error, working, waiting] = [ThreadStatus::Error, ThreadStatus::Running, ThreadStatus::WaitingApproval].map(|status| DotState { status, ..idle });
+        let mut states = vec![idle];
+        assert_eq!(DotState::most_telling(states.clone()), None);
+        for more in [unread, error, working, waiting] {
+            states.insert(0, more);
+            assert_eq!(DotState::most_telling(states.clone()), Some(more));
+            assert_eq!(DotState::most_telling(states.iter().rev().copied()), Some(more));
         }
     }
 

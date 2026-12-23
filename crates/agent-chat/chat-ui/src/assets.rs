@@ -330,10 +330,18 @@ fn brand_svg(path: &str) -> Option<&'static [u8]> {
     })
 }
 
+/// Lucide's crown, drawn without the line under it: a Lead's, wherever it shows.
+const CROWN: &str = "icons/crown.svg";
+
+/// What is inside the line of [`CROWN`].
+pub(crate) const CROWN_FILLING: &str = "icons/crown-fill.svg";
+
 /// Drawings of our own that aren't Lucide's.
 fn own_svg(path: &str) -> Option<&'static [u8]> {
     Some(match path {
         crate::spinner::SPOKES => include_bytes!("../assets/spinner/spokes.svg"),
+        CROWN => include_bytes!("../assets/icons/crown.svg"),
+        CROWN_FILLING => include_bytes!("../assets/icons/crown-fill.svg"),
         _ => return None,
     })
 }
@@ -347,6 +355,13 @@ mod tests {
     fn the_spinner_is_bundled() {
         let found = Assets.load(crate::spinner::SPOKES).ok().flatten();
         assert!(found.is_some_and(|svg| svg.starts_with(b"<svg")));
+    }
+
+    #[test]
+    fn a_lead_s_crown_is_our_drawing() {
+        assert_eq!(IconName::Crown.path().as_ref(), CROWN);
+        assert_eq!(Assets.load(CROWN).unwrap().as_deref(), Some(include_bytes!("../assets/icons/crown.svg").as_slice()));
+        assert!(Assets.load(CROWN_FILLING).unwrap().is_some());
     }
 
     #[test]

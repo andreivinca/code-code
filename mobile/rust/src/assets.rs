@@ -10,7 +10,7 @@ use code_code_core::plugin::icons::{self, KindLook};
 use gpui_kit::assets::icon_assets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(PhoneIcons, [Crown, Image, ListOrdered, ListPlus, Share2, SquareFunction, Workflow]);
+icon_assets!(PhoneIcons, [Image, ListOrdered, ListPlus, Share2, SquareFunction, Workflow]);
 
 /// How the kinds of project are drawn, as the machines connected said: the phone has
 /// none of the plugins.

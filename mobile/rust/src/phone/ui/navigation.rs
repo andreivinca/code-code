@@ -4,7 +4,7 @@ use code_code_touch_kit::{TOUCH_TARGET, with_rem_size};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{StyledExt as _, h_flex};
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px};
-use gpui_kit_material::components::{ButtonSize, IconButton, MaterialTooltip, TOP_APP_BAR_HEIGHT, TopAppBar, TopAppBarVariant};
+use gpui_kit_material::components::{ButtonSize, ButtonVariant, IconButton, MaterialButton, MaterialTooltip, TOP_APP_BAR_HEIGHT, TopAppBar, TopAppBarVariant};
 use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_kit_material::tokens::typography::BASE_PX;
 
@@ -50,6 +50,29 @@ pub(in crate::phone) fn icon_action(
 ) -> MaterialTooltip {
     let id = id.into();
     let button = round_button(id.clone(), icon, label, p.elevated).button_size(ButtonSize::ExtraSmall).size(TOUCH_TARGET).on_click(on_click);
+    MaterialTooltip::plain((id, "tip"), label).trigger(button)
+}
+
+/// An [`icon_action`] showing `drawing` in place of an icon of one color.
+pub(in crate::phone) fn drawn_action(
+    id: impl Into<ElementId>,
+    drawing: AnyElement,
+    label: impl Into<SharedString>,
+    p: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> MaterialTooltip {
+    let (id, label) = (id.into(), label.into());
+    let button = MaterialButton::new(id.clone())
+        .variant(ButtonVariant::Text)
+        .accessibility_label(label.clone())
+        .flex_none()
+        .size(TOUCH_TARGET)
+        .min_w(TOUCH_TARGET)
+        .p_0()
+        .rounded_full()
+        .bg(p.elevated)
+        .child(drawing)
+        .on_click(on_click);
     MaterialTooltip::plain((id, "tip"), label).trigger(button)
 }
 

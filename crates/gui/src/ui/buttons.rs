@@ -22,6 +22,11 @@ pub fn label_button(id: &'static str, label: &'static str, tooltip: impl Into<Sh
     ghost_button(Button::new(id), cx).label(label).small().w(BUTTON_SIZE).h(BUTTON_SIZE).tooltip(tooltip)
 }
 
+/// An [`icon_button`] showing `drawing` in place of an icon of one color.
+pub fn drawn_button(id: impl Into<ElementId>, drawing: AnyElement, tooltip: impl Into<SharedString>, cx: &App) -> Button {
+    ghost_button(Button::new(id), cx).child(drawing).small().w(BUTTON_SIZE).h(BUTTON_SIZE).tooltip(tooltip)
+}
+
 /// An [`icon_button`] of a switcher (List / Tree): the one switched `on` shows an accent fill.
 pub fn switch_button(id: &'static str, icon: impl Into<Icon>, tooltip: impl Into<SharedString>, on: bool, cx: &App) -> Button {
     let button = icon_button(id, icon, tooltip, cx).selected(on);

@@ -391,6 +391,16 @@ fn with_the_chat_hidden_a_dot_in_the_title_bar_switches_the_ide(cx: &mut TestApp
     fixture.until_both_show(&second, &fixture.app, cx);
 }
 
+/// Ask the host for `request`, as another window does.
+fn ask_host(fixture: &Fixture, request: loft_protocol::Request) {
+    chat_runtime::handle().block_on(async {
+        let (ours, theirs) = tokio::io::duplex(BUFFER);
+        fixture.host.serve(theirs);
+        let (client, _events) = Client::connect_over(Box::new(ours), ClientKind::LocalUi, "test", &[]).await.unwrap();
+        client.request(request).await.unwrap();
+    });
+}
+
 /// Start a thread of this machine's Lead that is active, as another window does: its id.
 fn lead_thread(fixture: &Fixture, draft: &str) -> ThreadId {
     let home = fixture.ide.read().lead_dir(None).unwrap().to_string_lossy().into_owned();
@@ -468,4 +478,24 @@ fn closing_the_last_thread_of_the_projects_hides_chat_while_a_lead_has_one(cx: &
     fixture.wait(format!("active-{lead}"), false, cx);
     fixture.click(format!("close-active-{last}"), cx);
     fixture.until("Chat hides", cx, |this, cx| this.shows_files_only(&this.app, cx));
+}
+
+/// The crown of a machine's Lead tells of its own threads, not of the projects'.
+#[gpui_kit::test]
+fn a_lead_tells_how_its_own_threads_stand(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let told = |this: &Fixture, cx: &App| this.shell.read(cx).threads.read(cx).lead_state(&None, cx).and_then(|state| state.word());
+    let working = |this: &Fixture, cx: &App| this.shell.read(cx).threads.read(cx).working(cx);
+    let project = fixture.new_thread(cx);
+    fixture.until_both_show(&project, &fixture.app, cx);
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    cx.update(|cx| store.update(cx, |store, cx| store.send_message(project.clone(), "Wait for interrupt".into(), Vec::new(), cx)));
+    fixture.until("the project's agent working", cx, |this, cx| working(this, cx) == 1);
+    assert_eq!(cx.update(|cx| told(&fixture, cx)), None);
+
+    let lead = lead_thread(&fixture, "Plan the work");
+    ask_host(&fixture, loft_protocol::Request::SendMessage { thread_id: lead.clone(), text: "Wait for interrupt".into(), attachments: Vec::new() });
+    fixture.until("the Lead's agent working", cx, |this, cx| told(this, cx) == Some("working"));
+    ask_host(&fixture, loft_protocol::Request::Interrupt { thread_id: lead });
+    fixture.until("the Lead's answer unread", cx, |this, cx| told(this, cx) == Some("unread"));
 }

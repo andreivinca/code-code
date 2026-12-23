@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use agent_chat_ui::active::{DotState, dot as thread_dot, shown_dots};
+use agent_chat_ui::active::{DotState, dot as thread_dot, lead_crown, shown_dots};
 use agent_chat_ui::chat::drawer_button;
 use code_code_core::machine_name::{is_within, joined, reached_through};
 use code_code_core::plugin::remote::RemoteProjectInfo;
@@ -25,7 +25,6 @@ use gpui_kit::{
     Window, div, px, relative,
 };
 use gpui_kit_material::components::{MaterialButton, Ripple, TileScale};
-use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_material_symbols::Symbol;
 use loft_protocol::ThreadId;
 
@@ -39,6 +38,10 @@ use crate::machine::{Connection, Machine};
 
 /// The height of a machine's band: a row of Sabra2's grouped lists.
 const BAND_HEIGHT: f32 = 60.;
+
+/// The size of the crown on a machine's band: it fills more of its box than the + beside
+/// it, and looks a little bigger than that one.
+const CROWN_SIZE: Pixels = px(16.);
 
 /// The space before a machine's icon on its band.
 const BAND_INSET: Pixels = px(16.);
@@ -249,6 +252,24 @@ impl HomeScreen {
         rows
     }
 
+    /// The button to the Lead of machine `id`, in its home folder `home`: a golden crown,
+    /// filled as the dot of the Lead's thread that tells the most.
+    fn lead_button(&self, id: &str, home: String, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let threads = self.agents.read(cx).active(&ChatKey::lead(id, home.clone()), cx);
+        let state = DotState::most_telling(threads.iter().map(|thread| thread.state));
+        let label = match state.and_then(DotState::word) {
+            Some(word) => format!("Lead, {word}"),
+            None => "Lead".to_owned(),
+        };
+        let crown = lead_crown(state, CROWN_SIZE, &agent_chat_ui::theme::Palette::of(cx));
+        let machine = id.to_owned();
+        let button = ui::drawn_action(SharedString::from(format!("lead-of-{id}")), crown, label, p, cx.listener(move |screen, _, _, cx| {
+            cx.stop_propagation();
+            screen.open_lead(&machine, home.clone(), cx);
+        }));
+        button.into_any_element()
+    }
+
     /// The button that opens a project on machine `id`.
     fn open_button(&self, id: &str, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let machine = id.to_owned();
@@ -283,13 +304,7 @@ impl HomeScreen {
         } else {
             p.muted_foreground
         };
-        let lead = connection.and_then(Connection::lead_home).map(|home| {
-            let machine = id.clone();
-            ui::icon_action(SharedString::from(format!("lead-of-{id}")), MaterialIcon::new(IconName::Crown.path()), "Lead", p, cx.listener(move |screen, _, _, cx| {
-                cx.stop_propagation();
-                screen.open_lead(&machine, home.clone(), cx);
-            }))
-        });
+        let lead = connection.and_then(Connection::lead_home).map(|home| self.lead_button(&id, home, p, cx));
         let open = online.then(|| self.open_button(&id, p, cx));
         let tapped = id.clone();
         let unmet = connection.is_none();

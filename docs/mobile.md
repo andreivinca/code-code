@@ -357,7 +357,9 @@ Projects    [● ●] +       Add remote machine      api · Work PC
   open; tapping the band hides and shows them. The header's + adds
   a machine on a form of grouped fields, and the dots beside it open the drawer of the
   active threads. The list keeps its place while other screens are above it. A machine's
-  Lead opens on its active thread used last, or on its list of threads when none is active. Back from
+  Lead opens on its active thread used last, or on its list of threads when none is active.
+  The Lead button's crown is golden, and filled as the dot of its thread that tells the most: a
+  question for you first, then an agent at work, which pulses, an error, and what is unread. Back from
   a machine's Lead shows the list of that machine alone, as the desktop's panel follows
   the Lead: its name and a way back in the header, with the + that opens a project there.
   Another Back returns to all the machines. Connect to every machine, restore
