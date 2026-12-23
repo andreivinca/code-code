@@ -390,3 +390,82 @@ fn with_the_chat_hidden_a_dot_in_the_title_bar_switches_the_ide(cx: &mut TestApp
     fixture.click(format!("active-{second}"), cx);
     fixture.until_both_show(&second, &fixture.app, cx);
 }
+
+/// Start a thread of this machine's Lead that is active, as another window does: its id.
+fn lead_thread(fixture: &Fixture, draft: &str) -> ThreadId {
+    let home = fixture.ide.read().lead_dir(None).unwrap().to_string_lossy().into_owned();
+    chat_runtime::handle().block_on(async {
+        let (ours, theirs) = tokio::io::duplex(BUFFER);
+        fixture.host.serve(theirs);
+        let (client, _events) = Client::connect_over(Box::new(ours), ClientKind::LocalUi, "test", &[]).await.unwrap();
+        let harness = HarnessId(code_code_chat::threads::DEFAULT_AGENT.into());
+        let thread_id = agent_chat_connect::start_lead_thread(&client, home, harness).await.unwrap().id;
+        client.request(loft_protocol::Request::SetDraft { thread_id: thread_id.clone(), text: draft.into() }).await.unwrap();
+        client.request(loft_protocol::Request::SetThreadActive { thread_id: thread_id.clone(), activity: loft_protocol::ThreadActivity::Open }).await.unwrap();
+        thread_id
+    })
+}
+
+fn shown_by_lead(fixture: &Fixture, cx: &App) -> Option<ThreadId> {
+    fixture.shell.read(cx).lead.read(cx).chats.get(&None).and_then(|chat| chat.shown_thread(cx))
+}
+
+#[gpui_kit::test]
+fn ctrl_tab_goes_to_a_lead_s_golden_thread_and_back(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    use gpui_kit::test::TestEventExt as _;
+
+    let fixture = Fixture::start(cx);
+    let project = fixture.new_thread(cx);
+    fixture.until_both_show(&project, &fixture.app, cx);
+    fixture.send(&project, cx);
+    let lead = lead_thread(&fixture, "Plan the release");
+    fixture.until("the Lead's thread is listed", cx, |this, cx| {
+        this.shell.read(cx).threads.read(cx).rows(agent_chat_ui::active::ThreadSet::Active, cx).iter().any(|row| row.dot.id == lead)
+    });
+
+    fixture.show_active_threads(cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let gold = agent_chat_ui::theme::Palette::of(cx).lead;
+        let golden = |id: &ThreadId| {
+            let row = window.find(format!("active-{id}")).bounds().scale(window.scale_factor());
+            window.painted_quads().iter().any(|q| row.contains(&q.bounds.center()) && q.border_color == gold && q.border_widths.left.0 > 0.)
+        };
+        assert!(golden(&lead) && !golden(&project));
+        window.press("escape", cx);
+    }).unwrap();
+
+    let tab = |cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.change_modifiers(Modifiers::control(), cx);
+            window.key_down("tab", false, cx);
+            window.key_up("tab", cx);
+            window.change_modifiers(Modifiers::default(), cx);
+        }).unwrap();
+    };
+    tab(cx);
+    fixture.until("the Lead panel shows its thread", cx, |this, cx| shown_by_lead(this, cx).as_ref() == Some(&lead) && this.ide.read().window().lead_panel_visible());
+    fixture.until_both_show(&project, &fixture.app, cx);
+    let current = |cx: &mut TestAppContext| cx.update(|cx| fixture.shell.read(cx).threads.read(cx).current(cx)).map(|(_, thread)| thread);
+    assert_eq!(current(cx), Some(lead.clone()));
+
+    tab(cx);
+    fixture.until_both_show(&project, &fixture.app, cx);
+    assert_eq!(current(cx), Some(project), "Ctrl+Tab goes back to the thread it left");
+
+    fixture.show_active_threads(cx);
+    fixture.click(format!("close-active-{lead}"), cx);
+    fixture.until("the Lead's thread closes", cx, |this, _| this.thread(&lead).active_at_ms == Some(0));
+}
+
+#[gpui_kit::test]
+fn closing_the_last_thread_of_the_projects_hides_chat_while_a_lead_has_one(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let last = cx.update(|cx| fixture.chat_thread(&fixture.app, cx).unwrap());
+    let lead = lead_thread(&fixture, "Plan the release");
+    fixture.show_active_threads(cx);
+    fixture.wait(format!("active-{lead}"), false, cx);
+    fixture.click(format!("close-active-{last}"), cx);
+    fixture.until("Chat hides", cx, |this, cx| this.shows_files_only(&this.app, cx));
+}

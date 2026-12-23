@@ -199,7 +199,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `forms/` | The dialog that asks for a form's values (`dialog.rs`), for a project made from one (`project_forms.rs`) and for where a person's new thread works (`thread_forms.rs`). |
 | `chats/chat_panel.rs`, `chats/lead_panel.rs` | The Chat panel, right of the Projects panel, with the chat of the project shown; the Lead panel, left of it, with the Lead's chat of the machine chosen last. |
 | `chats/agent_chat.rs`, `chats/kept.rs` | A chat both panels show, agent-chat's view of one folder on one machine, and what the engine remembers of it. |
-| `chats/agent_watch.rs`, `chats/project_threads.rs` | The threads of every project listed, as the hosts of their machines report them: the title bar's switch, Ctrl+Tab and the dots of the Projects panel. |
+| `chats/agent_watch.rs`, `chats/project_threads.rs` | The threads of every project listed and of their machines' Leads, as the hosts of the machines report them: the title bar's switch, Ctrl+Tab and, a project's, the dots of the Projects panel. |
 | `chats/selection.rs` | Showing the workspace of the thread a project's chat shows, resolved off the window's turn, the answer dropped when another selection came since, with a notice while it opens or when it cannot. |
 | `chats/actions.rs`, `chats/branches.rs`, `chats/project_picker.rs` | What a chat asks the window to do for a thread, carried out in the workspace that thread works in; switching the branch a thread works on; choosing the project of a draft. |
 | `tests.rs`, `tests/` | The window clicked through on GPUI's test platform, with a host inside the test. |

@@ -190,7 +190,8 @@ impl Fixture {
     }
 
     /// The window with the projects `app` (a Git repository, shown) and `notes` (a
-    /// folder), and the chat of `app` showing.
+    /// folder), and the chat of `app` showing; the Lead panel is hidden, as it starts a
+    /// thread of its own once drawn.
     fn start(cx: &mut TestAppContext) -> Self {
         Self::with_plugins(Plugins::new(Vec::new(), Vec::new()), cx)
     }
@@ -216,6 +217,7 @@ impl Fixture {
         cx.update(|cx| crate::init(Vec::new(), cx));
         let ide = Self::engine(&host, AppState::first(), plugins);
         ide.update(|ide| ide.add_project(notes.clone())).unwrap();
+        ide.update(|ide| ide.change_window(|window| window.set_lead_panel_visible(false)));
         let (window, shell) = Self::open_window(&ide, Some(app.clone()), cx);
         let this = Self { _home: home, host, cwds, ide, window, shell, app, notes };
         let active = this.ide.read().active();

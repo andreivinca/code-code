@@ -26,7 +26,7 @@ use loft_protocol::ThreadId;
 
 pub use chat_panel::ChatPanel;
 pub use lead_panel::LeadPanel;
-pub use project_threads::ProjectThreads;
+pub use project_threads::{ProjectThreads, ThreadOwner};
 
 pub(super) use lead_panel::ShownLead;
 

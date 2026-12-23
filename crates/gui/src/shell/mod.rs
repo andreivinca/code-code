@@ -32,7 +32,7 @@ use code_code_core::runtime::Model;
 use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
-pub use chats::{ChatPanel, LeadPanel, ProjectThreads};
+pub use chats::{ChatPanel, LeadPanel, ProjectThreads, ThreadOwner};
 pub use column::ColumnPanel;
 pub use machines::RemoteCommand;
 pub use project_keys::bind_keys;
@@ -106,7 +106,7 @@ impl Shell {
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), state.clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener.clone(), state.clone()));
-        let threads = cx.new(|_| ProjectThreads::new(weak.clone(), ide.clone(), chat.clone(), opener));
+        let threads = cx.new(|_| ProjectThreads::new(weak.clone(), ide.clone(), chat.clone(), lead.clone(), opener));
         let projects = cx.new(|cx| ProjectsPanel::new(weak, ide.clone(), threads.clone(), state, remote_commands.clone(), window, cx));
         let mut this = Self { ide, projects, lead, chat, threads, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, flows: flows::Flows::default(), notice: None };
         this.listen(window, cx);

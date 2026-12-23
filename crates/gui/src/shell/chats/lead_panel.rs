@@ -34,7 +34,7 @@ pub struct LeadPanel {
     shown: ShownLead,
     /// The chat of each machine whose Lead showed since the window opened, by its
     /// name (`None` for this one), kept with its thread and what is typed in it.
-    chats: HashMap<Option<String>, AgentChat>,
+    pub(in crate::shell) chats: HashMap<Option<String>, AgentChat>,
     state: SharedState,
     width: Pixels,
 }

@@ -98,7 +98,9 @@ Open a nested folder separately to use its own Makefile.
   is selected, it starts a new one automatically. The header shows the thread title
   and where it works (the project folder or its own worktree).
   The dots in the title bar cover all open projects, even when the Projects panel is hidden
-  or filtered. The selected thread comes first, followed by the others in order of most recent activity.
+  or filtered, and the Leads of this machine and of those connected. The thread used last comes first,
+  followed by the others in order of most recent activity. A Lead's thread has a golden border
+  around its dot and a golden title; choosing it shows it in the Lead panel.
   Click the dots or choose **View: Switch Threads...** in the command palette to search
   by title, project or machine. Below the active threads, **Load more** shows six more
   closed threads at a time. Select one to reopen it.

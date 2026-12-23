@@ -17,7 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::super::{ProjectThreads, Shell};
+use super::super::{ProjectThreads, Shell, ThreadOwner};
 use super::tree::Tree;
 use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::FOLDER_KIND;
@@ -199,7 +199,7 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, selected: bool, 
         .xsmall().icon(IconName::Close).tooltip("Close thread")
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            threads.update(cx, |threads, cx| threads.close(&close_owner, &close_id, cx));
+            threads.update(cx, |threads, cx| threads.close(&ThreadOwner::Project(close_owner.clone()), &close_id, cx));
         });
     let (shell, owner) = (tree.shell.clone(), owner.clone());
     h_flex()

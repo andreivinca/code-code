@@ -6,12 +6,11 @@ use std::collections::HashMap;
 use agent_chat_ui::active::ThreadSet;
 use agent_chat_ui::chat::{ActiveList, SwitchRow, ThreadSwitch};
 use agent_chat_ui::theme::Palette;
-use code_code_core::ide::ProjectRef;
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
 use super::WorkspaceView;
-use crate::shell::ProjectThreads;
+use crate::shell::{ProjectThreads, ThreadOwner};
 use crate::ui::palette::{PaletteEvent, PaletteLayout};
 
 struct ThreadPalette {
@@ -76,9 +75,10 @@ impl WorkspaceView {
 impl ThreadPalette {
     fn cycle(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.order.is_none() {
-            let rows = self.threads.read(cx).rows(ThreadSet::Active, cx);
+            let threads = self.threads.read(cx);
+            let (rows, used) = (threads.rows(ThreadSet::Active, cx), threads.current(cx));
             let count = rows.len();
-            let current = rows.iter().position(|row| row.dot.state.shown);
+            let current = used.and_then(|(owner, thread)| rows.iter().position(|row| row.owner == owner && row.dot.id == thread));
             self.order = Some(rows.into_iter().enumerate().map(|(index, row)| (row.key, index)).collect());
             // Keep the keyboard gesture on the palette, outside the text input.
             self.open_list(false, window, cx);
@@ -117,7 +117,7 @@ impl ThreadPalette {
 }
 
 impl ThreadSwitch for ThreadPalette {
-    type Owner = ProjectRef;
+    type Owner = ThreadOwner;
 
     fn list(&self) -> &ActiveList {
         &self.list
@@ -127,7 +127,7 @@ impl ThreadSwitch for ThreadPalette {
         &mut self.list
     }
 
-    fn rows(&self, set: ThreadSet, cx: &App) -> Vec<SwitchRow<ProjectRef>> {
+    fn rows(&self, set: ThreadSet, cx: &App) -> Vec<SwitchRow<ThreadOwner>> {
         let Some(order) = &self.order else {
             return self.threads.read(cx).rows(set, cx);
         };
@@ -140,13 +140,13 @@ impl ThreadSwitch for ThreadPalette {
         rows
     }
 
-    fn select(&mut self, owner: &ProjectRef, id: ThreadId, cx: &mut Context<Self>) {
+    fn select(&mut self, owner: &ThreadOwner, id: ThreadId, cx: &mut Context<Self>) {
         // Apply the gesture before another selection can arrive in the same frame.
         self.threads.update(cx, |threads, cx| threads.select(owner, id, cx));
         cx.emit(PaletteEvent::Chosen(()));
     }
 
-    fn close(&mut self, owner: &ProjectRef, id: &ThreadId, cx: &mut Context<Self>) {
+    fn close(&mut self, owner: &ThreadOwner, id: &ThreadId, cx: &mut Context<Self>) {
         self.threads.update(cx, |threads, cx| threads.close(owner, id, cx));
         cx.notify();
     }

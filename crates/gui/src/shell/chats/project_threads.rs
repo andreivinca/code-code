@@ -1,6 +1,7 @@
-//! The threads of the chats of every project listed, wherever the window shows them: the
-//! title bar's switch, the palette that switches between them (Ctrl+Tab) and the rows of
-//! the Projects panel, even while that panel is hidden or filtered.
+//! The threads of the chats of every project listed, and of the Leads of their machines,
+//! wherever the window shows them: the title bar's switch, the palette that switches
+//! between them (Ctrl+Tab) and, a project's, the rows of the Projects panel, even while
+//! that panel is hidden or filtered.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -13,7 +14,7 @@ use agent_chat_ui::store::AppStore;
 use code_code_chat::link::Opener;
 use code_code_core::Ide;
 use code_code_core::ide::{ProjectEntry, ProjectRef};
-use code_code_core::paths::{same_path, same_remote_folder};
+use code_code_core::kept_chats::ChatOwner;
 use code_code_core::plugin::remote::Connection;
 use code_code_core::runtime::Model;
 use gpui_kit::*;
@@ -21,23 +22,54 @@ use loft_protocol::{Project, ThreadId};
 
 use super::agent_watch::AgentWatch;
 use super::kept::KeptChat;
-use crate::shell::{ChatPanel, Shell};
+use crate::shell::{ChatPanel, LeadPanel, Shell};
 
-/// The threads of the projects' chats, as the hosts of their machines report them.
+/// Whose chat lists a thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ThreadOwner {
+    Project(ProjectRef),
+    /// The Lead of a machine: this one for `None`.
+    Lead(Option<String>),
+}
+
+impl ThreadOwner {
+    /// The machine the thread's agent works on; `None` for this one.
+    fn machine(&self) -> &Option<String> {
+        match self {
+            ThreadOwner::Project(project) => &project.machine,
+            ThreadOwner::Lead(machine) => machine,
+        }
+    }
+}
+
+/// The project shown and the thread it shows, as the user left them for a Lead's thread.
+#[derive(PartialEq, Eq)]
+struct LeftProject {
+    project: Option<ProjectRef>,
+    thread: Option<String>,
+}
+
+/// The threads of the projects' and the Leads' chats, as the hosts of their machines
+/// report them.
 pub struct ProjectThreads {
     shell: WeakEntity<Shell>,
     ide: Model<Ide>,
     /// The chats opened in this window, through which their own threads are changed.
     chats: Entity<ChatPanel>,
+    leads: Entity<LeadPanel>,
     agents: AgentWatch,
+    /// What the project shown was when the user chose a Lead's thread, the one used last
+    /// until they show another project or thread.
+    left: Option<LeftProject>,
 }
 
 impl ProjectThreads {
-    pub(in crate::shell) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, chats: Entity<ChatPanel>, opener: Opener) -> Self {
-        Self { shell, ide, chats, agents: AgentWatch::new(opener) }
+    pub(in crate::shell) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, chats: Entity<ChatPanel>, leads: Entity<LeadPanel>, opener: Opener) -> Self {
+        Self { shell, ide, chats, leads, agents: AgentWatch::new(opener), left: None }
     }
 
-    /// Watch for agents at work on each machine with projects listed, and on no others.
+    /// Watch for agents at work on this machine and on each one added, for its projects'
+    /// chats and its Lead's.
     /// Only machines connected already: hearing of their agents connects to none.
     pub(in crate::shell) fn watch_machines(&mut self, cx: &mut Context<Self>) {
         let mut folders = HashMap::new();
@@ -51,9 +83,20 @@ impl ProjectThreads {
                 }
                 folders.entry(machine).or_insert_with(|| project.dir().to_string_lossy().into_owned());
             }
+            for machine in Self::lead_machines(&ide) {
+                if let (false, Ok(home)) = (folders.contains_key(&machine), ide.lead_dir(machine.as_deref())) {
+                    folders.insert(machine, home.to_string_lossy().into_owned());
+                }
+            }
         }
         self.agents.watch(folders, cx);
         cx.notify();
+    }
+
+    /// The machines whose Leads can be reached: this one, and those added while connected.
+    fn lead_machines(ide: &Ide) -> Vec<Option<String>> {
+        let online = ide.machines().iter().filter(|entry| entry.machine().connection() == Connection::Online).map(|entry| Some(entry.name()));
+        std::iter::once(None).chain(online).collect()
     }
 
     /// How many agents work now, on all the machines watched.
@@ -67,8 +110,8 @@ impl ProjectThreads {
         self.agents.store(machine)
     }
 
-    /// The dots of the active threads of every project, for the title bar; `None` while no
-    /// project is shown.
+    /// The dots of the active threads of every project and Lead, for the title bar; `None`
+    /// while no project is shown.
     pub fn switch_dots(&self, cx: &App) -> Option<Vec<DotState>> {
         self.ide.read().active()?;
         Some(self.rows(ThreadSet::Active, cx).into_iter().map(|row| row.dot.state).collect())
@@ -78,23 +121,38 @@ impl ProjectThreads {
     /// by others at work, including those the project started in other folders. None is
     /// marked as shown: each place marks the one it shows its own way.
     pub(in crate::shell) fn of_project(&self, project: &ProjectEntry, set: ThreadSet, cx: &App) -> Vec<ActiveDot> {
-        let Some(store) = self.agents.store(&project.machine()) else {
+        let kept = KeptChat::of_project(self.ide.clone(), project);
+        let scope = ChatScope::Project { project_path: project.path().to_string_lossy().into_owned(), kind: project.kind().to_string() };
+        self.of_chat(&kept, &scope, self.shown_thread(&project.reference(), cx), set, cx)
+    }
+
+    /// The threads of `set` of the chat of the Lead of `machine`, as
+    /// [`of_project`](Self::of_project) gives a project's.
+    fn of_lead(&self, machine: &Option<String>, set: ThreadSet, cx: &App) -> Vec<ActiveDot> {
+        let Ok(home) = self.ide.read().lead_dir(machine.as_deref()) else {
+            return Vec::new();
+        };
+        self.of_chat(&self.kept_lead(machine, &home), &ChatScope::Lead, self.shown_by_lead(machine, cx), set, cx)
+    }
+
+    /// The threads of `set` of the chat `kept`, which lists those of `scope` and shows
+    /// `shown`.
+    fn of_chat(&self, kept: &KeptChat, scope: &ChatScope, shown: Option<ThreadId>, set: ThreadSet, cx: &App) -> Vec<ActiveDot> {
+        let Some(store) = self.agents.store(kept.machine()) else {
             return Vec::new();
         };
         let store = store.read(cx);
-        let kept = KeptChat::of_project(self.ide.clone(), project);
-        let scope = ChatScope::Project { project_path: project.path().to_string_lossy().into_owned(), kind: project.kind().to_string() };
-        let in_folder = |listed: &Project| match project.is_remote() {
-            true => same_remote_folder(&listed.root_path, project.dir()),
-            false => same_path(Path::new(&listed.root_path), project.dir()),
-        };
+        let in_folder = |folder: &Project| kept.is_in(folder);
         match set {
-            ThreadSet::Active => {
-                let shown = self.shown_thread(&project.reference(), cx);
-                store.dots_of(&scope, in_folder, &store.live_active_threads(kept.list(), shown.as_ref()), &kept.elsewhere(), None)
-            }
-            ThreadSet::History => store.history_of(&scope, in_folder, &kept.elsewhere()),
+            ThreadSet::Active => store.dots_of(scope, in_folder, &store.live_active_threads(kept.list(), shown.as_ref()), &kept.elsewhere(), None),
+            ThreadSet::History => store.history_of(scope, in_folder, &kept.elsewhere()),
         }
+    }
+
+    /// The chat of the Lead of `machine`, in its home folder `home`, as the engine
+    /// remembers it.
+    fn kept_lead(&self, machine: &Option<String>, home: &Path) -> KeptChat {
+        KeptChat::new(self.ide.clone(), machine.clone(), home.to_string_lossy().into_owned(), ChatOwner::Lead)
     }
 
     /// The thread the chat of `project` shows, when it opened in this window.
@@ -102,28 +160,59 @@ impl ProjectThreads {
         self.chats.read(cx).chats.get(project).and_then(|chat| chat.shown_thread(cx))
     }
 
-    /// The threads of `set` of every project, for a switch between them: of the active
-    /// ones, the one shown first, then the ones touched last.
-    pub fn rows(&self, set: ThreadSet, cx: &App) -> Vec<SwitchRow<ProjectRef>> {
+    /// The thread the chat of the Lead of `machine` shows, when it opened in this window.
+    fn shown_by_lead(&self, machine: &Option<String>, cx: &App) -> Option<ThreadId> {
+        self.leads.read(cx).chats.get(machine).and_then(|chat| chat.shown_thread(cx))
+    }
+
+    /// The thread the user used last, and whose it is: the one the project shown shows, or
+    /// the one the Lead panel shows, chosen since.
+    pub fn current(&self, cx: &App) -> Option<(ThreadOwner, ThreadId)> {
+        let owner = match &self.left {
+            Some(left) if self.is_beside(left) => ThreadOwner::Lead(self.lead_shown()),
+            _ => {
+                let ide = self.ide.read();
+                ThreadOwner::Project(ide.projects()[ide.active()?].reference())
+            }
+        };
+        let thread = match &owner {
+            ThreadOwner::Project(project) => self.shown_thread(project, cx),
+            ThreadOwner::Lead(machine) => self.shown_by_lead(machine, cx),
+        };
+        thread.map(|thread| (owner, thread))
+    }
+
+    /// The machine whose Lead the Lead panel shows; `None` for this one.
+    fn lead_shown(&self) -> Option<String> {
+        self.ide.read().lead_machine().map(|machine| machine.name())
+    }
+
+    fn project_shown(&self) -> LeftProject {
         let ide = self.ide.read();
+        LeftProject { project: ide.active().map(|ix| ide.projects()[ix].reference()), thread: ide.selected_thread().map(str::to_owned) }
+    }
+
+    /// Whether the project shown is still as `left`; one that showed no thread yet may
+    /// have come to show its last one.
+    fn is_beside(&self, left: &LeftProject) -> bool {
+        let now = self.project_shown();
+        now.project == left.project && (left.thread.is_none() || now.thread == left.thread)
+    }
+
+    /// The threads of `set` of every project and of the Leads, for a switch between them:
+    /// of the active ones, the one used last first, then the ones touched last.
+    pub fn rows(&self, set: ThreadSet, cx: &App) -> Vec<SwitchRow<ThreadOwner>> {
         let mut rows = Vec::new();
         let mut seen = HashSet::new();
-        for (ix, project) in ide.projects().iter().enumerate() {
-            let owner = project.reference();
-            let shown = (set == ThreadSet::Active && ide.active() == Some(ix)).then(|| self.shown_thread(&owner, cx)).flatten();
-            let name = match &owner.machine {
-                Some(machine) => format!("{} · {machine}", project.name()),
-                None => project.name().to_owned(),
-            };
-            for mut dot in self.of_project(project, set, cx) {
+        for (owner, name, shown, dots) in self.chats_of(set, cx) {
+            for mut dot in dots {
+                let machine = owner.machine();
                 // Older threads in a shared directory may belong to two projects.
-                if !seen.insert((owner.machine.clone(), dot.id.clone())) {
+                if !seen.insert((machine.clone(), dot.id.clone())) {
                     continue;
                 }
-                if shown.as_ref() == Some(&dot.id) {
-                    dot.state.shown = true;
-                }
-                let key = match &owner.machine {
+                dot.state.shown = set == ThreadSet::Active && shown.as_ref() == Some(&dot.id);
+                let key = match machine {
                     Some(machine) => format!("{machine}/{}", dot.id),
                     None => dot.id.0.clone(),
                 };
@@ -132,35 +221,90 @@ impl ProjectThreads {
         }
         // Returning to a project can reuse its selection without updating its timestamp.
         if set == ThreadSet::Active {
-            rows.sort_by_key(|row| (!row.dot.state.shown, Reverse(row.dot.touched_at_ms)));
+            let current = self.current(cx);
+            let is_current = |row: &SwitchRow<ThreadOwner>| current.as_ref().is_some_and(|(owner, thread)| row.owner == *owner && row.dot.id == *thread);
+            rows.sort_by_key(|row| (!is_current(row), Reverse(row.dot.touched_at_ms)));
         }
         rows
     }
 
-    /// Show the thread `id` of the chat of `owner`, with its project.
-    pub fn select(&mut self, owner: &ProjectRef, id: ThreadId, cx: &mut Context<Self>) {
+    /// The chat of every project, then of the Leads: whose it is, what it is called, the
+    /// thread the window shows of it, and its threads of `set`.
+    fn chats_of(&self, set: ThreadSet, cx: &App) -> Vec<(ThreadOwner, String, Option<ThreadId>, Vec<ActiveDot>)> {
+        let ide = self.ide.read();
+        let mut chats = Vec::new();
+        for (ix, project) in ide.projects().iter().enumerate() {
+            let owner = project.reference();
+            let shown = (ide.active() == Some(ix)).then(|| self.shown_thread(&owner, cx)).flatten();
+            let name = match &owner.machine {
+                Some(machine) => format!("{} · {machine}", project.name()),
+                None => project.name().to_owned(),
+            };
+            chats.push((ThreadOwner::Project(owner), name, shown, self.of_project(project, set, cx)));
+        }
+        let lead_shown = self.lead_shown();
+        for machine in Self::lead_machines(&ide) {
+            let shown = (machine == lead_shown).then(|| self.shown_by_lead(&machine, cx)).flatten();
+            let name = match &machine {
+                Some(machine) => format!("Lead · {machine}"),
+                None => "Lead".to_owned(),
+            };
+            let dots = self.of_lead(&machine, set, cx);
+            chats.push((ThreadOwner::Lead(machine), name, shown, dots));
+        }
+        chats
+    }
+
+    /// Show the thread `id` of the chat of `owner`: with its project, or in the Lead panel.
+    pub fn select(&mut self, owner: &ThreadOwner, id: ThreadId, cx: &mut Context<Self>) {
+        self.left = None;
+        let shown = match owner {
+            ThreadOwner::Project(project) => self.select_of_project(project, id, cx),
+            ThreadOwner::Lead(machine) => self.select_of_lead(machine, id, cx),
+        };
+        if let Err(error) = shown {
+            let _ = self.shell.update(cx, |shell, cx| shell.show_error("Could not show the thread", &format!("{error:#}"), cx));
+        }
+        cx.notify();
+    }
+
+    fn select_of_project(&mut self, owner: &ProjectRef, id: ThreadId, cx: &mut Context<Self>) -> anyhow::Result<()> {
         let (ix, active) = {
             let ide = self.ide.read();
             let Ok(ix) = ide.index_of(owner) else {
-                return;
+                return Ok(());
             };
             (ix, ide.active())
         };
         let shown = self.chats.read(cx).chats.get(owner).filter(|_| active == Some(ix)).map(|chat| chat.view.clone());
         if let Some(view) = shown {
             view.update(cx, |view, cx| view.open_listed(id, cx));
-            return;
+            return Ok(());
         }
-        let switched = self.ide.update(|ide| ide.switch_chat_thread(ix, id.0));
-        if let Err(error) = switched {
-            let _ = self.shell.update(cx, |shell, cx| shell.show_error("Could not show the thread", &format!("{error:#}"), cx));
+        self.ide.update(|ide| ide.switch_chat_thread(ix, id.0))
+    }
+
+    /// A chat the Lead panel has yet to open starts on the thread it is remembered by.
+    fn select_of_lead(&mut self, machine: &Option<String>, id: ThreadId, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        let open = self.leads.read(cx).chats.get(machine).map(|chat| chat.view.clone());
+        match open {
+            Some(view) => view.update(cx, |view, cx| view.open_listed(id, cx)),
+            None => {
+                let home = self.ide.read().lead_dir(machine.as_deref())?;
+                self.kept_lead(machine, &home).set_thread(Some(&id));
+            }
         }
+        self.ide.update(|ide| ide.show_lead(machine.as_deref()))?;
+        self.left = Some(self.project_shown());
+        Ok(())
     }
 
     /// Show the first active thread of all the projects besides `closed` of `owner`, which its
     /// host may still list as active; hide the Chat panel when there is none.
     pub(super) fn show_after(&mut self, owner: &ProjectRef, closed: &ThreadId, cx: &mut Context<Self>) {
-        let next = self.rows(ThreadSet::Active, cx).into_iter().find(|row| row.owner.machine != owner.machine || row.dot.id != *closed);
+        let next = self.rows(ThreadSet::Active, cx).into_iter().find(|row| {
+            matches!(row.owner, ThreadOwner::Project(_)) && (*row.owner.machine() != owner.machine || row.dot.id != *closed)
+        });
         match next {
             Some(next) => self.select(&next.owner, next.dot.id, cx),
             None => {
@@ -170,7 +314,15 @@ impl ProjectThreads {
     }
 
     /// Close the thread `id` of the chat of `owner`: it is active no longer.
-    pub fn close(&mut self, owner: &ProjectRef, id: &ThreadId, cx: &mut Context<Self>) {
+    pub fn close(&mut self, owner: &ThreadOwner, id: &ThreadId, cx: &mut Context<Self>) {
+        match owner {
+            ThreadOwner::Project(project) => self.close_of_project(project, id, cx),
+            ThreadOwner::Lead(machine) => self.close_of_lead(machine, id, cx),
+        }
+        cx.notify();
+    }
+
+    fn close_of_project(&mut self, owner: &ProjectRef, id: &ThreadId, cx: &mut Context<Self>) {
         let panel = self.chats.read(cx);
         if let Some(chat) = panel.chats.get(owner) {
             if panel.shows_thread(owner, id, cx) {
@@ -181,19 +333,37 @@ impl ProjectThreads {
                 let store = chat.store.clone();
                 store.update(cx, |store, cx| store.close_active(id, cx));
             }
-        } else if let Some(store) = self.agents.store(&owner.machine) {
-            // A watched project need not have an open chat in this window.
-            let kept = {
-                let ide = self.ide.read();
-                let Ok(ix) = ide.index_of(owner) else {
-                    return;
-                };
-                KeptChat::of_project(self.ide.clone(), &ide.projects()[ix])
+            return;
+        }
+        let kept = {
+            let ide = self.ide.read();
+            let Ok(ix) = ide.index_of(owner) else {
+                return;
             };
+            KeptChat::of_project(self.ide.clone(), &ide.projects()[ix])
+        };
+        self.close_unopened(&kept, id, cx);
+    }
+
+    fn close_of_lead(&mut self, machine: &Option<String>, id: &ThreadId, cx: &mut Context<Self>) {
+        let open = self.leads.read(cx).chats.get(machine).map(|chat| chat.view.clone());
+        if let Some(view) = open {
+            view.update(cx, |view, cx| view.close_active(id, cx));
+            return;
+        }
+        let home = self.ide.read().lead_dir(machine.as_deref());
+        if let Ok(home) = home {
+            self.close_unopened(&self.kept_lead(machine, &home), id, cx);
+        }
+    }
+
+    /// Close the thread `id` of the chat `kept`: a chat watched need not be open in this
+    /// window.
+    fn close_unopened(&self, kept: &KeptChat, id: &ThreadId, cx: &mut Context<Self>) {
+        if let Some(store) = self.agents.store(kept.machine()) {
             kept.set(kept.list().into_iter().filter(|thread| &thread.id != id).collect());
             store.update(cx, |store, cx| store.close_active(id, cx));
         }
-        cx.notify();
     }
 
     /// Close every active thread neither shown nor at work.

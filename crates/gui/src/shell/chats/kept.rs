@@ -2,16 +2,19 @@
 //! active threads (an agent can close one, with close_chat_thread), what the user last
 //! picked for a thread's agent, and the threads it started in other folders than its own.
 
+use std::path::Path;
+
 use agent_chat_ui::active::{ActiveThread, ActiveThreads};
 use agent_chat_ui::agent_choice::{AgentChoice, AgentChoices};
 use agent_chat_ui::store::OtherFolders;
 use code_code_core::Ide;
 use code_code_core::ide::ProjectEntry;
 use code_code_core::kept_chats::{ChatOwner, KeptActiveThread};
+use code_code_core::paths::{same_path, same_remote_folder};
 use code_code_core::runtime::Model;
 use code_code_core::state::ChatAgentChoice;
 use gpui_kit::*;
-use loft_protocol::{HarnessId, PermissionMode, ThreadId};
+use loft_protocol::{HarnessId, PermissionMode, Project, ThreadId};
 use serde_json::{Value, json};
 
 use crate::shell::Shell;
@@ -49,6 +52,19 @@ impl KeptChat {
     pub(super) fn set_thread(&self, thread: Option<&ThreadId>) {
         let thread = thread.map(|thread| thread.0.clone());
         self.ide.read().state().borrow_mut().set_chat_thread(self.machine.as_deref(), &self.dir, &self.owner, thread);
+    }
+
+    /// The machine the chat's agents work on; `None` for this one.
+    pub(super) fn machine(&self) -> &Option<String> {
+        &self.machine
+    }
+
+    /// Whether `folder`, a project of the machine's agent-chat host, is the chat's folder.
+    pub(super) fn is_in(&self, folder: &Project) -> bool {
+        match &self.machine {
+            Some(_) => same_remote_folder(&folder.root_path, Path::new(&self.dir)),
+            None => same_path(Path::new(&folder.root_path), Path::new(&self.dir)),
+        }
     }
 
     /// The threads the chat started in other folders.

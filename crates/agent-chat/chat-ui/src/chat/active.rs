@@ -509,6 +509,7 @@ pub trait ThreadSwitch: Sized + 'static {
                 .child(div().truncate()
                     .text_sm()
                     .when(dot_of.state.unread(), |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(dot_of.state.lead, |d| d.text_color(p.lead))
                     .child(dot_of.title))
                 .children(project.map(|name| div().truncate().text_xs().text_color(p.muted_foreground).child(name))))
             .children(word)
