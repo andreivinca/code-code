@@ -188,6 +188,8 @@ pub struct Core {
     queued_ids: std::sync::atomic::AtomicU64,
     /// Held while a project's thread is made, so a request sent twice makes one thread.
     creating: tokio::sync::Mutex<()>,
+    /// Held while a folder is looked up and added, so clients adding it at once get one project.
+    adding: Mutex<()>,
     opts: CoreOptions,
 }
 
@@ -264,6 +266,7 @@ impl Core {
             // From the clock, so ids from before a restart aren't given again.
             queued_ids: std::sync::atomic::AtomicU64::new(now_ms().max(0) as u64),
             creating: tokio::sync::Mutex::new(()),
+            adding: Mutex::new(()),
             opts,
         })
     }
@@ -1310,6 +1313,7 @@ impl Core {
             ));
         }
         let root_path = canonical.to_string_lossy().into_owned();
+        let _adding = lock(&self.adding);
         if let Some(project) = self.with_store(|s| s.project_by_path(&root_path))? {
             return Ok(Response::Project { project });
         }
@@ -2123,6 +2127,36 @@ mod tests {
             panic!("no chat");
         };
         (dir, core, thread)
+    }
+
+    #[tokio::test]
+    async fn a_folder_two_clients_add_at_once_is_one_project() {
+        let (dir, core, _) = chat().await;
+        for round in 0..20 {
+            let folder = dir.path().join(round.to_string());
+            std::fs::create_dir(&folder).unwrap();
+            let path = folder.to_string_lossy().into_owned();
+            let together = std::sync::Barrier::new(4);
+            let added: Vec<_> = std::thread::scope(|scope| {
+                let clients: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            together.wait();
+                            core.add_project(path.clone(), None)
+                        })
+                    })
+                    .collect();
+                clients.into_iter().map(|client| client.join().unwrap()).collect()
+            });
+            let ids: std::collections::HashSet<_> = added
+                .into_iter()
+                .map(|added| match added {
+                    Ok(Response::Project { project }) => project.id,
+                    other => panic!("not added: {other:?}"),
+                })
+                .collect();
+            assert_eq!(ids.len(), 1);
+        }
     }
 
     #[tokio::test]
