@@ -94,6 +94,28 @@ fn a_thread_closes_with_the_workspace_of_its_own(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_thread_opened_again_while_it_closes_stays_open_with_its_workspace(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    let ended = fixture.ide.read().current().unwrap().id();
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{second}"), cx);
+    fixture.until_both_show(&second, &fixture.app, cx);
+    let before = fixture.thread(&first).active_at_ms;
+
+    fixture.press_close(&first, cx);
+    cx.update(|cx| fixture.store(&fixture.app, cx).unwrap().update(cx, |store, cx| store.select_thread(first.clone(), cx)));
+    fixture.until("the workspace ends and loads again", cx, |this, _| {
+        this.ide.read().current().is_some_and(|current| current.id() != ended) && this.loaded().contains(&worktree)
+    });
+    fixture.until("the host opens the thread after it closed", cx, |this, _| this.thread(&first).active_at_ms > before);
+    fixture.until_both_show(&first, &worktree, cx);
+}
+
+#[gpui_kit::test]
 fn closing_the_idle_threads_leaves_open_what_still_runs(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, second) = fixture.two_threads(cx);

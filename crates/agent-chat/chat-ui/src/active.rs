@@ -95,33 +95,6 @@ pub fn lead_crown(state: Option<DotState>, size: Pixels, p: &Palette) -> AnyElem
     div().relative().flex_none().size(size).children(filling).child(layer(Icon::new(IconName::Crown), p.lead)).into_any_element()
 }
 
-/// A close asked, until the host tells it as a change of the thread.
-pub(crate) struct Closing {
-    pub(crate) thread: ThreadId,
-    /// The chat's next active thread shows in its place.
-    shows_next: bool,
-    /// The chat opened the thread again since: this close is over by the time it comes.
-    reopened: bool,
-}
-
-impl Closing {
-    /// A close of `thread`, after which the chat shows its next active thread when
-    /// `shows_next`.
-    pub(crate) fn new(thread: ThreadId, shows_next: bool) -> Self {
-        Self { thread, shows_next, reopened: false }
-    }
-}
-
-/// How the host's word that a thread closed is followed.
-pub(crate) enum Closed {
-    /// The chat opened it again since it asked for the close.
-    Reopened,
-    /// The user closed the thread shown here: the next active one shows.
-    ShowsNext,
-    /// It closed: no other thread shows because of it.
-    Plain,
-}
-
 impl AppStore {
     /// Have `threads` keep the chat's active threads, in place of keeping them only
     /// while the chat is open.
@@ -135,35 +108,10 @@ impl AppStore {
     }
 
     pub(crate) fn publish_active(&mut self, id: &ThreadId, activity: ThreadActivity, cx: &mut Context<Self>) {
-        if activity == ThreadActivity::Open && self.client().is_some() {
-            for closing in self.closing.iter_mut().filter(|closing| closing.thread == *id) {
-                closing.reopened = true;
-            }
+        if activity == ThreadActivity::Open && self.client().is_some() && !self.closes.opens(id) {
+            return;
         }
         self.request(loft_protocol::Request::SetThreadActive { thread_id: id.clone(), activity, stop: false }, cx, |_, _, _| {});
-    }
-
-    /// The host says that thread `id` is closed; how this chat, which may have asked for
-    /// it, follows.
-    pub(crate) fn heard_closed(&mut self, id: &ThreadId) -> Closed {
-        let asked = self.closing.iter().position(|closing| closing.thread == *id).map(|ix| self.closing.remove(ix));
-        match asked {
-            Some(Closing { reopened: true, .. }) => Closed::Reopened,
-            Some(Closing { shows_next: true, .. }) => Closed::ShowsNext,
-            _ => Closed::Plain,
-        }
-    }
-
-    /// Whether the host says that thread `id` is closed.
-    pub(crate) fn is_closed(&self, id: &ThreadId) -> bool {
-        self.workspace.threads.iter().any(|thread| &thread.id == id && thread.active_at_ms == Some(0))
-    }
-
-    /// The close asked last of thread `id` is over.
-    pub(crate) fn forget_closing(&mut self, id: &ThreadId) {
-        if let Some(ix) = self.closing.iter().rposition(|closing| closing.thread == *id) {
-            self.closing.remove(ix);
-        }
     }
 
     /// Close the active thread `id`, which nothing was done in: it stays in the list of

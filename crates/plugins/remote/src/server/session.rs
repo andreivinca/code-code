@@ -308,7 +308,11 @@ impl Session {
             }),
             Request::Tool { name, args } => {
                 let call = this.borrow().tools.call(name, args);
-                Self::answer_later(this, id, Box::pin(async move { call.await.map(Response::Tool).map_err(anyhow::Error::msg) }));
+                Self::answer_with(this, id, Box::pin(async move { call.await.map_err(anyhow::Error::msg) }), |session, answer| {
+                    // The client hears what the tool closed before it hears the answer.
+                    session.drop_closed(true);
+                    answer.map(Response::Tool)
+                });
             }
             Request::ThreadTool { project_path, thread_id, name, args, expected_revision } => {
                 let call = this.borrow().thread_tool(&project_path, thread_id, expected_revision, name, args);

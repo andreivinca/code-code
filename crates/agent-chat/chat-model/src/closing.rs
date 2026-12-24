@@ -1,5 +1,8 @@
-//! Closing a thread: what still runs of it, which its user is asked about first, and
-//! closing it at its host, which ends its agent.
+//! Closing a thread: what still runs of it, which its user is asked about first,
+//! closing it at its host, which ends its agent, and the closes a chat has under way
+//! ([`Closes`]).
+
+use std::collections::HashSet;
 
 use agent_chat_connect::thread_workspace;
 use loft_client::Client;
@@ -30,6 +33,109 @@ pub async fn close_at_host(client: &Client, thread: ThreadId, stop: bool) -> any
     }
     client.request(Request::SetThreadActive { thread_id: thread, activity: ThreadActivity::Close, stop }).await?;
     Ok(Vec::new())
+}
+
+/// How a chat follows the host's word that a thread closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closed {
+    /// The chat opened it again since it asked for the close.
+    Reopened,
+    /// The user closed the thread shown here: the next active one shows.
+    ShowsNext,
+    /// It closed: no other thread shows because of it.
+    Plain,
+}
+
+/// A close a chat asked for.
+struct Close {
+    thread: ThreadId,
+    /// The chat's next active thread shows in its place.
+    shows_next: bool,
+    /// The chat opened the thread again since: this close is over by the time it comes.
+    reopened: bool,
+    /// Whoever was asked for it answered.
+    answered: bool,
+    /// The host told it as a change of the thread.
+    told: bool,
+}
+
+/// The closes a chat asked for, each until it is answered and the host told it, which come
+/// in any order. A close reaches the host by way of the machine the thread is on, and an
+/// open directly, so that it could overtake the close asked before it: a thread opened
+/// again meanwhile is opened at the host once its closes are over.
+#[derive(Default)]
+pub struct Closes {
+    under_way: Vec<Close>,
+    /// The threads to open at the host once their closes are over.
+    reopening: HashSet<ThreadId>,
+}
+
+impl Closes {
+    /// A close of `thread` is asked for, after which the chat shows its next active thread
+    /// when `shows_next`.
+    pub fn start(&mut self, thread: ThreadId, shows_next: bool) {
+        self.reopening.remove(&thread);
+        self.under_way.push(Close { thread, shows_next, reopened: false, answered: false, told: false });
+    }
+
+    /// The chat opens `thread`; whether the host is to hear it now, rather than once
+    /// [`Self::answered`] says so.
+    pub fn opens(&mut self, thread: &ThreadId) -> bool {
+        for close in self.under_way.iter_mut().filter(|close| close.thread == *thread) {
+            close.reopened = true;
+        }
+        let waits = self.is_unanswered(thread);
+        if waits {
+            self.reopening.insert(thread.clone());
+        }
+        !waits
+    }
+
+    /// The host says that `thread` is closed.
+    pub fn told(&mut self, thread: &ThreadId) -> Closed {
+        let Some(ix) = self.under_way.iter().position(|close| close.thread == *thread && !close.told) else {
+            return Closed::Plain;
+        };
+        let close = &mut self.under_way[ix];
+        close.told = true;
+        let closed = match (close.reopened, close.shows_next) {
+            (true, _) => Closed::Reopened,
+            (false, true) => Closed::ShowsNext,
+            (false, false) => Closed::Plain,
+        };
+        if close.answered {
+            self.under_way.remove(ix);
+        }
+        closed
+    }
+
+    /// The close asked for `thread` was answered: it `closed`, or stays open. Returns
+    /// whether to open it at the host now, having been opened again here meanwhile.
+    pub fn answered(&mut self, thread: &ThreadId, closed: bool) -> bool {
+        if let Some(ix) = self.under_way.iter().position(|close| close.thread == *thread && !close.answered) {
+            let close = &mut self.under_way[ix];
+            close.answered = true;
+            if close.told || !closed {
+                self.under_way.remove(ix);
+            }
+        }
+        !self.is_unanswered(thread) && self.reopening.remove(thread)
+    }
+
+    fn is_unanswered(&self, thread: &ThreadId) -> bool {
+        self.under_way.iter().any(|close| close.thread == *thread && !close.answered)
+    }
+
+    /// `thread` is gone.
+    pub fn forget(&mut self, thread: &ThreadId) {
+        self.under_way.retain(|close| close.thread != *thread);
+        self.reopening.remove(thread);
+    }
+
+    /// The host is gone, and with it what it had to tell.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// What the user is asked before a thread that still runs something closes.
@@ -64,6 +170,47 @@ mod tests {
         .unwrap();
         thread.status = status;
         thread
+    }
+
+    #[test]
+    fn a_thread_opened_while_it_closes_opens_at_the_host_after_it() {
+        let id = ThreadId("one".into());
+        for told_first in [false, true] {
+            let mut closes = Closes::default();
+            assert!(closes.opens(&id), "nothing closes it");
+            closes.start(id.clone(), true);
+            if told_first {
+                assert_eq!(closes.told(&id), Closed::ShowsNext);
+            }
+            assert!(!closes.opens(&id), "the open would overtake the close");
+            assert!(closes.answered(&id, true));
+            if !told_first {
+                assert_eq!(closes.told(&id), Closed::Reopened);
+            }
+            assert!(closes.opens(&id));
+            assert_eq!(closes.told(&id), Closed::Plain, "another client closed it");
+        }
+    }
+
+    #[test]
+    fn a_thread_closed_again_stays_closed_whichever_close_ends_first() {
+        let id = ThreadId("one".into());
+        let mut closes = Closes::default();
+        closes.start(id.clone(), false);
+        assert!(!closes.opens(&id));
+        closes.start(id.clone(), false);
+        assert!(!closes.answered(&id, true));
+        assert!(!closes.answered(&id, true));
+        assert_eq!((closes.told(&id), closes.told(&id)), (Closed::Reopened, Closed::Plain));
+    }
+
+    #[test]
+    fn a_thread_that_stays_open_is_not_taken_for_one_closed_here() {
+        let id = ThreadId("one".into());
+        let mut closes = Closes::default();
+        closes.start(id.clone(), true);
+        assert!(!closes.answered(&id, false));
+        assert_eq!(closes.told(&id), Closed::Plain, "another client closed it");
     }
 
     #[test]

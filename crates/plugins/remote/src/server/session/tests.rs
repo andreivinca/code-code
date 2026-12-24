@@ -5,19 +5,20 @@ use std::path::{Path, PathBuf};
 use code_code_core::Ide;
 use code_code_core::events::FrontendId;
 use code_code_core::paths;
-use code_code_core::ide::{BindingState, ThreadBinding, WorkspaceKey};
+use code_code_core::ide::{BindingState, ProjectRef, ThreadBinding, WorkspaceKey};
 use code_code_core::plugin::fixture::{self, NotebookPlugin};
 use code_code_core::plugin::remote::{AgentTools, ReviewedClose, UnsavedDocument};
 use code_code_core::plugin::{PreparedThread, Provisioning, ThreadChoices};
-use code_code_core::runtime::LocalFuture;
-use code_code_core::runtime;
+use code_code_core::runtime::{self, LocalFuture, Model};
+use code_code_core::testing::Scratch;
 use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
 use code_code_core::plugin::{FolderProject, Plugins, ProjectMaker, ProjectModel, ProjectPlugin, ToolInstall};
-use code_code_remote_protocol::{Hello, Peer, Response, ServerMessage};
+use code_code_remote_protocol::{self as protocol, ClientMessage, Hello, Peer, Request, Response, ServerMessage};
 use serde_json::Value;
 
 use super::Session;
 use crate::hosts::Hosts;
+use crate::server::session_in_process;
 
 /// The file a note project keeps its text in.
 const NOTE_FILE: &str = "note.form";
@@ -136,6 +137,41 @@ impl AgentTools for Threads {
     fn configure_thread(&self, project: PathBuf, choice: String, _: FormValues) -> LocalFuture<Result<PreparedThread, String>> {
         let prepared = PreparedThread { project, kind: fixture::KIND.into(), files: false, choice, provisioning: Provisioning::NewInstance, configured: Default::default(), pinned: false };
         Box::pin(async move { Ok(prepared) })
+    }
+}
+
+/// The tools of the machine of `ide`, any of which closes the workspace that the thread of
+/// `binding` works in.
+struct Closer {
+    ide: Model<Ide>,
+    binding: ThreadBinding,
+}
+
+impl AgentTools for Closer {
+    fn call(&self, _: String, _: Value) -> LocalFuture<Result<Value, String>> {
+        let (ide, binding) = (self.ide.clone(), self.binding.clone());
+        Box::pin(async move {
+            let owner = ProjectRef { path: binding.project, machine: None };
+            ide.update(|ide| ide.close_thread_workspace(&owner, &binding.thread));
+            Ok(Value::Null)
+        })
+    }
+
+    fn thread_binding(&self, _: String) -> LocalFuture<Result<Option<ThreadBinding>, String>> {
+        let binding = self.binding.clone();
+        Box::pin(async move { Ok(Some(binding)) })
+    }
+
+    fn call_in_thread(&self, binding: ThreadBinding, name: String, args: Value) -> LocalFuture<Result<Value, String>> {
+        NoTools.call_in_thread(binding, name, args)
+    }
+
+    fn thread_choices(&self, project: PathBuf) -> LocalFuture<Result<ThreadChoices, String>> {
+        NoTools.thread_choices(project)
+    }
+
+    fn configure_thread(&self, project: PathBuf, choice: String, values: FormValues) -> LocalFuture<Result<PreparedThread, String>> {
+        NoTools.configure_thread(project, choice, values)
     }
 }
 
@@ -365,6 +401,39 @@ fn close_hidden_workspace(how: ReviewedClose, expected: &str) {
     assert!(!listed());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_client_hears_that_a_tool_closed_a_workspace_before_the_answer_of_the_tool() {
+    let scratch = Scratch::new("tool-closes");
+    let dir = scratch.0.clone();
+    std::fs::write(dir.join(fixture::MARKER), "").unwrap();
+    let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
+    ide.update(|ide| ide.open_project(dir.clone())).unwrap();
+    let binding = own_notebook("t1", &dir);
+    let (client, heard) = session_in_process(&ide, Rc::new(Closer { ide: ide.clone(), binding: binding.clone() }));
+    let ask = |id, request| client.try_send(protocol::encode(&ClientMessage::Request { id, request }).unwrap()).unwrap();
+    let hear = async || protocol::decode::<ServerMessage>(heard.recv().await.unwrap()).unwrap();
+    runtime::block_on(async {
+        client.send(protocol::hello("me@here")).await.unwrap();
+        ask(1, Request::AttachThread { project_path: dir.clone(), thread_id: binding.thread.clone(), expected_revision: binding.revision });
+        let attached = loop {
+            if let ServerMessage::Response { id: 1, result } = hear().await {
+                break result.unwrap();
+            }
+        };
+        let Response::Attached { workspace: own, .. } = attached else {
+            panic!("the thread's workspace was not attached");
+        };
+        ask(2, Request::Tool { name: "close".into(), args: Value::Null });
+        loop {
+            match hear().await {
+                ServerMessage::Closed { workspace, for_good: true } if workspace == own => break,
+                ServerMessage::Response { id: 2, .. } => panic!("the answer came first"),
+                _ => {}
+            }
+        }
+    });
 }
 
 #[test]

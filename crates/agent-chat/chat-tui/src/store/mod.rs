@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use agent_chat_connect::Where;
 use agent_chat_model::active::{ActiveThread, dots_of, history_of};
+use agent_chat_model::closing::{Closed, Closes};
 use agent_chat_model::scope::{ChatScope, CreationState, NewThreadRequest, PendingCreation};
 use agent_chat_model::{active, choice, turns};
 use loft_client::model::{ThreadModel, WorkspaceModel};
@@ -28,7 +29,7 @@ use connection::What;
 pub use places::Places;
 pub use connection::News;
 pub use messages::{Delivery, Outgoing};
-use selection::{Closing, Selection};
+use selection::Selection;
 
 /// How long after connecting the agents are looked for: the threads show first.
 const PROBE_AFTER: Duration = Duration::from_millis(350);
@@ -163,7 +164,7 @@ pub struct Store {
     /// The threads whose last choice of where they work failed, with why.
     unmoved: HashMap<ThreadId, String>,
     /// The closes asked of the host that have not come back yet, in the order asked.
-    closing: Vec<Closing>,
+    closes: Closes,
     unsent: HashMap<ThreadId, Vec<Outgoing>>,
     models: HashMap<HarnessId, Result<Vec<ModelInfo>, String>>,
     /// The agents whose models were asked for on this connection.
@@ -225,7 +226,7 @@ impl Store {
             start_when_empty: true,
             moving: HashSet::new(),
             unmoved: HashMap::new(),
-            closing: Vec::new(),
+            closes: Closes::default(),
             unsent: HashMap::new(),
             models: HashMap::new(),
             models_asked: HashSet::new(),
@@ -316,7 +317,7 @@ impl Store {
     fn on_lost(&mut self) {
         self.client = None;
         self.knows_threads = false;
-        self.closing.clear();
+        self.closes.clear();
         self.moving.clear();
         self.conn = ConnState::Disconnected(match &self.machine {
             Some(machine) => format!("Lost the connection to {machine}. Reconnecting…"),
@@ -513,7 +514,7 @@ impl Store {
     fn on_thread_updated(&mut self, thread: &Thread, before: Option<Before>) {
         let status = before.as_ref().map(|before| before.status);
         let activity = before.as_ref().and_then(|before| before.active_at_ms) != thread.active_at_ms;
-        let closed = thread.active_at_ms == Some(0) && !self.closed_before_reopening(&thread.id);
+        let closed = thread.active_at_ms == Some(0) && self.closes.told(&thread.id) != Closed::Reopened;
         if closed && activity && self.selected.as_ref() == Some(&thread.id) {
             self.follow_close();
         }
@@ -555,7 +556,7 @@ impl Store {
         self.selected.take_if(|selected| selected == id);
         self.conversations.remove(id);
         self.unsent.remove(id);
-        self.closing.retain(|closing| closing.thread != *id);
+        self.closes.forget(id);
         let over: Vec<u64> = self.subs.iter().filter(|(_, watched)| *watched == id).map(|(sub, _)| *sub).collect();
         for sub in over {
             self.subs.remove(&sub);

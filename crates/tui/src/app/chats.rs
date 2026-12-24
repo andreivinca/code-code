@@ -59,7 +59,12 @@ impl App {
         match event {
             StoreEvent::ActiveThreadClosed(id) => self.show_after_closing(&of, &id),
             StoreEvent::CloseThread(id) => self.close_thread(of, id),
-            StoreEvent::CloseIdle(threads) => self.close_idle_threads(threads.into_iter().map(|id| (of.clone(), id)).collect()),
+            StoreEvent::CloseIdle(threads) => {
+                // The chat may have come back to one since it asked.
+                let shown = self.chats.chat(&of).and_then(|chat| chat.store.selected().cloned());
+                let left = threads.into_iter().filter(|id| Some(id) != shown.as_ref());
+                self.close_idle_threads(left.map(|id| (of.clone(), id)).collect());
+            }
             StoreEvent::SelectWorkspace(id) => {
                 if let ChatOf::Project(project) = of {
                     self.show_thread_workspace(project, id);

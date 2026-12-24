@@ -829,8 +829,10 @@ Short records of choices that are not obvious from the code. Newest last.
   UI does not show.
 - **Consequences:** the files and the conversation stay, and opening the thread again loads its
   workspace and starts its agent. A UI that showed the workspace shows the project's original
-  in its place (`Closed` with `for_good`). What runs in the project's original checkout is not the
-  thread's, being shared with the user and other threads. A thread idle for a day closes by
+  in its place (`Closed` with `for_good`). A close reaches the host through the core and an open
+  directly, so a UI that opens a thread again while it closes tells the host once the close was
+  answered, and then asks for its workspace anew. What runs in the project's original checkout is
+  not the thread's, being shared with the user and other threads. A thread idle for a day closes by
   itself and ends its agent, but not its workspace: nobody is there to be asked. A command put in
   the background of a shell on Linux or macOS is not seen as running. A machine with an older
   code-code still closes the thread at its host only.

@@ -12,9 +12,8 @@ use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::v_flex;
 use gpui_kit::{App, AsyncApp, Context, Entity, InteractiveElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window, div, px};
 use loft_client::Client;
-use loft_protocol::ThreadId;
+use loft_protocol::{ThreadActivity, ThreadId};
 
-use crate::active::Closing;
 use crate::store::AppStore;
 
 /// The tallest the list of what still runs is, in pixels; it scrolls past it.
@@ -142,7 +141,7 @@ impl AppStore {
     /// active thread shows after it when `shows_next`. The task says what still runs, for
     /// which it stays open: nothing once it closed, or could not, which the user is told.
     fn close_through(&mut self, closer: &dyn ThreadCloser, id: &ThreadId, stop: bool, shows_next: bool, cx: &mut Context<Self>) -> Task<Vec<String>> {
-        self.closing.push(Closing::new(id.clone(), shows_next));
+        self.closes.start(id.clone(), shows_next);
         let answer = closer.close(id.clone(), stop, cx);
         let id = id.clone();
         cx.spawn(async move |store, cx| {
@@ -154,22 +153,18 @@ impl AppStore {
     /// `answer` came for the close asked of thread `id`: what still runs, for which it
     /// stays open.
     fn answered_close(&mut self, id: &ThreadId, answer: anyhow::Result<Vec<String>>, cx: &mut Context<Self>) -> Vec<String> {
-        let running = match answer {
-            // The host's event tells the rest, unless it came before.
-            Ok(running) if running.is_empty() => {
-                if self.is_closed(id) {
-                    self.forget_closing(id);
-                }
-                return running;
+        let closed = matches!(&answer, Ok(running) if running.is_empty());
+        if self.closes.answered(id, closed) {
+            self.publish_active(id, ThreadActivity::Open, cx);
+            // The workspace that showed with it ended with the close.
+            if closed && self.requested_thread() == Some(id) {
+                self.refresh_selection(cx);
             }
-            Ok(running) => running,
-            Err(error) => {
-                self.toast_error(format!("Could not close the thread: {error:#}"), cx);
-                Vec::new()
-            }
-        };
-        self.forget_closing(id);
-        running
+        }
+        answer.unwrap_or_else(|error| {
+            self.toast_error(format!("Could not close the thread: {error:#}"), cx);
+            Vec::new()
+        })
     }
 
     /// Close the active thread `id`, which nothing was done in: it goes at once.

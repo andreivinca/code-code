@@ -1,11 +1,12 @@
 //! Keep the selected workspace, active threads and live subagents in sync with the host.
 use std::collections::HashSet;
 
+use agent_chat_model::closing::Closed;
 use gpui_kit::Context;
 use loft_protocol::{Event, EventEnvelope, ForkKind, Thread, ThreadId, ThreadStatus, Topic};
 
 use super::{AppStore, StoreEvent};
-use crate::active::{Closed, is_working};
+use crate::active::is_working;
 
 /// Compare with the previous record before the client replaces and reorders it.
 #[derive(Default)]
@@ -66,7 +67,7 @@ impl AppStore {
     }
 
     fn on_thread_updated(&mut self, thread: &Thread, changes: ThreadChanges, cx: &mut Context<Self>) {
-        let closed = (thread.active_at_ms == Some(0)).then(|| self.heard_closed(&thread.id));
+        let closed = (thread.active_at_ms == Some(0)).then(|| self.closes.told(&thread.id));
         if changes.activity && self.selected.as_ref() == Some(&thread.id) {
             match closed {
                 Some(Closed::ShowsNext) => self.follow_close(true, cx),

@@ -20,13 +20,6 @@ pub(super) enum Selection {
     Thread(ThreadId),
 }
 
-/// A close asked, until the host tells it as a change of the thread.
-pub(super) struct Closing {
-    pub(super) thread: ThreadId,
-    /// The chat opened the thread again since: this close is over by the time it comes.
-    reopened: bool,
-}
-
 impl Store {
     /// The thread shown.
     pub fn selected(&self) -> Option<&ThreadId> {
@@ -191,35 +184,26 @@ impl Store {
         if self.client.is_none() {
             return;
         }
-        if activity == ThreadActivity::Open {
-            for closing in self.closing.iter_mut().filter(|closing| closing.thread == *id) {
-                closing.reopened = true;
-            }
+        if activity == ThreadActivity::Open && !self.closes.opens(id) {
+            return;
         }
         self.request(Request::SetThreadActive { thread_id: id.clone(), activity, stop: false });
-    }
-
-    /// The host says `id` is closed; whether this chat asked for it and opened it again.
-    pub(super) fn closed_before_reopening(&mut self, id: &ThreadId) -> bool {
-        let asked = self.closing.iter().position(|closing| closing.thread == *id);
-        asked.is_some_and(|ix| self.closing.remove(ix).reopened)
     }
 
     /// The program showing the chat closes thread `id`; it says how that ended with
     /// [`Self::answered_close`].
     pub fn starts_closing(&mut self, id: &ThreadId) {
-        self.closing.push(Closing { thread: id.clone(), reopened: false });
+        self.closes.start(id.clone(), false);
     }
 
-    /// The close of thread `id` started last is over: it `closed`, or stays open.
+    /// The close of thread `id` is over: it `closed`, or stays open.
     pub fn answered_close(&mut self, id: &ThreadId, closed: bool) {
-        let told = self.workspace.thread(id).is_some_and(|thread| thread.active_at_ms == Some(0));
-        // The host's word that it closed is still to come.
-        if closed && !told {
-            return;
-        }
-        if let Some(ix) = self.closing.iter().rposition(|closing| closing.thread == *id) {
-            self.closing.remove(ix);
+        if self.closes.answered(id, closed) {
+            self.publish_active(id, ThreadActivity::Open);
+            // The workspace that showed with it ended with the close.
+            if closed && self.requested_thread() == Some(id) {
+                self.refresh_selection();
+            }
         }
     }
 
@@ -539,14 +523,5 @@ pub(crate) mod tests {
         store.close_idle();
         let asked = store.take_events();
         assert!(matches!(asked.as_slice(), [StoreEvent::CloseIdle(threads)] if *threads == [ThreadId("idle".into())]), "{asked:?}");
-
-        // A thread that stays open is not taken for one closed here when another client closes it.
-        let id = ThreadId("idle".into());
-        store.starts_closing(&id);
-        store.answered_close(&id, false);
-        assert!(store.closing.is_empty());
-        store.starts_closing(&id);
-        store.answered_close(&id, true);
-        assert_eq!(store.closing.len(), 1, "the host has yet to say it closed");
     }
 }

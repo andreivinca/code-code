@@ -4,6 +4,7 @@
 //! state applied on the GPUI main thread).
 
 use agent_chat_connect::Where;
+use agent_chat_model::closing::Closes;
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity, Window};
 use loft_client::model::WorkspaceModel;
 use loft_client::{Client, ClientEvent};
@@ -212,7 +213,7 @@ pub struct AppStore {
     /// Draft moves in flight. No send or editor action may target the previous checkout.
     pub(crate) moving: HashSet<ThreadId>,
     /// The closes asked of the host that have not come back yet, in the order asked.
-    pub(crate) closing: Vec<crate::active::Closing>,
+    pub(crate) closes: Closes,
     /// Commands an agent offers in a folder, asked without a session
     /// (Codex's skills), by (harness, folder); `None` while asking.
     pub commands: HashMap<(String, String), Option<Vec<loft_protocol::SlashCommandInfo>>>,
@@ -367,7 +368,7 @@ impl AppStore {
             selected: None,
             selection: Selection::Immediate,
             moving: Default::default(),
-            closing: Vec::new(),
+            closes: Closes::default(),
             commands: HashMap::new(),
             unsent: HashMap::new(),
             forking: false,
@@ -705,7 +706,7 @@ impl AppStore {
         self.return_check = None;
         self.offered = None;
         self.client = None;
-        self.closing.clear();
+        self.closes.clear();
         self.ws_ready = false;
         if let Some(subs) = &mut self.request_subs {
             subs.clear();
@@ -1412,7 +1413,7 @@ impl AppStore {
         }
         self.threads.remove(thread_id);
         self.unsent.remove(thread_id);
-        self.closing.retain(|closing| closing.thread != *thread_id);
+        self.closes.forget(thread_id);
         let subs: Vec<u64> = self
             .subs
             .iter()
