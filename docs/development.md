@@ -125,7 +125,7 @@ are not committed.
    through the target (`Target::path`, `Target::file`), which refuses one outside it. A call
    that waits for the engine awaits `wait_until`. Its JSON goes in `reports.rs` when another
    tool answers the same way.
-3. Document it in [mcp.md](mcp.md) and the README's tool table.
+3. Document it in [mcp.md](mcp.md) and the website's list, `website/src/site/tools.ts`.
 
 ## Testing threads' workspaces
 
@@ -173,9 +173,9 @@ See "Adding a plugin" in [architecture.md](architecture.md#adding-a-plugin): a c
 `crates/plugins/` implementing `ProjectPlugin` and `ProjectModel`, added to the workspace
 members and registered in `plugins()` in `src/main.rs`. Its MCP tools come from
 `ProjectPlugin::agent_tools` and `ProjectModel::call_agent_tool`. Document them in
-[mcp.md](mcp.md). If a tool reads or writes files directly, return their absolute paths
-from `ProjectModel::agent_tool_paths`, including destinations derived from project settings.
-MCP checks the paths against the thread's workspace before invoking the tool.
+[mcp.md](mcp.md) and `website/src/site/tools.ts`. If a tool reads or writes files directly,
+return their absolute paths from `ProjectModel::agent_tool_paths`, including destinations
+derived from project settings. MCP checks the paths against the thread's workspace before invoking the tool.
 
 ## Adding a palette or a status bar button
 

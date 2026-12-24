@@ -4,6 +4,7 @@ import { fixes, guides, topics, repo, type Topic } from "./guides";
 import { Artwork } from "./Artwork";
 import { Preview } from "./Preview";
 import { Shortcuts } from "./Shortcuts";
+import { McpTools } from "./McpTools";
 import { DownloadPage } from "./Download";
 function Command({ text }: { text: string }) {
   const target = useRef<HTMLElement>(null);
@@ -102,6 +103,7 @@ export function Docs({ topic }: { topic: Topic }) {
       <h1>{topic.title}</h1>
       <p className="summary">{topic.summary}</p>
       {topic.id === "download" && <DownloadPage />}
+      {topic.id === "mcp-tools" && <McpTools />}
       {topic.id === "shortcuts" && <Shortcuts />}
       {topic.id === "help" && (
         <>

@@ -481,6 +481,7 @@ code {
 }
 .build,
 .keyRow,
+.toolRow,
 .docs details {
   border-bottom: 1px solid var(--edge);
   padding: 16px 0;
@@ -499,6 +500,15 @@ code {
   max-width: 50%;
   flex: none;
   overflow-wrap: anywhere;
+}
+.toolRow {
+  display: grid;
+  grid-template-columns: 250px 1fr;
+  align-items: baseline;
+  gap: 6px 20px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
 }
 .filter {
   padding: 15px;
@@ -627,10 +637,10 @@ dialog .filter {
     padding-bottom: 12px;
   }
   nav h3 {
-    margin-block: 14px 5px;
+    margin-block: 12px 5px;
   }
   nav a {
-    padding: 11px;
+    padding: 10px 11px;
   }
 }
 @container (max-width:800px) {
@@ -748,6 +758,9 @@ dialog .filter {
   .docs .step p,
   .docs .step .command {
     margin-left: 0;
+  }
+  .toolRow {
+    grid-template-columns: 1fr;
   }
 }
 @container (max-width:440px) {

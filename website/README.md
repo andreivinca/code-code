@@ -19,7 +19,7 @@ Try opening `src/main.rs`, editing a line, then switching to Changes. Type `help
 
 ## Structure
 
-- `src/site/` contains the site navigation, artwork, guides, shortcut reference and search. Keep the content in sync with `docs/user-guide.md` and the desktop README.
+- `src/site/` contains the site navigation, artwork, guides, shortcut reference and search. Keep the content in sync with `docs/user-guide.md` and the desktop README, and the tools in `src/site/tools.ts` with `docs/mcp.md`.
 - `src/site/Download.tsx` lists packages from the public GitHub releases API. Update its fallback when publishing a release so the links still work if the API is unavailable.
 
 - `src/Demo.tsx` composes the panels. Shared interaction state lives in `src/state.ts` and sample files in `src/data.ts`.

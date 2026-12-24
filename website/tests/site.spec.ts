@@ -87,10 +87,24 @@ test("guides, keyboard search and shortcut filters", async ({ page }) => {
   await page.getByText("Keyboard shortcuts", { exact: true }).click();
   await page.getByPlaceholder("Filter by key or action").fill("step over");
   await expect(page.locator(".keyRow")).toHaveText(["Step overF10"]);
+  await page.getByPlaceholder("Filter by key or action").fill("go to lead");
+  await expect(page.locator(".keyRow")).toHaveText(["Go to LeadAlt+M"]);
   await page.locator("nav").getByText("Troubleshooting").click();
   await page.locator("summary").first().click();
   await page.getByText("Read more →").first().click();
   await expect(page.locator("h1")).toHaveText("Projects & layout");
+});
+test("the MCP tools are found by search and filtered", async ({ page }) => {
+  await page.goto("/#mcp");
+  await expect(page.locator("h1")).toHaveText("MCP integration");
+  await page.keyboard.press("/");
+  await page
+    .getByPlaceholder("Search guides and shortcuts")
+    .fill("rename_symbol");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("h1")).toHaveText("MCP tools");
+  await page.getByPlaceholder("Filter by tool or action").fill("set break");
+  await expect(page.locator(".toolRow code")).toHaveText(["set_breakpoints"]);
 });
 test("downloads remain available when the GitHub API is offline", async ({
   page,

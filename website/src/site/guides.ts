@@ -15,6 +15,7 @@ import {
   Plug,
   Terminal,
   HelpCircle,
+  Wrench,
   type LucideIcon,
 } from "lucide-react";
 import type { PreviewMode } from "./Preview";
@@ -373,7 +374,7 @@ export const guides: Topic[] = [
       ],
       [
         "Check what is open",
-        "Ask the client to call list_projects and get_status. Use get_diagnostics for current language server errors and get_build_errors for the last compilation.",
+        "Ask the client to call list_projects and get_status. Use get_diagnostics for current language server errors and get_build_errors for the last compilation. MCP tools under Reference lists the rest.",
       ],
       [
         "Inspect a paused process",
@@ -383,6 +384,13 @@ export const guides: Topic[] = [
   },
 ];
 export const reference: Topic[] = [
+  {
+    id: "mcp-tools",
+    icon: Wrench,
+    title: "MCP tools",
+    summary:
+      "Everything an agent can do in the IDE: build, debug, edit, search and more.",
+  },
   {
     id: "shortcuts",
     icon: Keyboard,

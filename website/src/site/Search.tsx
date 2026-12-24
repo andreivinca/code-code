@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Search, X, CornerDownLeft } from "lucide-react";
 import { topics, fixes } from "./guides";
 import { keys } from "./Shortcuts";
+import { tools } from "./tools";
 export function SearchBox({ close }: { close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [query, filter] = useState("");
@@ -17,6 +18,7 @@ export function SearchBox({ close }: { close: () => void }) {
           : "",
         t.steps?.flat().join(" "),
         t.id === "shortcuts" ? JSON.stringify(keys) : "",
+        t.id === "mcp-tools" ? JSON.stringify(tools) : "",
       ]
         .join(" ")
         .toLowerCase();
