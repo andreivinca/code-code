@@ -27,7 +27,11 @@ impl Screen {
         if colors == Colors::Console {
             write!(stdout(), "{}", console::set_palette())?;
         }
-        execute!(stdout(), EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste)?;
+        execute!(stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+        // A Windows console would pass the marks around a paste on as keys (`input`).
+        if !cfg!(windows) {
+            execute!(stdout(), EnableBracketedPaste)?;
+        }
         // Terminals that tell Ctrl+Shift+P from Ctrl+P do so only once asked.
         if supports_keyboard_enhancement().unwrap_or(false) {
             execute!(stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;

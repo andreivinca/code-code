@@ -11,6 +11,7 @@ mod app;
 mod bars;
 mod chats;
 mod documents;
+mod input;
 mod layout;
 mod overlays;
 mod panels;

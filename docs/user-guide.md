@@ -34,7 +34,11 @@ way.
 - **Each UI's own:** its panels and their sizes, the project it shows, its tabs and cursors.
 
 On Linux there is also a headless install (`…-headless.tar.gz`), with `serve` and `tui` only,
-which needs none of the desktop's libraries. The terminal UI does not run on Windows yet.
+which needs none of the desktop's libraries.
+
+On Windows, type `code-code` in a terminal, not `code-code.exe`: that is `code-code.com`, which
+stands beside it and which the shell waits for. The desktop app and `code-code serve` go on
+without the terminal there.
 
 Two commands are for agents' hooks: `code-code context [project]` prints what you have in front of
 you as JSON, and `code-code hook post-edit` is a Claude Code PostToolUse hook that reports the
@@ -634,8 +638,8 @@ On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 Projects, Chat, the documents over the terminals, and Explorer, Search and Changes, laid out as
 in the window. It needs a terminal with a mouse and, to look the same, true color. On the screen of
 a Linux machine without a desktop it has 16 colors, chosen near these, and no mouse; the
-console's font lacks some of the icons. It does not
-run on Windows yet.
+console's font lacks some of the icons. On Windows, use Windows Terminal: what is
+copied may not reach the clipboard from the older console window.
 
 - **Keys:** the ones [for the whole app](#keyboard-shortcuts) work here too, the Alt+arrows go to
   the panel beside as Alt+H/J/K/L do, and Alt+Shift+Left/Right goes back and forward. Alt+G puts a

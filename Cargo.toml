@@ -84,6 +84,14 @@ description = "A minimal Visual Studio-like IDE, with plugins for .NET solutions
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "code-code"
+
+# code-code.com of the Windows packages, which has a shell wait for `code-code tui`.
+[[bin]]
+name = "code-code-console"
+path = "src/console.rs"
+# Its command line is code-code's, whose tests are run with that.
+test = false
 
 [dependencies]
 code-code-core.workspace = true
@@ -111,13 +119,15 @@ desktop = ["dep:code-code-gui"]
 sql = ["dep:code-code-sql-plugin"]
 
 # The phone's client, tried against this code-code (tests/phone_client.rs).
+# A terminal to run it in (tests/terminal.rs).
 [dev-dependencies]
+alacritty_terminal = "0.26.0"
 code-code-remote-client.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 
-# Lets `code-code update` print to the terminal that ran it (code-code.exe is a windowed program).
+# Lets `code-code tui` work in the terminal that ran it (code-code.exe is a windowed program).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 

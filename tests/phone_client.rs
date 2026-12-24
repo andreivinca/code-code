@@ -6,6 +6,8 @@
 //! user's own, whatever the environment says.
 #![cfg(unix)]
 
+mod home;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -15,6 +17,8 @@ use code_code_core::plugin::view::FormValues;
 use code_code_remote_client::{Event, Session, calls};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc::UnboundedReceiver;
+
+use home::{Home, app_dir, environment, free_port};
 
 /// How long code-code may take to start or to answer.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -51,10 +55,9 @@ exit 255
 
 /// A computer with code-code serving a project, in a folder of the test's own.
 struct Computer {
-    /// The folder, removed when dropped.
-    _folder: tempfile::TempDir,
-    /// The folder by its real path, as code-code names folders: macOS's
-    /// temporary folder is reached through a link.
+    /// Its home and folders, removed when dropped.
+    _home: Home,
+    /// The folder they are in.
     root: PathBuf,
     port: u16,
     /// `code-code serve`, stopped when dropped.
@@ -87,23 +90,12 @@ impl Computer {
     /// code-code serving the folder project `work/api` of its home, with `machines`
     /// added as its state keeps them, once `prepare` had its way with its folder.
     async fn start_with(machines: serde_json::Value, prepare: impl FnOnce(&Path)) -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let root = code_code_core::paths::canonical(folder.path()).unwrap();
-        for dir in ["home/work/api", "home/work/web", "config", "data", "run", "state", "cache", "bin"] {
-            std::fs::create_dir_all(root.join(dir)).unwrap();
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(root.join("run"), std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let config = app_dir(&root, "config");
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(config.join("state.json"), serde_json::json!({ "mcp_port": port, "machines": machines }).to_string()).unwrap();
+        let port = free_port();
+        let home = Home::new(port, machines);
+        let root = home.root.clone();
         prepare(&root);
         let server = code_code(&root).arg("serve").arg(root.join("home/work/api")).spawn().unwrap();
-        let computer = Self { _folder: folder, root, port, server };
+        let computer = Self { _home: home, root, port, server };
         let endpoint = app_dir(&computer.root, "run").join("remote.json");
         let started = tokio::time::Instant::now();
         while !endpoint.exists() {
@@ -124,29 +116,6 @@ impl Computer {
         let (session, events) = tokio::time::timeout(PATIENCE, Session::connect(stream, PHONE)).await.unwrap().unwrap();
         (session, events, relay)
     }
-}
-
-/// code-code's folder that the XDG variable of `xdg` (`config`, `run`) moves
-/// into the computer in `root`. macOS keeps both in the home's Application Support.
-fn app_dir(root: &Path, xdg: &str) -> PathBuf {
-    if cfg!(target_os = "macos") {
-        root.join("home/Library/Application Support/code-code")
-    } else {
-        root.join(xdg).join("code-code")
-    }
-}
-
-/// The variables that give code-code the home and folders of the computer in `root`.
-fn environment(root: &Path) -> [(&'static str, PathBuf); 7] {
-    [
-        ("HOME", root.join("home")),
-        ("AGENT_CHAT_HOME", root.join("chat")),
-        ("XDG_CONFIG_HOME", root.join("config")),
-        ("XDG_DATA_HOME", root.join("data")),
-        ("XDG_RUNTIME_DIR", root.join("run")),
-        ("XDG_STATE_HOME", root.join("state")),
-        ("XDG_CACHE_HOME", root.join("cache")),
-    ]
 }
 
 /// code-code, with the home and folders of the computer in `root` and the

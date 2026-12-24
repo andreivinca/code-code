@@ -24,7 +24,7 @@ use code_code_nodejs::NodePlugin;
 use code_code_remote::{RemoteCodeCodePlugin, Running};
 use code_code_rust::RustPlugin;
 
-use command_line::{CommandLine, Request};
+use command_line::{CommandLine, Request, TerminalUse};
 
 /// The kinds of project code-code knows, and of remote project, registered at start.
 fn plugins() -> Plugins {
@@ -91,8 +91,9 @@ fn update() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Print to the terminal that ran this command. code-code.exe is a windowed program, so
-/// Windows gives it no console of its own.
+/// Work in the terminal that ran this command. code-code.exe is a windowed program, so
+/// Windows gives it no console of its own. A shell waits for it only when it was asked for
+/// code-code.com (`console.rs`).
 #[cfg(windows)]
 fn attach_console() {
     use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
@@ -127,8 +128,8 @@ fn desktop(_open: Option<PathBuf>) -> anyhow::Result<()> {
 }
 
 /// Do what the command line asks.
-fn run(line: CommandLine) -> anyhow::Result<()> {
-    match line.request()? {
+fn run(request: Request) -> anyhow::Result<()> {
+    match request {
         Request::Desktop(open) => desktop(open),
         Request::Tui(open) => code_code_tui::run(open, plugins()),
         Request::Serve { open, for_ui } => service::serve(open, for_ui, plugins()),
@@ -151,10 +152,11 @@ fn main() {
         attach_console();
         said.exit()
     });
-    if line.prints() {
+    let request = line.request();
+    if request.as_ref().map_or(true, |request| request.terminal_use() == TerminalUse::Shows) {
         attach_console();
     }
-    if let Err(e) = run(line) {
+    if let Err(e) = request.and_then(run) {
         eprintln!("{e:#}");
         std::process::exit(1);
     }

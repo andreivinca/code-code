@@ -35,6 +35,9 @@ The build must stay warning-free (TR-70).
 Diagnostic: `code-code --dump <solution>` prints the configurations, launch profiles, startable
 projects and explorer item count the parser sees, without opening a window.
 
+A build has code-code.com under its own name: on Windows run
+`target\debug\code-code-console.exe tui [path]`, or `cargo run -- tui [path]`, as cargo waits.
+
 Rebuilding on Windows fails with "Access is denied" while `code-code.exe` is running; close it first.
 
 ## Repository layout
@@ -65,7 +68,8 @@ crates/plugins/rust/  Cargo workspaces and debugging with CodeLLDB
 crates/plugins/sql/  PostgreSQL and SQL Server projects
 crates/plugins/remote/  remote projects, replicas and tunnels
 mobile/       the shared phone app, desktop preview and platform builds
-src/          the code-code binary: the commands (`command_line.rs`) and the service (`service.rs`)
+src/          the code-code binary: the commands (`command_line.rs`) and the service (`service.rs`);
+              and code-code.com of the Windows packages (`console.rs`)
 docs/         this documentation
 ```
 

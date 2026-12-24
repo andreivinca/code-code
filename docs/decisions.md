@@ -758,8 +758,8 @@ Short records of choices that are not obvious from the code. Newest last.
   and the window's MCP tools into `code-code-mcp` (`LayoutWindow`), so there is one of each.
 - **Consequences:** a terminal takes every key it has the keyboard for, except the few that
   move between panels. Copying goes through the terminal (OSC 52), which cannot be asked for its
-  clipboard. It shows the same core as the desktop (D-38). It does
-  not run on Windows yet, where code-code is built without a console.
+  clipboard. It shows the same core as the desktop (D-38). On Windows a program of its own runs
+  it in the console (D-39).
 
 ## D-38 One core per machine, shown by its UIs
 
@@ -793,3 +793,22 @@ Short records of choices that are not obvious from the code. Newest last.
   `core.json` outlives one too, and another program may have its port by then: it counts only
   while the lock is held. A core does not start beside a code-code from before the lock, which it
   knows by its MCP answer.
+
+## D-39 A console program beside code-code.exe
+
+- **Context:** code-code.exe is a windowed program, as one with a console flashes it whenever the
+  desktop app opens from a shortcut. A shell does not wait for a windowed program: its prompt and
+  the terminal UI would take each other's keys.
+- **Decision:** the Windows packages have `code-code.com` too, as Visual Studio has `devenv.com`.
+  A shell runs it for `code-code`, as `.com` comes before `.exe`. It is a small console program
+  (`src/console.rs`, built as `code-code-console`) that runs code-code.exe with its own command
+  line, input and output, and ends with its code. code-code.exe joins that console for what shows
+  something there. What goes on without the terminal, the desktop app and the service, is only
+  started, as before.
+- **Alternatives:** a console code-code.exe asking for no console of its own in its manifest works
+  from Windows 11 24H2 only. A second whole code-code doubles the package.
+- **Consequences:** everything else goes on running code-code.exe itself: shortcuts, agents, the
+  core a UI starts, code-codes of other machines given its path. Typing `code-code.exe tui` does
+  not work, as the shell does not wait. A Windows console also tells a terminal program less: a
+  paste arrives as typed keys and AltGr as Ctrl+Alt, which the terminal UI's `input.rs` makes a
+  paste and a character again.

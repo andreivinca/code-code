@@ -103,7 +103,12 @@ impl Colors {
     /// Those the terminal this program runs in says it draws.
     pub fn of_terminal() -> Self {
         let variable = |name: &str| std::env::var(name).unwrap_or_default();
-        Self::said_by(&variable("TERM"), &variable("COLORTERM"))
+        let term = variable("TERM");
+        // A Windows console sets neither variable, and draws any color.
+        if cfg!(windows) && term.is_empty() {
+            return Self::Any;
+        }
+        Self::said_by(&term, &variable("COLORTERM"))
     }
 
     fn said_by(term: &str, colorterm: &str) -> Self {

@@ -66,7 +66,8 @@ export function DownloadPage() {
       <p>
         Choose the MSI for a per-user installation with optional shortcuts and
         PATH integration. For a portable ZIP, extract the entire folder and run{" "}
-        <code>code-code.exe</code>. Choose ARM64 only for Windows on Arm.
+        <code>code-code.exe</code>, or <code>code-code tui</code> in Windows
+        Terminal. Choose ARM64 only for Windows on Arm.
       </p>
       <h3>Linux & macOS</h3>
       <p>

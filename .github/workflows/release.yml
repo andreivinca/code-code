@@ -116,6 +116,8 @@ jobs:
           $name = "code-code-$env:TAG-${{ matrix.suffix }}"
           New-Item -ItemType Directory $name | Out-Null
           Copy-Item target/release/code-code.exe, target/release/agent-chat-host.exe, README.md, LICENSE, THIRD_PARTY_NOTICES.md $name
+          # What a shell runs for `code-code`: .com comes before .exe.
+          Copy-Item target/release/code-code-console.exe "$name/code-code.com"
           Invoke-WebRequest "https://github.com/Samsung/netcoredbg/releases/download/$env:NETCOREDBG/netcoredbg-win64.zip" -OutFile netcoredbg.zip
           Expand-Archive netcoredbg.zip -DestinationPath $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"

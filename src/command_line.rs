@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 ///
 /// Without a command it opens the desktop app, or the terminal UI where there is no display.
 #[derive(Debug, Parser)]
-#[command(name = "code-code", version, args_conflicts_with_subcommands = true)]
+#[command(name = "code-code", bin_name = "code-code", version, args_conflicts_with_subcommands = true)]
 pub struct CommandLine {
     #[command(subcommand)]
     command: Option<Command>,
@@ -94,6 +94,27 @@ pub enum Request {
     Dump(PathBuf),
 }
 
+/// What a request does with the terminal it is made in.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TerminalUse {
+    /// It goes on without it: a window of its own, or a service.
+    Unused,
+    /// It shows the person at the terminal something.
+    Shows,
+    /// Its input and output are another program's.
+    Pipes,
+}
+
+impl Request {
+    pub fn terminal_use(&self) -> TerminalUse {
+        match self {
+            Self::Desktop(_) | Self::Serve { .. } => TerminalUse::Unused,
+            Self::Tui(_) | Self::Status | Self::Stop { .. } | Self::Update | Self::Dump(_) => TerminalUse::Shows,
+            Self::Context(_) | Self::PostEditHook | Self::McpStdio { .. } | Self::RemoteStdio => TerminalUse::Pipes,
+        }
+    }
+}
+
 impl CommandLine {
     /// What is asked; fails when it is to open what is not there.
     pub fn request(self) -> anyhow::Result<Request> {
@@ -118,11 +139,6 @@ impl CommandLine {
             None if shows_desktop() => Request::Desktop(existing(self.path)?),
             None => Request::Tui(existing(self.path)?),
         })
-    }
-
-    /// Whether it asks for something printed for a person.
-    pub fn prints(&self) -> bool {
-        matches!(self.command, Some(Command::Status | Command::Stop { .. } | Command::Update))
     }
 }
 
@@ -159,7 +175,7 @@ mod tests {
 
     use clap::{CommandFactory as _, Parser as _};
 
-    use super::{CommandLine, Request};
+    use super::{CommandLine, Request, TerminalUse};
 
     fn request(args: &[&str]) -> anyhow::Result<Request> {
         CommandLine::try_parse_from(["code-code"].iter().chain(args))?.request()
@@ -196,6 +212,17 @@ mod tests {
         assert_eq!(request(&["hook", "post-edit"]).unwrap(), Request::PostEditHook);
         assert_eq!(request(&["context", "shop"]).unwrap(), Request::Context(Some("shop".into())));
         assert_eq!(request(&["--dump"]).unwrap(), Request::Dump(PathBuf::from(".")));
+    }
+
+    #[test]
+    fn a_shell_waits_for_what_works_in_its_terminal() {
+        let terminal_use = |args: &[&str]| request(args).unwrap().terminal_use();
+        assert_eq!(terminal_use(&["tui", "."]), TerminalUse::Shows);
+        assert_eq!(terminal_use(&["status"]), TerminalUse::Shows);
+        assert_eq!(terminal_use(&["desktop"]), TerminalUse::Unused);
+        assert_eq!(terminal_use(&["serve"]), TerminalUse::Unused);
+        assert_eq!(terminal_use(&["--mcp-stdio"]), TerminalUse::Pipes);
+        assert_eq!(terminal_use(&[code_code_remote::RELAY_ARG]), TerminalUse::Pipes);
     }
 
     #[test]

@@ -14,7 +14,6 @@ pub use actions::{Action, SearchOption};
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use agent_chat_tui::News;
@@ -24,11 +23,12 @@ use code_code_core::plugin::icons::KindLook;
 use code_code_core::runtime::{self, Model, Task};
 use code_code_core::workspace::{Command, Reply};
 use code_code_tui_kit::theme::Colors;
-use ratatui::crossterm::event::{self, Event as Input};
+use ratatui::crossterm::event::Event as Input;
 use ratatui::layout::Position;
 use smol::channel::{Receiver, Sender, unbounded};
 
 use crate::chats::Chats;
+use crate::input;
 use crate::layout::{Layout, Panel};
 use crate::overlays::{Overlay, Palette, Prompt, Toasts};
 use crate::panels::ProjectsPanel;
@@ -170,7 +170,7 @@ impl App {
     /// Have what the user types and clicks arrive among the app's messages, until the
     /// terminal is gone.
     fn follow_input(&self) {
-        let (inputs, messages) = (read_input(), self.messages.clone());
+        let (inputs, messages) = (input::read(), self.messages.clone());
         runtime::spawn(async move {
             while let Ok(input) = inputs.recv().await {
                 if messages.send(Message::Input(input)).await.is_err() {
@@ -274,18 +274,4 @@ impl App {
         }
         self.clipboard = text;
     }
-}
-
-/// Read what the user types and clicks on a thread of its own; it ends once the terminal
-/// is gone.
-fn read_input() -> Receiver<Input> {
-    let (inputs, incoming) = unbounded();
-    thread::spawn(move || {
-        while let Ok(input) = event::read() {
-            if inputs.send_blocking(input).is_err() {
-                return;
-            }
-        }
-    });
-    incoming
 }
