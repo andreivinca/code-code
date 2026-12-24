@@ -30,14 +30,17 @@ const CODE_CODE: &str = env!("CARGO_BIN_EXE_code-code-console");
 
 /// The home of a code-code that serves projects, for one test at a time. On Windows such a
 /// code-code has the settings of the user running the test, so there is none but on a build
-/// server.
+/// server. No chat host starts in it, as one would go on after the test: a file is where it
+/// would have its folder.
 fn serving_home() -> Option<(Home, MutexGuard<'static, ()>)> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     if cfg!(windows) && std::env::var_os("CI").is_none() {
         return None;
     }
     let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    Some((Home::new(free_port(), serde_json::json!([])), turn))
+    let home = Home::new(free_port(), serde_json::json!([]));
+    std::fs::write(home.root.join("chat"), "").unwrap();
+    Some((home, turn))
 }
 
 #[derive(Clone)]
