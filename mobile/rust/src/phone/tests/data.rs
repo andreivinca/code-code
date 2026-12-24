@@ -69,6 +69,16 @@ fn title(fixture: &Fixture, cx: &mut TestAppContext) -> String {
     cx.update_window(fixture.window, |_, window, _| window.find("document-title").label().unwrap_or_default().to_owned()).unwrap()
 }
 
+/// Wait until the document shown is the one titled `expected`.
+#[track_caller]
+fn wait_for_title(fixture: &Fixture, expected: &str, cx: &mut TestAppContext) {
+    let deadline = Instant::now() + PATIENCE;
+    while title(fixture, cx) != expected {
+        assert!(Instant::now() < deadline, "{expected} didn't show in time");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Where `id` is on the screen.
 #[track_caller]
 fn bounds(fixture: &Fixture, id: impl Into<ElementId>, cx: &mut TestAppContext) -> Bounds<Pixels> {
@@ -334,12 +344,14 @@ fn a_query_s_database_is_chosen_and_the_query_closes(cx: &mut TestAppContext) {
     write_query(&fixture, "select 1", cx);
     fixture.tap("query-context", cx);
     fixture.wait("sheet-content", false, cx);
+    let read = fixture.machine.calls("get_query");
     fixture.tap_label("archive", cx);
     fixture.wait_until("the database chosen", || fixture.machine.calls("set_query_context") == 1, cx);
+    fixture.wait_until("the query read again", || fixture.machine.calls("get_query") > read, cx);
     fixture.tap("new-query", cx);
     fixture.wait_until("another query", || fixture.machine.query_text("Query 2.sql").is_some(), cx);
     fixture.wait_until("what was typed on the machine", || fixture.machine.query_text(QUERY).as_deref() == Some("select 1"), cx);
-    fixture.settle(cx);
+    wait_for_title(&fixture, "Query 2.sql", cx);
     fixture.tap("open-documents", cx);
     fixture.tap_label("Close Query 2.sql", cx);
     fixture.wait_until("the query closed", || fixture.machine.query_text("Query 2.sql").is_none(), cx);

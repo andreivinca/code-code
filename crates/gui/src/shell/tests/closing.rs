@@ -1,5 +1,6 @@
 //! Closing a thread ends everything it started, once the user agreed to stop what runs.
 
+use code_code_core::runtime::block_on;
 use code_code_core::workspace::WorkspaceState as _;
 use loft_protocol::ThreadStatus;
 
@@ -42,7 +43,12 @@ impl Fixture {
         self.until("the command's terminal opens", cx, |this, _| {
             this.ide.read().current().is_some_and(|current| current.read().terminal_tabs().iter().any(|tab| tab.title == "Long"))
         });
-        std::thread::sleep(Duration::from_secs(1));
+        let owner = Self::owner(&self.app);
+        let deadline = Instant::now() + PATIENCE;
+        while block_on(Ide::work_of_thread(&self.ide, &owner, &id.0)).is_empty() {
+            assert!(Instant::now() < deadline, "the terminal never ran the command");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 
@@ -146,7 +152,7 @@ fn a_thread_closed_from_elsewhere_closes_in_the_window(cx: &mut TestAppContext) 
     fixture.until_both_show(&id, &fixture.app, cx);
     fixture.until("the host heard the opening", cx, |this, _| this.thread(&id).active_at_ms.is_some_and(|at| at > 0));
     let ix = fixture.ide.read().active();
-    let running = code_code_core::runtime::block_on(code_code_chat::closing::close_here(&fixture.ide, ix, id.clone(), false)).unwrap();
+    let running = block_on(code_code_chat::closing::close_here(&fixture.ide, ix, id.clone(), false)).unwrap();
     assert!(running.is_empty());
     assert_eq!(fixture.thread(&id).active_at_ms, Some(0));
     fixture.until("closing the last thread hides Chat", cx, |this, cx| this.shows_files_only(&this.app, cx));
