@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes. A closed thread's agent ends with all it runs, and so does one idle for a day.
 //! One actor per active thread. It owns the harness session, maps native ids
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
@@ -10,8 +10,8 @@ use loft_harness::{
 };
 use loft_protocol::{
     AttachmentRef, CheckoutOrigin, DecisionKind, Delta, DeltaChannel, ErrorBody, ErrorCode, Event,
-    ForkKind, HandoffDelivery, HandoffStrategy, HarnessId, Item, ItemBody, ItemId, ItemStatus,
-    LOCAL_CHOICE, LimitStop, MAPPED_CHECKOUT, PermissionMode, QueuedMessage, REUSE_ORIGINAL,
+    ForkKind, HandoffDelivery, HandoffStrategy, HarnessId, IDLE_CLOSE_MS, Item, ItemBody, ItemId,
+    ItemStatus, LOCAL_CHOICE, LimitStop, MAPPED_CHECKOUT, PermissionMode, QueuedMessage, REUSE_ORIGINAL,
     RequestId, RequestKind, RequestStatus, Response, RuntimeRequest, Thread, ThreadStatus,
     ThreadWorkspace, Turn, TurnId, TurnStatus, WORKTREE_CHOICE, WorkIn,
 };
@@ -22,6 +22,9 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
 pub(crate) type Reply = oneshot::Sender<CoreResult<Response>>;
+
+/// How long an agent with nothing to do is kept for its thread's next message.
+const AGENT_IDLE: std::time::Duration = std::time::Duration::from_millis(IDLE_CLOSE_MS as u64);
 
 pub(crate) enum ThreadCmd {
     /// The agent asks to do something that deletes or lasts beyond its
@@ -123,6 +126,8 @@ pub(crate) enum ThreadCmd {
     },
     SetActive {
         activity: loft_protocol::ThreadActivity,
+        /// With a close: stop what still runs of the thread too.
+        stop: bool,
         reply: Reply,
     },
     Rename {
@@ -242,6 +247,7 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         session_harness: None,
         session_pid: None,
         restart_session: false,
+        ending: false,
         turn: None,
         checkout_pass: None,
         turn_started: false,
@@ -303,6 +309,8 @@ struct ThreadActor {
     /// A setting the running session can't take live changed: restart it
     /// (resuming the conversation) once it's idle.
     restart_session: bool,
+    /// The thread was closed while something of it ran: its agent ends once that is done.
+    ending: bool,
     turn: Option<Turn>,
     /// The running turn's hold on its checkout (`checkout_gates.rs`), given back once no
     /// turn runs.
@@ -351,6 +359,7 @@ impl ThreadActor {
             if self.turn.is_none() && self.pending_start.is_none() {
                 self.checkout_pass = None;
             }
+            let idle_from = tokio::time::Instant::now();
             tokio::select! {
                 cmd = rx.recv() => match cmd {
                     Some(ThreadCmd::Delete { reply }) => {
@@ -368,13 +377,7 @@ impl ThreadActor {
                         return;
                     }
                     Some(ThreadCmd::ReconnectAgent { reply }) => {
-                        let result = if self.turn.is_some()
-                            || self.pending_start.is_some()
-                            || !self.thread.waiting_on.is_empty()
-                            || !self.requests.is_empty()
-                            || self.handovers > 0
-                            || self.items.values().any(|id| self.core.live().contains_key(id))
-                        {
+                        let result = if self.is_at_work() {
                             Err(ErrorBody::new(ErrorCode::Conflict,
                                 "Wait for the turn and background work to finish before reconnecting."))
                         } else {
@@ -465,6 +468,14 @@ impl ThreadActor {
                 _ = retry.tick(), if !self.unsaved.is_empty() => {
                     let _ = self.flush_output();
                 }
+                // By then every chat closed the thread for being idle.
+                _ = tokio::time::sleep_until(idle_from + AGENT_IDLE), if self.session.is_some() && !self.is_at_work() => {
+                    self.restart_session = true;
+                }
+            }
+            if self.ending && !self.send_next && !self.is_at_work() {
+                self.ending = false;
+                self.restart_session = true;
             }
             // Default omits the policy on turn/start. Reopen Codex so the
             // server cannot carry an explicit override into a default turn.
@@ -568,7 +579,7 @@ impl ThreadActor {
                 };
                 let _ = reply.send(res);
             }
-            ThreadCmd::SetActive { activity, reply } => {
+            ThreadCmd::SetActive { activity, stop, reply } => {
                 use loft_protocol::ThreadActivity::*;
                 if activity == Import && self.thread.active_at_ms.is_some() {
                     let _ = reply.send(Ok(Response::Ok));
@@ -579,12 +590,23 @@ impl ThreadActor {
                     Open | Import => now_ms(),
                     Close => 0,
                 });
+                let resumes = thread.limit.as_mut().filter(|limit| activity == Close && limit.resume);
+                let kept_from_resuming = resumes.map(|limit| limit.resume = false).is_some();
                 let result = self.core.commit(vec![Event::ThreadUpdated {
                     thread: thread.clone(),
                 }]).map(|_| {
                     self.thread = thread;
                     Response::Ok
                 });
+                if result.is_ok() {
+                    if kept_from_resuming {
+                        self.core.limit_changed(&self.thread.id, self.thread.limit);
+                    }
+                    match activity {
+                        Open | Import => self.ending = false,
+                        Close => self.end_agent(stop),
+                    }
+                }
                 let _ = reply.send(result);
             }
             ThreadCmd::Rename { title, reply } => {
@@ -1395,6 +1417,7 @@ impl ThreadActor {
         if self.thread.active_at_ms.is_some() {
             self.thread.active_at_ms = Some(now);
         }
+        self.ending = false;
         let previous_status = self.thread.status;
         self.thread.status = ThreadStatus::Running;
         self.thread.updated_at_ms = now;
@@ -2184,6 +2207,38 @@ impl ThreadActor {
         self.flush_output()?;
         self.stop_session().await;
         self.core.erase_thread(&self.thread).await
+    }
+
+    /// Whether something of the thread runs: a turn, work its agent left going in the
+    /// background, or a question somebody is to answer.
+    fn is_at_work(&self) -> bool {
+        self.turn.is_some()
+            || self.pending_start.is_some()
+            || !self.thread.waiting_on.is_empty()
+            || !self.requests.is_empty()
+            || self.handovers > 0
+            || self.items.values().any(|id| self.core.live().contains_key(id))
+    }
+
+    /// The thread was closed: its agent ends, with all it started. What still runs is
+    /// stopped when `stop`, else it is waited for. The conversation is kept, and the
+    /// thread's next message resumes it.
+    fn end_agent(&mut self, stop: bool) {
+        if self.is_at_work() && !stop {
+            self.ending = true;
+            return;
+        }
+        if self.turn.is_some() || !self.requests.is_empty() {
+            if let Some(session) = &self.session {
+                let _ = session.commands.send(SessionCommand::Interrupt);
+            }
+            self.setup_asked = None;
+            if let Err(err) = self.finish_turn(TurnStatus::Interrupted, None, None) {
+                tracing::error!(%err, "failed to record the turn stopped with its thread");
+            }
+        }
+        self.ending = false;
+        self.restart_session = true;
     }
 
     async fn stop_session(&mut self) {
@@ -3868,7 +3923,7 @@ mod permission_tests {
     use loft_harness::{Capabilities, Harness, SessionEnds};
     use std::time::Duration;
 
-    struct Codex(mpsc::UnboundedSender<SessionEnds>);
+    pub(super) struct Codex(pub(super) mpsc::UnboundedSender<SessionEnds>);
 
     impl Harness for Codex {
         fn id(&self) -> HarnessId {
@@ -3886,7 +3941,7 @@ mod permission_tests {
         }
     }
 
-    async fn next(commands: &mut mpsc::UnboundedReceiver<SessionCommand>) -> SessionCommand {
+    pub(super) async fn next(commands: &mut mpsc::UnboundedReceiver<SessionCommand>) -> SessionCommand {
         tokio::time::timeout(Duration::from_secs(5), commands.recv()).await.unwrap().unwrap()
     }
 
@@ -3943,5 +3998,149 @@ mod permission_tests {
         assert!(matches!(next(&mut reopened.commands).await, SessionCommand::StartTurn(_)));
         let turns = core.with_store(|store| store.turns(&id)).unwrap();
         assert_eq!(turns[2].permission_mode, Some(None));
+    }
+}
+
+#[cfg(test)]
+mod closing_tests {
+    use super::permission_tests::{Codex, next};
+    use super::*;
+    use loft_harness::{Harness as _, SessionEnds};
+    use loft_protocol::{Request, ThreadActivity, ThreadId};
+    use std::time::Duration;
+
+    /// A thread whose agent the test plays.
+    struct Played {
+        core: Arc<Core>,
+        id: ThreadId,
+        opened: mpsc::UnboundedReceiver<SessionEnds>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Played {
+        async fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let mut opts = crate::CoreOptions { chats_dir: dir.path().into(), ..Default::default() };
+            opts.config.titles.generate = false;
+            let (tx, opened) = mpsc::unbounded_channel();
+            let agent = Arc::new(Codex(tx));
+            let harness = agent.id();
+            let core = Core::new(loft_store::Store::open_in_memory().unwrap(), vec![agent], opts);
+            let Response::Thread { thread } = core.handle(Request::CreateChat { harness }).await.unwrap() else {
+                panic!("no chat");
+            };
+            Self { core, id: thread.id, opened, _dir: dir }
+        }
+
+        async fn ask(&self, request: Request) {
+            self.core.handle(request).await.unwrap();
+        }
+
+        /// Send `text`, and the session of the agent that takes it, its turn started.
+        async fn send(&mut self, text: &str) -> SessionEnds {
+            self.ask(Request::SendMessage { thread_id: self.id.clone(), text: text.into(), attachments: vec![] }).await;
+            let mut session = tokio::time::timeout(Duration::from_secs(5), self.opened.recv()).await.unwrap().unwrap();
+            while !matches!(next(&mut session.commands).await, SessionCommand::StartTurn(_)) {}
+            session.emit(HarnessEvent::TurnStarted);
+            session
+        }
+
+        async fn set_active(&self, activity: ThreadActivity, stop: bool) {
+            self.ask(Request::SetThreadActive { thread_id: self.id.clone(), activity, stop }).await;
+        }
+
+        fn thread(&self) -> Thread {
+            self.core.with_store(|store| store.thread(&self.id)).unwrap().unwrap()
+        }
+
+        /// Wait until the thread is as `wanted`.
+        async fn until(&self, wanted: impl Fn(&Thread) -> bool) {
+            for _ in 0..500 {
+                if wanted(&self.thread()) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the thread stayed {:?}", self.thread());
+        }
+    }
+
+    fn completed() -> HarnessEvent {
+        HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None }
+    }
+
+    /// Whether the agent was told nothing for a moment.
+    async fn left_alone(session: &mut SessionEnds) -> bool {
+        tokio::time::timeout(Duration::from_millis(200), session.commands.recv()).await.is_err()
+    }
+
+    #[tokio::test]
+    async fn closing_an_idle_thread_ends_its_agent_and_the_next_message_starts_it_again() {
+        let mut played = Played::new().await;
+        let mut session = played.send("first").await;
+        session.emit(completed());
+        played.until(|thread| thread.status == ThreadStatus::Idle).await;
+        played.set_active(ThreadActivity::Close, false).await;
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::Shutdown));
+        drop(session);
+        played.send("second").await;
+        assert!(played.thread().active_at_ms.is_some_and(|at| at > 0));
+    }
+
+    #[tokio::test]
+    async fn closing_a_thread_at_work_waits_for_it_unless_told_to_stop_it() {
+        let mut played = Played::new().await;
+        let mut session = played.send("first").await;
+        played.set_active(ThreadActivity::Close, false).await;
+        assert!(left_alone(&mut session).await, "the turn goes on");
+        session.emit(HarnessEvent::BackgroundTasks(vec!["a dev server".into()]));
+        session.emit(completed());
+        played.until(Thread::is_waiting).await;
+        assert!(left_alone(&mut session).await, "what the agent left running goes on");
+        session.emit(HarnessEvent::BackgroundTasks(Vec::new()));
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::Shutdown));
+        drop(session);
+
+        let mut session = played.send("second").await;
+        session.emit(HarnessEvent::BackgroundTasks(vec!["a dev server".into()]));
+        played.until(|thread| !thread.waiting_on.is_empty()).await;
+        played.set_active(ThreadActivity::Close, true).await;
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::Interrupt));
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::Shutdown));
+        drop(session);
+        played.until(|thread| thread.waiting_on.is_empty()).await;
+        let closed = played.thread();
+        assert_eq!((closed.active_at_ms, closed.status), (Some(0), ThreadStatus::Idle));
+        let turns = played.core.with_store(|store| store.turns(&played.id)).unwrap();
+        assert_eq!(turns.last().unwrap().status, TurnStatus::Interrupted);
+    }
+
+    #[tokio::test]
+    async fn a_thread_opened_again_while_it_works_keeps_its_agent() {
+        let mut played = Played::new().await;
+        let mut session = played.send("first").await;
+        played.set_active(ThreadActivity::Close, false).await;
+        played.set_active(ThreadActivity::Open, false).await;
+        session.emit(completed());
+        played.until(|thread| thread.status == ThreadStatus::Idle).await;
+        assert!(left_alone(&mut session).await);
+    }
+
+    #[tokio::test]
+    async fn an_agent_idle_for_a_day_ends_but_not_one_with_work_in_the_background() {
+        let mut played = Played::new().await;
+        let mut session = played.send("first").await;
+        session.emit(HarnessEvent::BackgroundTasks(vec!["a dev server".into()]));
+        session.emit(completed());
+        played.until(Thread::is_waiting).await;
+        tokio::time::pause();
+        tokio::time::advance(AGENT_IDLE * 2).await;
+        assert!(left_alone(&mut session).await);
+        session.emit(HarnessEvent::BackgroundTasks(Vec::new()));
+        played.until(|thread| thread.waiting_on.is_empty()).await;
+        tokio::time::advance(AGENT_IDLE / 2).await;
+        assert!(left_alone(&mut session).await);
+        tokio::time::advance(AGENT_IDLE).await;
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::Shutdown));
     }
 }

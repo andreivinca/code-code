@@ -163,7 +163,8 @@ The dot of a Lead's thread has a golden border, and its title in the drawer is g
 The drawer highlights the row of the current conversation in both the
 flat list and grouped views. Its dot still shows the agent's status.
 Tap × on a row to move that thread to Closed threads across
-devices. The drawer stays open and any running agent continues working.
+devices. The drawer stays open. Its agent stops, with the apps and terminals of its own
+worktree; when something still runs, the phone says what and asks first.
 Tap a closed thread to reopen it.
 
 At the top, tap the folder to group by project, the computer

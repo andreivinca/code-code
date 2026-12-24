@@ -429,7 +429,7 @@ impl Thread {
         match (self.active_at_ms, self.status) {
             (Some(0), _) | (_, ThreadStatus::Archived) => Some(false),
             (_, ThreadStatus::Running | ThreadStatus::WaitingApproval) => Some(true),
-            (at, _) => at.map(|at| now.saturating_sub(at.max(self.updated_at_ms)) < IDLE_CLOSE_MS),
+            (at, _) => at.map(|at| self.is_waiting() || now.saturating_sub(at.max(self.updated_at_ms)) < IDLE_CLOSE_MS),
         }
     }
 

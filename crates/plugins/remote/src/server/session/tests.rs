@@ -407,7 +407,7 @@ fn a_project_made_from_a_form_is_made_and_changed_there() {
     session.edit_project(&made.path, &note("second")).unwrap();
     let heard: Vec<ServerMessage> = std::iter::from_fn(|| client.try_recv().ok()).filter_map(|message| code_code_remote_protocol::decode(message).ok()).collect();
     assert!(
-        heard.iter().any(|message| matches!(message, ServerMessage::Closed { workspace: closed } if *closed == workspace)),
+        heard.iter().any(|message| matches!(message, ServerMessage::Closed { workspace: closed, for_good: false } if *closed == workspace)),
         "the client was not told its workspace of the note closed"
     );
     assert!(ide.read().projects().iter().any(|project| project.path() == made.path), "the changed note left the list");

@@ -6,6 +6,7 @@
 
 use code_code_chat::bindings::{owner_and_choices, prepare};
 use code_code_chat::branches::switch_thread_branch;
+use code_code_chat::closing::close_here;
 use code_code_chat::control::{self, QueueAction, Settings, WorkIn};
 use code_code_chat::threads::{self, Chat, DEFAULT_AGENT, Message, NewThread, Start, Thread};
 use code_code_core::Ide;
@@ -14,7 +15,7 @@ use code_code_core::kept_chats::ChatOwner;
 use code_code_core::plugin::view::FormValues;
 use code_code_core::plugin::{Requester, thread_workspace};
 use code_code_core::runtime::Model;
-use loft_protocol::{AgentInfoKind, DecisionKind, HarnessId, PermissionMode, QuestionAnswer, ReadDetail, RequestReply};
+use loft_protocol::{AgentInfoKind, DecisionKind, HarnessId, PermissionMode, QuestionAnswer, ReadDetail, RequestReply, ThreadId};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -151,26 +152,31 @@ pub(super) async fn stop_chat(ide: &Model<Ide>, target: &Target, args: &ToolArgs
     threads::stop(open_here()?, chat, thread).await
 }
 
+pub(super) async fn close_chat_thread(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let project = match target {
+        Target::Lead => None,
+        Target::Owner(_) | Target::Workspace(_) => Some(target.index(&ide.read())?),
+    };
+    let thread = args.required_text("thread")?.to_string();
+    let running = close_here(ide, project, ThreadId(thread.clone()), args.boolean("stop", false)?).await?;
+    Ok(json!({ "thread_id": thread, "closed": running.is_empty(), "running": running }))
+}
+
 /// The chat of the project the call names: in the project's folder, where its agents
 /// work, listing that project's threads; the Lead's, in the home folder. Its threads
 /// include those it started in other folders.
 fn chat_of(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Chat> {
     let ide = ide.read();
-    let (dir, owner) = match target {
-        Target::Lead => (ide.lead_dir(None)?.to_string_lossy().into_owned(), None),
-        Target::Owner(_) | Target::Workspace(_) => {
-            let project = &ide.projects()[target.index(&ide)?];
-            (project.dir().to_string_lossy().into_owned(), Some(project.path().to_string_lossy().into_owned()))
-        }
-    };
-    let elsewhere = ide.chat_threads_elsewhere(None, &dir);
-    Ok(Chat { dir, owner, elsewhere })
+    match target {
+        Target::Lead => Chat::of_lead(&ide),
+        Target::Owner(_) | Target::Workspace(_) => Ok(Chat::of_project(&ide, target.index(&ide)?)),
+    }
 }
 
 /// A remote branch switch is always addressed to the checked binding, never to the latest thread.
 pub(super) async fn switch_bound_branch(ide: &Model<Ide>, binding: code_code_core::ide::ThreadBinding, args: ToolArgs) -> anyhow::Result<Value> {
     let branch = args.required_text("branch")?.to_owned();
-    switch_thread_branch(ide, open_here()?, loft_protocol::ThreadId(binding.thread), binding.revision, Some(branch)).await?;
+    switch_thread_branch(ide, open_here()?, ThreadId(binding.thread), binding.revision, Some(branch)).await?;
     Ok(Value::Null)
 }
 

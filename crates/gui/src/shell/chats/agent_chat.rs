@@ -27,6 +27,7 @@ use loft_protocol::{HarnessId, ThreadId};
 
 use super::actions::{ChatAction, ChatTarget};
 use super::branches::ChatBranches;
+use super::closing::ChatCloser;
 use super::folders::ChatFolders;
 use super::project_picker;
 use super::selection::shown_thread;
@@ -109,6 +110,7 @@ impl AgentChat {
             store.set_other_folders(Rc::new(ChatFolders { shell: shell.clone(), chat: kept.clone() }));
             store.set_agent_choices(Rc::new(kept.clone()));
             store.set_active_threads(Rc::new(kept.clone()));
+            store.set_thread_closer(Rc::new(ChatCloser::new(kept.clone())));
             if let Some(project) = &project {
                 store.coordinate_selection();
                 store.set_thread_branches(Rc::new(ChatBranches::new(ide, project.clone())));

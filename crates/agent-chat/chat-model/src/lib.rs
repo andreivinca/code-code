@@ -6,6 +6,7 @@
 pub mod active;
 pub mod artifacts;
 pub mod choice;
+pub mod closing;
 pub mod completion;
 pub mod items;
 pub mod names;

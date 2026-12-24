@@ -288,7 +288,7 @@ pub fn with_records(active: Vec<ActiveThread>, threads: &[Thread]) -> impl Itera
 pub fn still_active(entry: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>, now: i64) -> bool {
     let last = entry.touched_at_ms.max(thread.updated_at_ms);
     thread.status != ThreadStatus::Archived
-        && (shown == Some(&entry.id) || is_working(thread.status) || now.saturating_sub(last) < IDLE_CLOSE_MS)
+        && (shown == Some(&entry.id) || is_working(thread.status) || thread.is_waiting() || now.saturating_sub(last) < IDLE_CLOSE_MS)
 }
 
 /// Drop missing, archived and idle threads.
@@ -320,6 +320,15 @@ mod tests {
         thread.status = status;
         thread.updated_at_ms = updated_at_ms;
         thread
+    }
+
+    #[test]
+    fn a_thread_waiting_on_background_work_stays_active() {
+        let mut waiting = thread("waiting", ThreadStatus::Idle, 0);
+        let entry = active("waiting", false, 0);
+        assert!(!still_active(&entry, &waiting, None, IDLE_CLOSE_MS));
+        waiting.waiting_on = vec!["npm run dev".into()];
+        assert!(still_active(&entry, &waiting, None, IDLE_CLOSE_MS));
     }
 
     #[test]

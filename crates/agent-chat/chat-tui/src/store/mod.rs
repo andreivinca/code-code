@@ -59,6 +59,11 @@ impl Default for Kept {
 pub enum StoreEvent {
     /// The thread shown was closed, and none shows in its place.
     ActiveThreadClosed(ThreadId),
+    /// Close the thread with everything it started, asking the user first when something
+    /// of it still runs.
+    CloseThread(ThreadId),
+    /// Close these threads, one after the other, leaving open those something still runs of.
+    CloseIdle(Vec<ThreadId>),
     /// The thread asked for changed, or where it works did: show its workspace.
     SelectWorkspace(ThreadId),
     /// Ask the user how the new thread is made, and answer [`Store::start_configured`].

@@ -14,6 +14,7 @@ pub mod assets;
 mod attachments;
 pub mod brand;
 pub mod chat;
+pub mod closing;
 mod completion;
 mod file_icons;
 mod file_links;

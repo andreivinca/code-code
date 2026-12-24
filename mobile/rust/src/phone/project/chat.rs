@@ -22,6 +22,7 @@ use super::branches::ProjectBranches;
 use super::{Page, ProjectScreen};
 use crate::chats::{ChatKey, KeptActiveThreads, SharedChats};
 use crate::machine::Machine;
+use crate::phone::closing::ChatCloser;
 use crate::phone::colors::Palette;
 use crate::phone::project_picker::Draft;
 use crate::phone::thread_form::{self, NewThread};
@@ -81,7 +82,11 @@ impl ProjectScreen {
             None => (self.machine.read(cx).name().to_owned(), Some(IconName::Crown)),
         };
         view.update(cx, |view, _| view.set_title(title, icon));
-        store.update(cx, |store, _| store.set_active_threads(Rc::new(KeptActiveThreads::new(self.chats.clone(), self.key.clone()))));
+        let closer = ChatCloser::new(self.machine.downgrade(), self.project.as_ref().map(|project| project.path.clone()));
+        store.update(cx, |store, _| {
+            store.set_active_threads(Rc::new(KeptActiveThreads::new(self.chats.clone(), self.key.clone())));
+            store.set_thread_closer(Rc::new(closer));
+        });
         if let Some(project) = &self.project {
             store.update(cx, |store, cx| store.set_host_actions(HostActions { pages: true, ..HostActions::default() }, cx));
             let branches = ProjectBranches::new(self.machine.downgrade(), project.path.clone());

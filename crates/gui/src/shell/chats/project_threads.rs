@@ -6,9 +6,11 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 
 use agent_chat_ui::active::{ActiveDot, ActiveThreads as _, DotState, ThreadSet};
-use agent_chat_ui::chat::SwitchRow;
+use agent_chat_ui::chat::{ChatView, SwitchRow};
+use agent_chat_ui::closing::{ThreadClose, close_idle};
 use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::AppStore;
 use code_code_chat::kept::KeptChat;
@@ -22,6 +24,7 @@ use gpui_kit::*;
 use loft_protocol::{Project, ThreadId};
 
 use super::agent_watch::AgentWatch;
+use super::closing::ChatCloser;
 use crate::shell::{ChatPanel, LeadPanel, Shell};
 
 /// Whose chat lists a thread.
@@ -319,66 +322,51 @@ impl ProjectThreads {
         }
     }
 
-    /// Close the thread `id` of the chat of `owner`: it is active no longer.
-    pub fn close(&mut self, owner: &ThreadOwner, id: &ThreadId, cx: &mut Context<Self>) {
-        match owner {
-            ThreadOwner::Project(project) => self.close_of_project(project, id, cx),
-            ThreadOwner::Lead(machine) => self.close_of_lead(machine, id, cx),
+    /// Close the thread `id` of the chat of `owner` with everything it started, asking in
+    /// `window` first when something of it still runs.
+    pub fn close(&mut self, owner: &ThreadOwner, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.view_showing(owner, id, cx) {
+            view.update(cx, |view, cx| view.close_active(id, window, cx));
+        } else if let Some(close) = self.closing(owner, id, cx) {
+            close.ask(window, cx);
         }
         cx.notify();
     }
 
-    fn close_of_project(&mut self, owner: &ProjectRef, id: &ThreadId, cx: &mut Context<Self>) {
-        let panel = self.chats.read(cx);
-        if let Some(chat) = panel.chats.get(owner) {
-            if panel.shows_thread(owner, id, cx) {
-                let view = chat.view.clone();
-                view.update(cx, |view, cx| view.close_active(id, cx));
-            } else {
-                // Closing in a background project must not open another thread there.
-                let store = chat.store.clone();
-                store.update(cx, |store, cx| store.close_active(id, cx));
-            }
-            return;
+    /// The chat of `owner`, when closing its thread `id` has it show another. Closing in a
+    /// background project must not open another thread there.
+    fn view_showing(&self, owner: &ThreadOwner, id: &ThreadId, cx: &App) -> Option<Entity<ChatView>> {
+        let chats = self.chats.read(cx);
+        match owner {
+            ThreadOwner::Project(project) => chats.chats.get(project).filter(|_| chats.shows_thread(project, id, cx)).map(|chat| chat.view.clone()),
+            ThreadOwner::Lead(machine) => self.leads.read(cx).chats.get(machine).map(|chat| chat.view.clone()),
         }
-        let kept = {
-            let ide = self.ide.read();
-            let Ok(ix) = ide.index_of(owner) else {
-                return;
-            };
-            KeptChat::of_project(self.ide.clone(), &ide.projects()[ix])
+    }
+
+    /// Closing the thread `id` of the chat of `owner`, which need not be open in this
+    /// window: its host is watched.
+    fn closing(&self, owner: &ThreadOwner, id: &ThreadId, cx: &App) -> Option<ThreadClose> {
+        let (kept, open) = match owner {
+            ThreadOwner::Project(project) => {
+                let ide = self.ide.read();
+                let ix = ide.index_of(project).ok()?;
+                (KeptChat::of_project(self.ide.clone(), &ide.projects()[ix]), self.chats.read(cx).chats.get(project))
+            }
+            ThreadOwner::Lead(machine) => {
+                let home = self.ide.read().lead_dir(machine.as_deref()).ok()?;
+                (self.kept_lead(machine, &home), self.leads.read(cx).chats.get(machine))
+            }
         };
-        self.close_unopened(&kept, id, cx);
+        let store = open.map(|chat| &chat.store).or_else(|| self.agents.store(kept.machine()))?.clone();
+        Some(ThreadClose::new(store, Rc::new(ChatCloser::new(kept)), id.clone()))
     }
 
-    fn close_of_lead(&mut self, machine: &Option<String>, id: &ThreadId, cx: &mut Context<Self>) {
-        let open = self.leads.read(cx).chats.get(machine).map(|chat| chat.view.clone());
-        if let Some(view) = open {
-            view.update(cx, |view, cx| view.close_active(id, cx));
-            return;
-        }
-        let home = self.ide.read().lead_dir(machine.as_deref());
-        if let Ok(home) = home {
-            self.close_unopened(&self.kept_lead(machine, &home), id, cx);
-        }
-    }
-
-    /// Close the thread `id` of the chat `kept`: a chat watched need not be open in this
-    /// window.
-    fn close_unopened(&self, kept: &KeptChat, id: &ThreadId, cx: &mut Context<Self>) {
-        if let Some(store) = self.agents.store(kept.machine()) {
-            kept.set(kept.list().into_iter().filter(|thread| &thread.id != id).collect());
-            store.update(cx, |store, cx| store.close_active(id, cx));
-        }
-    }
-
-    /// Close every active thread neither shown nor at work.
+    /// Close every active thread neither shown nor at work, but those something of which
+    /// still runs.
     pub fn close_idle(&mut self, cx: &mut Context<Self>) {
-        for row in self.rows(ThreadSet::Active, cx) {
-            if row.dot.state.can_close_as_idle() {
-                self.close(&row.owner, &row.dot.id, cx);
-            }
-        }
+        let idle = self.rows(ThreadSet::Active, cx).into_iter().filter(|row| row.dot.state.can_close_as_idle());
+        let threads = idle.filter_map(|row| self.closing(&row.owner, &row.dot.id, cx)).collect();
+        close_idle(threads, cx);
     }
 
     /// Start a new thread in the chat shown last, else in that of the project shown.

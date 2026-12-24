@@ -174,6 +174,18 @@ impl WorkspaceRegistry {
         self.children.entry(key).or_insert(workspace)
     }
 
+    /// The threads working in the workspace `key`, as heard last.
+    pub(crate) fn threads_in<'a>(&'a self, key: &'a WorkspaceKey) -> impl Iterator<Item = &'a str> {
+        self.assignments.iter().filter(move |(_, assignment)| assignment.key == *key).map(|(thread, _)| thread.as_str())
+    }
+
+    /// Stop keeping the workspace `key`, and that its threads work there: it is found
+    /// again for each when asked for.
+    pub(crate) fn remove_child(&mut self, key: &WorkspaceKey) {
+        self.children.remove(key);
+        self.assignments.retain(|_, assignment| assignment.key != *key);
+    }
+
     /// The bindings of the threads working in a model of their own.
     pub(crate) fn instances(&self) -> impl Iterator<Item = &ThreadBinding> {
         self.assignments.values().filter(|assignment| matches!(assignment.key, WorkspaceKey::Instance(_))).map(|assignment| &assignment.binding)

@@ -123,9 +123,9 @@ impl ChatView {
             .active(|d| d.bg(p.hover))
             .child(Icon::new(IconName::Close).small())
             .claims_press()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.close_active(&id, cx);
+                this.close_active(&id, window, cx);
             }))
             .into_any_element()
     }

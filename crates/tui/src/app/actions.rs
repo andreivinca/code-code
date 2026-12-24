@@ -308,7 +308,7 @@ impl App {
                 self.overlay = None;
                 self.show_thread(of, id);
             }
-            Action::CloseThread(of, id) => self.chats.close_thread(&of, &id),
+            Action::CloseThread(of, id) => self.close_thread(of, id),
             Action::NewThread(project) => self.new_thread(project),
             Action::NewThreadInShown => {
                 if let Some(project) = self.project_shown() {
@@ -316,7 +316,7 @@ impl App {
                 }
             }
             Action::SwitchThread => self.overlay = Some(Overlay::Threads(ThreadList::new())),
-            Action::CloseIdleThreads => self.chats.close_idle(),
+            Action::CloseIdleThreads => self.close_idle_threads(self.chats.idle_threads()),
             Action::LoadMoreThreads => {
                 if let Some(Overlay::Threads(threads)) = &mut self.overlay {
                     threads.load_more();

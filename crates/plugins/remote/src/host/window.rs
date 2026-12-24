@@ -59,10 +59,10 @@ mod tests {
 
     use code_code_core::Ide;
     use code_code_core::events::{Event, Question};
-    use code_code_core::ide::ProjectRef;
+    use code_code_core::ide::{ProjectRef, WorkspaceRequest};
     use code_code_core::machine_name::HERE;
     use code_code_core::plugin::Plugins;
-    use code_code_core::plugin::remote::{Connection, MachineChange, Window};
+    use code_code_core::plugin::remote::{AgentTools, Connection, MachineChange, Window};
     use code_code_core::runtime::{self, LocalFuture, Model};
     use code_code_core::state::AppState;
     use code_code_core::testing::Scratch;
@@ -71,7 +71,7 @@ mod tests {
 
     use super::super::tests::There;
     use crate::RemoteCodeCodePlugin;
-    use crate::server::session_in_process;
+    use crate::server::{Threads, own_notebook, session_in_process};
 
     /// A window with one tool, which answers its arguments, and that shows nothing.
     struct Echo;
@@ -96,11 +96,16 @@ mod tests {
 
     /// The engine of a UI attached to the one there, over a connection in this process.
     fn ui_of(there: &There) -> Model<Ide> {
+        ui_with(there, there.tools())
+    }
+
+    /// [`ui_of`], whose machine runs the tools `tools`.
+    fn ui_with(there: &There, tools: Rc<dyn AgentTools>) -> Model<Ide> {
         let plugin = RemoteCodeCodePlugin::default();
         let hosts = plugin.hosts.clone();
         let ui = Ide::attached_in_memory(Plugins::new(Vec::new(), vec![Box::new(plugin)]), AppState::first().in_memory()).unwrap();
         let events = ui.read().events().clone();
-        let host = there.connected_as(HERE, there.tools(), events);
+        let host = there.connected_as(HERE, tools, events);
         host.serve_window(Rc::new(Echo));
         hosts.reach_by(HERE, host);
         ui
@@ -149,6 +154,32 @@ mod tests {
             let closing = ui.update(|ide| ide.close_project(ix, false));
             closing.await.unwrap();
             until("a project closed here is closed there", || paths(&there.ide).len() == 2 && paths(&ui).len() == 2).await;
+        });
+    }
+
+    #[test]
+    fn a_ui_shows_the_project_again_once_the_workspace_of_a_closed_thread_ended_there() {
+        let there = There::new("ui-closed-thread");
+        let binding = own_notebook("t1", &there.dir);
+        let ui = ui_with(&there, Rc::new(Threads(vec![binding.clone()])));
+        let owner = ProjectRef { path: there.dir.clone(), machine: None };
+        let online = || ui.read().current().is_some_and(|workspace| workspace.connection() == Connection::Online);
+        runtime::block_on(async {
+            ui.update(|ide| ide.restore(None)).unwrap();
+            until("the project there shows", online).await;
+            let original = ui.read().current().unwrap().id();
+            for _ in 0..2 {
+                let request = WorkspaceRequest::Bound { owner: owner.clone(), binding: Box::new(binding.clone()) };
+                let resolved = Ide::resolve_workspace(&ui, request).await.unwrap();
+                ui.update(|ide| ide.present(&resolved)).unwrap();
+                until("the thread's workspace shows", online).await;
+                assert_eq!((ui.read().current().unwrap().id(), ui.read().loaded().len()), (resolved.handle.id(), 2));
+                assert_ne!(resolved.handle.id(), original);
+
+                there.ide.update(|ide| ide.close_thread_workspace(&owner, "t1"));
+                until("the project shows in its place", || ui.read().current().is_some_and(|workspace| workspace.id() == original)).await;
+                assert_eq!((online(), ui.read().loaded().len()), (true, 1));
+            }
         });
     }
 

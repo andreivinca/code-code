@@ -35,6 +35,7 @@ use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 use super::Shell;
 
 mod chat;
+mod closing;
 mod data;
 mod documents;
 mod flows;

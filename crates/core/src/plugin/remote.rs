@@ -387,6 +387,10 @@ pub trait RemoteWorkspace {
     /// there any more, so that it does not connect again.
     fn retarget(&self, target: Option<ThreadTarget>);
 
+    /// Closed once it was closed for good where it runs, as a thread's workspace is with
+    /// its thread, or is no longer kept here; it says nothing.
+    fn over(&self) -> Receiver<()>;
+
     /// The workspaces a new thread of its project's chat can work in where it runs, as
     /// the project's plugin there offers them now.
     fn thread_choices(&self) -> LocalFuture<anyhow::Result<ThreadChoices>>;

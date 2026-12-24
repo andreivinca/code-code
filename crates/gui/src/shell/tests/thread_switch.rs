@@ -347,7 +347,7 @@ fn the_title_switch_pages_searches_and_reopens_closed_threads(cx: &mut TestAppCo
                 thread_id: id.clone(), text: format!("Plan {index}"),
             }).await.unwrap();
             client.request(loft_protocol::Request::SetThreadActive {
-                thread_id: id.clone(), activity: loft_protocol::ThreadActivity::Close,
+                thread_id: id.clone(), activity: loft_protocol::ThreadActivity::Close, stop: false
             }).await.unwrap();
             ids.push(id);
         }
@@ -411,7 +411,7 @@ fn lead_thread(fixture: &Fixture, draft: &str) -> ThreadId {
         let harness = HarnessId(code_code_chat::threads::DEFAULT_AGENT.into());
         let thread_id = agent_chat_connect::start_lead_thread(&client, home, harness).await.unwrap().id;
         client.request(loft_protocol::Request::SetDraft { thread_id: thread_id.clone(), text: draft.into() }).await.unwrap();
-        client.request(loft_protocol::Request::SetThreadActive { thread_id: thread_id.clone(), activity: loft_protocol::ThreadActivity::Open }).await.unwrap();
+        client.request(loft_protocol::Request::SetThreadActive { thread_id: thread_id.clone(), activity: loft_protocol::ThreadActivity::Open, stop: false }).await.unwrap();
         thread_id
     })
 }

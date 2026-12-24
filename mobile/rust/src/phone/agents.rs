@@ -4,6 +4,7 @@
 //! drawer of threads and the notices of requests all go by it.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use agent_chat_ui::active::ActiveDot;
 use agent_chat_ui::project_threads::ChatScope;
@@ -58,6 +59,14 @@ impl MachineChat {
             key: ChatKey::lead(id, home),
         });
         projects.chain(lead).collect()
+    }
+
+    /// The project whose chat it is, as it was opened there; `None` for a Lead's.
+    pub fn project(&self) -> Option<PathBuf> {
+        match &self.place {
+            Place::Project { project, .. } => Some(project.path.clone()),
+            Place::Machine { .. } | Place::Lead { .. } => None,
+        }
     }
 
     /// The chat of `machine` that lists `thread`, one of `folder` there.

@@ -199,9 +199,9 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, selected: bool, 
     let chosen = tree.is_chosen(&Choice::Thread(ix, close_id.clone()));
     let close = buttons::ghost_button(Button::new(SharedString::from(format!("thread-close-{ix}-{id}"))), cx)
         .xsmall().icon(IconName::Close).tooltip("Close thread")
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            threads.update(cx, |threads, cx| threads.close(&ThreadOwner::Project(close_owner.clone()), &close_id, cx));
+            threads.update(cx, |threads, cx| threads.close(&ThreadOwner::Project(close_owner.clone()), &close_id, window, cx));
         });
     let (shell, owner) = (tree.shell.clone(), owner.clone());
     h_flex()

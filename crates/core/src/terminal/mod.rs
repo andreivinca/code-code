@@ -243,6 +243,14 @@ impl Terminal {
         self.exit.is_none()
     }
 
+    /// The process it shows, while it runs; none for the output of a program.
+    pub(crate) fn process(&self) -> Option<u32> {
+        match &self.source {
+            Source::Pty { pid, .. } => *pid,
+            Source::Output(_) => None,
+        }
+    }
+
     pub fn accepts_input(&self) -> bool {
         self.is_running() && matches!(self.source, Source::Pty { .. })
     }

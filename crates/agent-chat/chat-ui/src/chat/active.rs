@@ -20,6 +20,7 @@ use loft_protocol::{ThreadId, ThreadStatus};
 use super::ChatView;
 use crate::active::{ActiveDot, DotState, ThreadSet, dot, shown_dots};
 use crate::brand::agent_logo;
+use crate::closing::{ThreadClose, close_idle};
 use crate::press::ClaimsPress as _;
 use crate::spinner::Spinner;
 use crate::theme::Palette;
@@ -345,7 +346,7 @@ pub trait ThreadSwitch: Sized + 'static {
     fn list_mut(&mut self) -> &mut ActiveList;
     fn rows(&self, set: ThreadSet, cx: &gpui_kit::App) -> Vec<SwitchRow<Self::Owner>>;
     fn select(&mut self, owner: &Self::Owner, id: ThreadId, cx: &mut Context<Self>);
-    fn close(&mut self, owner: &Self::Owner, id: &ThreadId, cx: &mut Context<Self>);
+    fn close(&mut self, owner: &Self::Owner, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>);
     fn close_idle(&mut self, cx: &mut Context<Self>);
     fn hover_list(&mut self, _: bool, _: &mut Context<Self>) {
     }
@@ -487,9 +488,9 @@ pub trait ThreadSwitch: Sized + 'static {
             .tooltip(|window, cx| Tooltip::new("Close the thread").build(window, cx))
             .child(Icon::new(IconName::Close).xsmall())
             .claims_press()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.close(&close_owner, &close_id, cx);
+                this.close(&close_owner, &close_id, window, cx);
             })));
         let id = match closed {
             true => SharedString::from(format!("closed-{key}")),
@@ -565,29 +566,28 @@ impl ThreadSwitch for ChatView {
         self.open_listed(id, cx);
     }
 
-    fn close(&mut self, _: &(), id: &ThreadId, cx: &mut Context<Self>) {
-        self.close_active(id, cx);
+    fn close(&mut self, _: &(), id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_active(id, window, cx);
     }
 
     fn close_idle(&mut self, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, cx| store.close_idle(cx));
+        let idle = self.store.read(cx).idle_threads();
+        let threads = idle.into_iter().map(|id| ThreadClose::of_chat(self.store.clone(), id, cx)).collect();
+        close_idle(threads, cx);
     }
 }
 
 impl ChatView {
-    /// Close the active thread `id`; when it is the one shown, the next active thread
-    /// shows if there is one, else the list of threads ([`Self::show_threads`]).
-    pub fn close_active(&mut self, id: &ThreadId, cx: &mut Context<Self>) {
-        let shown = self.shown_thread(cx).as_ref() == Some(id);
-        self.store.update(cx, |store, cx| store.close_active(id, cx));
-        if !shown {
-            return;
-        }
-        let next = self.store.read(cx).active_threads().first().map(|(active, _)| active.id.clone());
-        match next {
-            Some(next) => self.open_listed(next, cx),
-            None => self.store.update(cx, |store, cx| store.follow_close(cx)),
-        }
+    /// Close the active thread `id` with everything it started, asking first when something
+    /// of it still runs; when it is the one shown, the next active thread shows if there is
+    /// one, else the list of threads ([`Self::show_threads`]).
+    pub fn close_active(&mut self, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let close = ThreadClose::of_chat(self.store.clone(), id.clone(), cx);
+        let close = match self.shown_thread(cx).as_ref() == Some(id) {
+            true => close.showing_next(),
+            false => close,
+        };
+        close.ask(window, cx);
     }
 }
 

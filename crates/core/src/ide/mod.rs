@@ -15,6 +15,7 @@ mod chat_memory;
 mod checkouts;
 mod clients;
 mod close;
+mod close_thread;
 mod dependencies;
 mod entries;
 mod forms;

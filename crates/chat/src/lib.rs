@@ -4,11 +4,13 @@
 //! ([`link`]), and what agents do with a project's chat over MCP ([`threads`],
 //! [`control`]). [`bindings`] reads where a thread's agent works, as its host keeps
 //! it, and makes a project's threads bound to the workspace its plugin offered;
-//! [`branches`] switches the branch of the folder a thread works in. [`kept`] is what the engine
+//! [`branches`] switches the branch of the folder a thread works in, and [`closing`] closes
+//! a thread with everything it started. [`kept`] is what the engine
 //! remembers of a chat, and [`shown`] where the thread one shows works.
 
 pub mod bindings;
 pub mod branches;
+pub mod closing;
 pub mod control;
 pub mod kept;
 pub mod link;

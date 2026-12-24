@@ -7,6 +7,7 @@
 
 mod agents;
 mod browse;
+mod closing;
 mod colors;
 mod create;
 mod drawer;

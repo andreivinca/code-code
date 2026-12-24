@@ -5,7 +5,7 @@ use gpui_kit::Context;
 use loft_protocol::{Event, EventEnvelope, ForkKind, Thread, ThreadId, ThreadStatus, Topic};
 
 use super::{AppStore, StoreEvent};
-use crate::active::is_working;
+use crate::active::{Closed, is_working};
 
 /// Compare with the previous record before the client replaces and reorders it.
 #[derive(Default)]
@@ -66,9 +66,13 @@ impl AppStore {
     }
 
     fn on_thread_updated(&mut self, thread: &Thread, changes: ThreadChanges, cx: &mut Context<Self>) {
-        let closed = thread.active_at_ms == Some(0) && !self.closed_before_reopening(&thread.id);
-        if closed && changes.activity && self.selected.as_ref() == Some(&thread.id) {
-            self.follow_close(cx);
+        let closed = (thread.active_at_ms == Some(0)).then(|| self.heard_closed(&thread.id));
+        if changes.activity && self.selected.as_ref() == Some(&thread.id) {
+            match closed {
+                Some(Closed::ShowsNext) => self.follow_close(true, cx),
+                Some(Closed::Plain) => self.follow_close(false, cx),
+                Some(Closed::Reopened) | None => {}
+            }
         }
         if thread.active_at_ms != Some(0) {
             self.follow_status(thread, changes.previous);
@@ -105,7 +109,7 @@ impl AppStore {
         if let Some(id) = self.selected.as_ref()
             && self.workspace.threads.iter().any(|t| &t.id == id && t.active_at_ms == Some(0))
         {
-            self.follow_close(cx);
+            self.follow_close(false, cx);
         }
         self.keep_selection_listed(cx);
         let Some(client) = &self.client else {

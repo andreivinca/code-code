@@ -423,13 +423,16 @@ impl Chats {
         rows
     }
 
-    /// Close every active thread neither shown nor at work.
-    pub fn close_idle(&mut self) {
-        for row in self.active_threads() {
-            if row.dot.state.can_close_as_idle() {
-                self.close_thread(&row.of, &row.dot.id);
-            }
-        }
+    /// The active threads neither shown nor at work.
+    pub fn idle_threads(&self) -> Vec<(ChatOf, ThreadId)> {
+        let idle = self.active_threads().into_iter().filter(|row| row.dot.state.can_close_as_idle());
+        idle.map(|row| (row.of, row.dot.id)).collect()
+    }
+
+    /// What the active thread `id` of the chat of `of` is titled.
+    pub fn title_of(&self, of: &ChatOf, id: &ThreadId) -> String {
+        let row = self.active_threads().into_iter().find(|row| row.of == *of && row.dot.id == *id);
+        row.map(|row| row.dot.title).unwrap_or_default()
     }
 
     /// Have the chat of the Lead of `machine` show `thread`, as soon as it opens.
@@ -443,21 +446,21 @@ impl Chats {
         Ok(())
     }
 
-    /// Close the active thread `id` of the chat of `of`, open here or not.
-    pub fn close_thread(&mut self, of: &ChatOf, id: &ThreadId) {
-        if let Some(chat) = self.chat(of) {
-            return chat.store.close_active(id);
-        }
+    /// Close the active thread `id` of the chat of `of`, open here or not, with everything it
+    /// started: the future says what still runs, for which it stays open unless `stop`.
+    /// `None` when that chat is gone.
+    pub fn close_thread(&mut self, of: &ChatOf, id: &ThreadId, stop: bool) -> Option<impl Future<Output = anyhow::Result<Vec<String>>> + use<>> {
         let opening = {
             let ide = self.ide.read();
             match of {
                 ChatOf::Project(project) => ide.index_of(project).ok().map(|ix| self.opening_of_project(&ide.projects()[ix])),
                 ChatOf::Lead(machine) => ide.lead_dir(machine.as_deref()).ok().map(|dir| self.opening_of_lead(machine.clone(), dir.to_string_lossy().into_owned())),
             }
-        };
-        if let Some(opening) = opening {
-            self.watch.close(&opening.kept, id);
+        }?;
+        if let Some(chat) = self.chat(of) {
+            chat.store.starts_closing(id);
         }
+        Some(opening.kept.close(id.clone(), stop))
     }
 }
 

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use agent_chat_model::closing::Question;
 use agent_chat_tui::{Action as ChatAction, PopupOf, StoreEvent};
 use code_code_chat::branches;
 use code_code_core::Ide;
@@ -16,6 +17,7 @@ use loft_protocol::ThreadId;
 use super::{App, Message};
 use crate::chats::{ChatOf, Chats, shown_thread};
 use crate::layout::Panel;
+use crate::overlays::Prompt;
 
 /// What of a thread's workspace a chat asks to show.
 #[derive(Clone)]
@@ -56,6 +58,8 @@ impl App {
     fn do_for_chat(&mut self, of: ChatOf, event: StoreEvent) {
         match event {
             StoreEvent::ActiveThreadClosed(id) => self.show_after_closing(&of, &id),
+            StoreEvent::CloseThread(id) => self.close_thread(of, id),
+            StoreEvent::CloseIdle(threads) => self.close_idle_threads(threads.into_iter().map(|id| (of.clone(), id)).collect()),
             StoreEvent::SelectWorkspace(id) => {
                 if let ChatOf::Project(project) = of {
                     self.show_thread_workspace(project, id);
@@ -189,6 +193,50 @@ impl App {
     }
 
     // The threads.
+
+    /// Close the thread `id` of the chat of `of` with everything it started, asking first when
+    /// something of it still runs.
+    pub(super) fn close_thread(&mut self, of: ChatOf, id: ThreadId) {
+        self.closing(of, id, false, |app, of, id, running| {
+            if running.is_empty() {
+                return;
+            }
+            let question = Question::new(&app.chats.title_of(&of, &id), running);
+            let lines = question.running.iter().map(|line| format!("• {line}"));
+            let detail: Vec<String> = std::iter::once(question.detail.to_string()).chain(lines).collect();
+            app.ask(Prompt::confirm(question.title, &detail.join("\n"), &["Close Thread", "Keep Open"], move |app, button| {
+                if button == 0 {
+                    app.closing(of, id, true, |_, _, _, _| {});
+                }
+            }));
+        });
+    }
+
+    /// Close `threads`, one after the other: two may share a workspace, which ends with the
+    /// last. One of which something still runs stays open.
+    pub(super) fn close_idle_threads(&mut self, mut threads: Vec<(ChatOf, ThreadId)>) {
+        if let Some((of, id)) = threads.pop() {
+            self.closing(of, id, false, move |app, _, _, _| app.close_idle_threads(threads));
+        }
+    }
+
+    /// Close the thread `id` of the chat of `of` on its machine, ending what still runs of it
+    /// when `stop`; `then` runs with what still does, for which it stays open.
+    fn closing(&mut self, of: ChatOf, id: ThreadId, stop: bool, then: impl FnOnce(&mut App, ChatOf, ThreadId, Vec<String>) + 'static) {
+        let Some(closing) = self.chats.close_thread(&of, &id, stop) else {
+            return;
+        };
+        self.after(closing, move |app, answer| {
+            if let Some(chat) = app.chats.chat(&of) {
+                chat.store.answered_close(&id, answer.as_ref().is_ok_and(Vec::is_empty));
+            }
+            let running = answer.unwrap_or_else(|error| {
+                app.tell("Could not close the thread", format!("{error:#}"));
+                Vec::new()
+            });
+            then(app, of, id, running);
+        });
+    }
 
     /// The thread `closed` of the chat of `of` was closed. When that chat is the one in its
     /// panel and shows none now, show another of its active threads, else one of the other

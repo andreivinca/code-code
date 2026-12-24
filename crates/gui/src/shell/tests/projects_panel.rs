@@ -34,8 +34,8 @@ fn closing_the_selected_project_row_switches_threads_then_hides_chat(cx: &mut Te
     fixture.until_both_show(&first, &worktree, cx);
     assert!(cx.update(|cx| fixture.shell.read(cx).chat.read(cx).is_visible()));
     close(&first, cx);
-    fixture.until("the last thread closes without leaving the worktree", cx, |this, cx| {
-        this.ide.read().chat_shown().is_none() && this.chat_thread(&this.app, cx).is_none() && this.shown_dir().as_ref() == Some(&worktree)
+    fixture.until("the last thread closes with its worktree's workspace", cx, |this, cx| {
+        this.ide.read().chat_shown().is_none() && this.chat_thread(&this.app, cx).is_none() && this.shown_dir().as_ref() == Some(&this.app)
     });
 }
 

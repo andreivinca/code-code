@@ -260,7 +260,7 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
         let thread_id = fixture.runtime.block_on(host.draft_thread(dir.to_string_lossy().into_owned(), None, "Draft")).unwrap();
         drafts.push(thread_id.clone());
         fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive {
-            thread_id, activity: loft_protocol::ThreadActivity::Open,
+            thread_id, activity: loft_protocol::ThreadActivity::Open, stop: false
         })).unwrap();
         count(total, cx);
     }
@@ -384,7 +384,7 @@ fn back_from_a_thread_chosen_in_a_lead_goes_to_its_project_then_to_the_machines(
     let home = fixture.machine.home().to_string_lossy().into_owned();
     let lead = fixture.runtime.block_on(host.draft_thread(home, None, "Plan")).unwrap();
     let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
-    fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive { thread_id: lead.clone(), activity: loft_protocol::ThreadActivity::Open })).unwrap();
+    fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive { thread_id: lead.clone(), activity: loft_protocol::ThreadActivity::Open, stop: false })).unwrap();
     let machine = fixture.profile.id.clone();
     let choose = |thread: &ThreadId, cx: &mut TestAppContext| {
         cx.executor().advance_clock(Duration::from_secs(1));
@@ -434,7 +434,7 @@ fn a_lead_opens_on_its_active_thread_used_last_or_on_its_list(cx: &mut TestAppCo
     let crown = fixture.of_machine("lead-of-{id}");
     let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
     let set = |thread: &ThreadId, activity| {
-        fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive { thread_id: thread.clone(), activity })).unwrap();
+        fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive { thread_id: thread.clone(), activity, stop: false })).unwrap();
     };
     let [used, newer] = ["Plan", "Review"].map(|title| {
         let thread = fixture.runtime.block_on(host.draft_thread(home.clone(), None, title)).unwrap();
@@ -549,7 +549,7 @@ fn shared_activity_opens_and_closes_a_draft_across_devices(cx: &mut TestAppConte
     let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
     use loft_protocol::ThreadActivity::{Close, Open};
     let set = |activity| {
-        fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive { thread_id: id.clone(), activity })).unwrap();
+        fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive { thread_id: id.clone(), activity, stop: false })).unwrap();
     };
     let row = ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, id).into());
     fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
@@ -581,7 +581,7 @@ fn the_drawer_closes_background_and_visible_threads_without_leaving_the_list(cx:
     let id = fixture.runtime.block_on(host.draft_thread(dir.clone(), None, "Close from drawer")).unwrap();
     let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
     fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive {
-        thread_id: id.clone(), activity: loft_protocol::ThreadActivity::Open,
+        thread_id: id.clone(), activity: loft_protocol::ThreadActivity::Open, stop: false
     })).unwrap();
     let key = |list: &'static str| ElementId::NamedChild(ElementId::from(list).into(), format!("{}/{}", fixture.profile.id, id).into());
     for visible in [false, true] {
@@ -609,6 +609,33 @@ fn the_drawer_closes_background_and_visible_threads_without_leaving_the_list(cx:
 }
 
 #[gpui_kit::test]
+fn the_drawer_asks_before_closing_a_thread_whose_agent_is_at_work(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    let id = watcher.thread_id().clone();
+    let key = |list: &'static str| ElementId::NamedChild(ElementId::from(list).into(), format!("{}/{}", fixture.profile.id, id).into());
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait(key("drawer-close-thread"), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.tap(key("drawer-close-thread"), cx);
+    fixture.wait("still-running", false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.tap("cancel", cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("still-running", true, cx);
+    assert!(fixture.shows(&key("active-threads"), cx));
+    fixture.tap(key("drawer-close-thread"), cx);
+    fixture.wait("still-running", false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.tap("ok", cx);
+    fixture.wait(key("closed-threads"), false, cx);
+    let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
+    let closed = fixture.threads_in(&dir).into_iter().find(|thread| thread.id == id).unwrap();
+    assert_eq!((closed.active_at_ms, closed.status), (Some(0), loft_protocol::ThreadStatus::Idle));
+}
+
+#[gpui_kit::test]
 fn the_drawer_pages_searches_and_reopens_closed_threads(cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);
     let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
@@ -618,7 +645,7 @@ fn the_drawer_pages_searches_and_reopens_closed_threads(cx: &mut TestAppContext)
     for index in 0..7 {
         let thread_id = fixture.runtime.block_on(host.draft_thread(dir.clone(), None, &format!("Draft {index}"))).unwrap();
         fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive {
-            thread_id: thread_id.clone(), activity: loft_protocol::ThreadActivity::Close,
+            thread_id: thread_id.clone(), activity: loft_protocol::ThreadActivity::Close, stop: false
         })).unwrap();
         ids.push(thread_id);
     }
@@ -664,7 +691,7 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
     let host = fixture.machine.host();
     let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
     let open = |thread_id| {
-        fixture.runtime.block_on(desktop.request(Request::SetThreadActive { thread_id, activity: ThreadActivity::Open })).unwrap();
+        fixture.runtime.block_on(desktop.request(Request::SetThreadActive { thread_id, activity: ThreadActivity::Open, stop: false })).unwrap();
     };
     // Record the order on the host before connecting the project. Importing local
     // activity would replace the drafts' timestamps as each import completes.

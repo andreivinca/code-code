@@ -16,6 +16,7 @@ use code_code_core::workspace::{Command, Pending, WorkspaceState};
 use code_code_remote_protocol::calls;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use smol::channel::Receiver;
 
 use crate::host::{Host, keep_attached};
 use crate::hosts::Reach;
@@ -147,6 +148,10 @@ impl RemoteWorkspace for CodeCodeWorkspace {
 
     fn retarget(&self, target: Option<ThreadTarget>) {
         self.replica.update(|replica| replica.retarget(target));
+    }
+
+    fn over(&self) -> Receiver<()> {
+        self.replica.read().over()
     }
 
     fn thread_choices(&self) -> LocalFuture<anyhow::Result<ThreadChoices>> {

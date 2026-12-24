@@ -541,7 +541,7 @@ impl Session {
                 }
             }
             Event::ProjectsChanged => {
-                session.drop_closed();
+                session.drop_closed(true);
                 session.send_projects();
                 session.send_machines();
             }
@@ -637,8 +637,9 @@ impl Session {
         }
     }
 
-    /// Tell the client about attached workspaces whose project was closed here.
-    fn drop_closed(&mut self) {
+    /// Tell the client about attached workspaces whose project was closed here,
+    /// `for_good` unless it opened again at once.
+    fn drop_closed(&mut self, for_good: bool) {
         let Some(ide) = self.ide.upgrade() else {
             return;
         };
@@ -647,7 +648,7 @@ impl Session {
         let closed: Vec<WorkspaceId> = self.attached.keys().filter(|id| !loaded.contains(id)).copied().collect();
         for workspace in closed {
             self.attached.remove(&workspace);
-            self.send(ServerMessage::Closed { workspace });
+            self.send(ServerMessage::Closed { workspace, for_good });
         }
     }
 }

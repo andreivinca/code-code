@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
+use smol::channel::Receiver;
 
 use crate::events::{FrontendId, WorkspaceId};
 use crate::paths;
@@ -134,6 +135,10 @@ impl RemoteWorkspace for RemoteStub {
 
     fn retarget(&self, target: Option<ThreadTarget>) {
         self.targets.borrow_mut().push(target);
+    }
+
+    fn over(&self) -> Receiver<()> {
+        unreachable!("the test opens no thread's workspace")
     }
 
     fn thread_choices(&self) -> LocalFuture<anyhow::Result<ThreadChoices>> {

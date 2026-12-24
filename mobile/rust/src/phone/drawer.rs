@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use agent_chat_ui::active::{ActiveDot, shown_dots};
 use agent_chat_ui::chat::ThreadSearch;
+use agent_chat_ui::closing::ThreadClose;
 use code_code_core::machine_name::through_all;
 use gpui_kit::base::Sheet;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
@@ -26,6 +27,7 @@ use self::gesture::{Slide, panel_width};
 use self::git::GitWatch;
 use self::list::ThreadList;
 use super::agents::{AgentWatch, MachineChat};
+use super::closing::ChatCloser;
 use super::{Phone, ui};
 use crate::chats::ChatKey;
 
@@ -233,7 +235,7 @@ impl Phone {
         self.show_thread(row.chat.place.clone(), row.thread.id.clone(), window, cx);
     }
 
-    fn close_drawer_thread(&mut self, key: &SharedString, cx: &mut Context<Self>) {
+    fn close_drawer_thread(&mut self, key: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         // The same key can already have moved to history since the press began.
         let Some(row) = self.drawer.active_thread(key).filter(|_| self.drawer.slide.is_open()) else {
             return;
@@ -241,9 +243,12 @@ impl Phone {
         // Let the visible chat pick its next thread as it does from its own list.
         // For other projects the machine watch can close it without opening a chat.
         if let Some((_, view)) = self.shown_chat(cx).filter(|(place, _)| place.is(&row.chat.place)) {
-            view.update(cx, |view, cx| view.close_active(&row.thread.id, cx));
-        } else if let Some(store) = self.agents.read(cx).store(row.machine()).cloned() {
-            store.update(cx, |store, cx| store.close_active(&row.thread.id, cx));
+            view.update(cx, |view, cx| view.close_active(&row.thread.id, window, cx));
+        } else if let Some(store) = self.agents.read(cx).store(row.machine()).cloned()
+            && let Some(machine) = self.fleet.update(cx, |fleet, cx| fleet.machine(row.machine(), cx))
+        {
+            let closer = ChatCloser::new(machine.downgrade(), row.chat.project());
+            ThreadClose::new(store, Rc::new(closer), row.thread.id.clone()).ask(window, cx);
         }
     }
 

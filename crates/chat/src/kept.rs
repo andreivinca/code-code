@@ -15,6 +15,8 @@ use code_code_core::state::ChatAgentChoice;
 use loft_protocol::{HarnessId, PermissionMode, Project, ThreadId};
 use serde_json::{Value, json};
 
+use crate::closing;
+
 /// The chat of an owner of a folder of a machine, as the engine remembers it.
 #[derive(Clone)]
 pub struct KeptChat {
@@ -53,6 +55,23 @@ impl KeptChat {
     /// The machine the chat's agents work on; `None` for this one.
     pub fn machine(&self) -> &Option<String> {
         &self.machine
+    }
+
+    /// Close `thread` of the chat with everything it started, on its machine: it is among
+    /// its active threads no longer. While something of it still runs, or is unsaved, it
+    /// stays open unless `stop` says to end that; answers what.
+    pub async fn close(self, thread: ThreadId, stop: bool) -> anyhow::Result<Vec<String>> {
+        let project = match &self.owner {
+            ChatOwner::Lead => None,
+            ChatOwner::Project(path) => Some(path.clone()),
+        };
+        let running = closing::close(self.ide.clone(), self.machine.clone(), project, thread.clone(), stop).await?;
+        if running.is_empty() {
+            let mut active = self.list();
+            active.retain(|entry| entry.id != thread);
+            ActiveThreads::set(&self, active);
+        }
+        Ok(running)
     }
 
     /// Whether `folder`, a project of the machine's agent-chat host, is the chat's folder.

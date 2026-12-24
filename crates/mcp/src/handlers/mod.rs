@@ -226,6 +226,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::SendChatMessage => chat::send_chat_message(ide, here()?, args).await,
         Tool::GetChatThread => chat::get_chat_thread(ide, here()?, args).await,
         Tool::StopChat => chat::stop_chat(ide, here()?, args).await,
+        Tool::CloseChatThread => chat::close_chat_thread(ide, here()?, args).await,
         Tool::SetChatThread => chat::set_chat_thread(ide, here()?, args).await,
         Tool::ListChatModels => chat::list_chat_models(args).await,
         Tool::AnswerChatRequest => chat::answer_chat_request(ide, here()?, args).await,

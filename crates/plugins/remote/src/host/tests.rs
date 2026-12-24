@@ -463,7 +463,7 @@ fn a_project_closed_there_is_not_opened_again_when_the_connection_ends() {
     let host = there.connected();
     let (copy, _) = open_file(&there, &host);
     let workspace = copy.read().remote_id().unwrap();
-    host.on_message(ServerMessage::Closed { workspace });
+    host.on_message(ServerMessage::Closed { workspace, for_good: true });
     host.end(Ending::because("the network went away"));
     assert_eq!(copy.read().lost_in(), None);
 }

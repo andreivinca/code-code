@@ -4,7 +4,8 @@
 //! where the plugin opens the counterpart of the original; or a model the plugin makes for
 //! the thread alone. A thread's own workspace is the project's child: it is loaded the
 //! first time a frontend shows the thread or an agent works in it, never listed as a
-//! project, and it lives as long as the project does, whichever thread is shown. A
+//! project, and it lives as long as the project does, whichever thread is shown, unless
+//! the threads working in it are closed ([`Ide::close_thread_workspace`]). A
 //! remote project's threads work on its machine: a thread's own workspace there shows
 //! here as a copy of its own, which that machine opens and checks.
 
@@ -20,7 +21,7 @@ use crate::events::WorkspaceId;
 use crate::handle::WorkspaceHandle;
 use crate::machine_name::label;
 use crate::paths;
-use crate::plugin::remote::ThreadTarget;
+use crate::plugin::remote::{RemoteWorkspace, ThreadTarget};
 use crate::plugin::{Provisioning, ThreadContext, ThreadSettings};
 use crate::project::Project;
 use crate::runtime::{self, Model};
@@ -278,7 +279,9 @@ impl Ide {
             WorkspaceKey::Remote(_) => {
                 let remote = project.remote().ok_or_else(|| anyhow::anyhow!("{} is a project of this machine", project.name))?;
                 let target = ThreadTarget { thread: binding.thread.clone(), revision: binding.revision };
-                Ok(OwnWorkspace::Remote(remote.thread_workspace(target)))
+                let workspace = remote.thread_workspace(target);
+                self.keep_until_over(&*workspace);
+                Ok(OwnWorkspace::Remote(workspace))
             }
             WorkspaceKey::Instance(thread) => {
                 let opened = self.open_instance(binding)?;
@@ -292,6 +295,27 @@ impl Ide {
                 let opened = self.plugins.open(mapped, &binding.kind)?;
                 Ok(OwnWorkspace::Here(self.new_workspace(Some(opened), Session::Checkout)))
             }
+        }
+    }
+
+    /// Have `workspace`, a thread's on another machine, leave its project here once that
+    /// machine closed it for good: the project shows its original in its place, and the
+    /// thread's opens again when asked for.
+    fn keep_until_over(&self, workspace: &dyn RemoteWorkspace) {
+        let (id, over, this) = (workspace.id(), workspace.over(), self.this.clone());
+        runtime::spawn(async move {
+            let _ = over.recv().await;
+            let _ = this.update(|ide| ide.forget_child(id));
+        })
+        .detach();
+    }
+
+    /// Stop keeping the thread's workspace `id`, which ended.
+    fn forget_child(&mut self, id: WorkspaceId) {
+        if let Some((ix, key)) = self.owner_of(id) {
+            self.projects[ix].registry.remove_child(&key);
+            self.persist();
+            self.changed();
         }
     }
 

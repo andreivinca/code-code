@@ -111,6 +111,11 @@ impl ScriptedHost {
         Ok(())
     }
 
+    /// Close the thread `thread`, as code-code does one that works in its project's folder.
+    pub(crate) async fn close(&self, thread: String, stop: bool) -> Result<Vec<String>> {
+        code_code_chat::closing::close_over(self.link().open().await?, loft_protocol::ThreadId(thread), stop).await
+    }
+
     /// How many times where the thread `thread` works changed, as the host keeps it.
     pub(crate) async fn workspace_revision(&self, thread: String) -> Result<u64> {
         let stream = self.link().open().await?;

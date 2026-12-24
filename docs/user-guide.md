@@ -158,10 +158,14 @@ Open a nested folder separately to use its own Makefile.
   A yellow dot means the agent is waiting
   for you, a pulsing dot means it is working, blue marks an unread result, and a hollow dot
   means idle. To close a thread without deleting it, click **×** in the menu or hover over
-  the thread in **Projects** and click **×** on the right. Closing the selected thread
+  the thread in **Projects** and click **×** on the right. Its agent stops, and so do the apps,
+  terminals and language server of its own worktree; the conversation and the files stay, and
+  opening the thread starts them again. If something still runs, or a file there is unsaved,
+  code-code says what and asks first. Closing the selected thread
   shows the next active thread in the same project, or, after the project's last one, the
   first in the menu, with its project. Closing the last active thread of all hides Chat. **Close idle** removes idle threads across
-  projects and keeps the selected thread and agents that are working or waiting for you.
+  projects and keeps the selected thread, agents that are working or waiting for you, and
+  threads something still runs in.
   The host's
   connection shows only while it is being made or made again. Pick the agent and model
   below the composer; a new thread of the chat starts with the agent, model, effort and
@@ -661,7 +665,8 @@ copied may not reach the clipboard from the older console window.
   projects and Leads, the one used last first and those over six counted (`+4`). A ring in gold is
   a Lead's. Click them, or press Alt+S, to list the active threads and under them the closed ones,
   search both and go to one. **Load more** shows older closed threads, Delete or × closes an
-  active one, and **Close idle** closes all that are neither shown nor at work. **+** starts a
+  active one, asking first when something of it still runs, and **Close idle** closes all that
+  are neither shown nor at work and run nothing. **+** starts a
   thread in the project shown. How many agents work is said before the dots.
 - **Projects:** each project's active threads hang under it, and a machine's projects under the
   machine. A free line sets the projects apart while they all fit. Enter shows one, Delete closes

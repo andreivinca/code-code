@@ -130,6 +130,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `chat.rs`, `chat_memory.rs` | Opening a chat on the machine a project is on: here, or inside the connection to that machine; and what is remembered of the chats between sessions. |
 | `worktrees.rs`, `checkouts.rs` | Switching a project to another Git worktree; saving every editor of a checkout before its branch switches, and reloading them after. |
 | `close.rs` | What a project would lose before it closes (`ProjectReview`: here, on its machine, or a copy of a remote one), and closing it as the person answered, refusing an answer about documents that changed since. |
+| `close_thread.rs` | What would end with the workspace of its own that a chat thread works in (`workspace/work.rs` reads it: apps, the build, commands in its shells, unsaved files), and ending it once the thread closed. |
 | `dependencies.rs` | Installs each plugin's missing tools while one of its projects is listed. |
 | `activity.rs` | What happens in the projects (builds, apps, the debugger, saves, branches), found by comparing each workspace before and after it changes, for agents that wait for it. |
 | `window.rs`, `projects_view.rs` | What is remembered of the window: which panels show and what is in them, and how the Projects panel shows the list. |

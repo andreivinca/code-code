@@ -261,6 +261,9 @@ pub struct AppStore {
     /// What switches the branch of the folders the threads work in, when the program
     /// showing the chat does (`project_threads.rs`).
     pub(crate) thread_branches: Option<Rc<dyn crate::project_threads::ThreadBranches>>,
+    /// Closes the chat's threads with what else belongs to them; `None` closes them at the
+    /// host.
+    pub(crate) thread_closer: Option<Rc<dyn crate::closing::ThreadCloser>>,
     /// What keeps the active threads (`active.rs`).
     pub(crate) active: Rc<dyn crate::active::ActiveThreads>,
     /// What keeps the user's last choice of agent, model, effort and permission
@@ -385,6 +388,7 @@ impl AppStore {
             pending: None,
             unmoved: HashMap::new(),
             thread_branches: None,
+            thread_closer: None,
             active: Rc::new(crate::active::KeptInMemory::default()),
             agent_choices: Rc::new(crate::agent_choice::KeptInMemory::default()),
             picked_in: None,
@@ -847,10 +851,16 @@ impl AppStore {
     }
 
     /// Only a close for this thread can dismiss it. Other updates can arrive while a reopen is in flight.
-    pub(crate) fn follow_close(&mut self, cx: &mut Context<Self>) {
+    /// The next active thread shows in its place when `shows_next`, if there is one.
+    pub(crate) fn follow_close(&mut self, shows_next: bool, cx: &mut Context<Self>) {
         let Some(thread_id) = self.selected.clone() else {
             return;
         };
+        let next = self.active_threads().into_iter().map(|(active, _)| active.id).find(|id| shows_next && *id != thread_id);
+        if let Some(next) = next {
+            self.select_thread(next, cx);
+            return;
+        }
         self.clear_selection(cx);
         // The chat can draw another frame before it lists its threads or the IDE hides it.
         self.start_when_empty = false;

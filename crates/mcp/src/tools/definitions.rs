@@ -831,6 +831,17 @@ impl Tool {
                 "inputSchema": schema(json!({ "thread": chat_thread(), "project": project() }), &[]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
+            Tool::CloseChatThread => json!({
+                "name": name,
+                "title": "Close a chat thread",
+                "description": "Close a thread of the project's chat with everything it started, as its × in the active threads menu does: its agent ends, with what it left running in the background, and so does the workspace of its own it works in (a worktree's), with its apps, terminals and language server, unless another open thread works there. Its conversation and its files stay, and opening it or sending it a message starts it again. While something of it still runs, or a file of its workspace is unsaved, it stays open: `closed` is false and `running` says what; ask the user before calling again with `stop`. What runs in the project's original checkout stays, being shared. A thread idle for a day closes by itself. Returns thread_id, closed and running.",
+                "inputSchema": schema(json!({
+                    "thread": { "type": "string", "description": "The thread_id of the thread to close, as list_chat_threads gives it." },
+                    "stop": { "type": "boolean", "description": "End what still runs too, and lose what is unsaved in the thread's own workspace. Only when the user agreed. Default false." },
+                    "project": project(),
+                }), &["thread"]),
+                "annotations": { "destructiveHint": true, "idempotentHint": true },
+            }),
             Tool::SetChatThread => json!({
                 "name": name,
                 "title": "Set up a chat thread",

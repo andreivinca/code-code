@@ -1,0 +1,131 @@
+//! Closing a thread ends everything it started, once the user agreed to stop what runs.
+
+use code_code_core::workspace::WorkspaceState as _;
+use loft_protocol::ThreadStatus;
+
+use super::*;
+
+/// A message the agent works on until it is interrupted.
+const LONG_WORK: &str = "Wait for interrupt";
+
+impl Fixture {
+    /// Have the agent of the thread `id` of `app` work until it is interrupted.
+    fn keep_working(&self, id: &ThreadId, cx: &mut TestAppContext) {
+        let store = cx.update(|cx| self.store(&self.app, cx).unwrap());
+        cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), LONG_WORK.into(), Vec::new(), cx)));
+        self.until("the agent works", cx, |this, _| this.thread(id).status == ThreadStatus::Running);
+    }
+
+    /// Press the × of the thread `id` among the active ones.
+    fn press_close(&self, id: &ThreadId, cx: &mut TestAppContext) {
+        if !self.shows(format!("active-{id}"), cx) {
+            self.show_active_threads(cx);
+        }
+        cx.update_window(self.window, |_, window, cx| window.hover(format!("active-{id}"), cx)).unwrap();
+        self.click(format!("close-active-{id}"), cx);
+    }
+
+    /// The folders of the workspaces loaded here.
+    fn loaded(&self) -> Vec<PathBuf> {
+        let loaded = self.ide.read().loaded_here();
+        loaded.iter().filter_map(|workspace| workspace.read().project_info().map(|info| info.dir.clone())).collect()
+    }
+
+    /// Have a terminal of the workspace shown run `sleep` until it is closed.
+    fn run_in_terminal(&self, id: &ThreadId, cx: &mut TestAppContext) {
+        let command = match cfg!(windows) {
+            true => "ping -n 120 127.0.0.1",
+            false => "sleep 120",
+        };
+        let store = cx.update(|cx| self.store(&self.app, cx).unwrap());
+        cx.update(|cx| store.update(cx, |_, cx| cx.emit(StoreEvent::RunCommand { thread_id: id.clone(), title: "Long".into(), command: command.into() })));
+        self.until("the command's terminal opens", cx, |this, _| {
+            this.ide.read().current().is_some_and(|current| current.read().terminal_tabs().iter().any(|tab| tab.title == "Long"))
+        });
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[gpui_kit::test]
+fn a_working_thread_closes_only_once_the_user_agrees(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    fixture.keep_working(&id, cx);
+    fixture.press_close(&id, cx);
+    fixture.wait("still-running", false, cx);
+    fixture.click("cancel", cx);
+    fixture.wait("still-running", true, cx);
+    let kept = fixture.thread(&id);
+    assert!(kept.status == ThreadStatus::Running && kept.active_at_ms != Some(0));
+
+    fixture.press_close(&id, cx);
+    fixture.wait("still-running", false, cx);
+    fixture.click("ok", cx);
+    fixture.until("the thread closes and its agent stops", cx, |this, _| {
+        let closed = this.thread(&id);
+        closed.active_at_ms == Some(0) && closed.status == ThreadStatus::Idle
+    });
+    fixture.until("closing the last thread hides Chat", cx, |this, cx| this.shows_files_only(&this.app, cx));
+}
+
+#[gpui_kit::test]
+fn a_thread_closes_with_the_workspace_of_its_own(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    assert!(fixture.loaded().contains(&worktree));
+    fixture.run_in_terminal(&first, cx);
+
+    fixture.press_close(&first, cx);
+    fixture.wait("still-running", false, cx);
+    assert!(fixture.loaded().contains(&worktree), "what runs ended before the user agreed");
+    fixture.click("ok", cx);
+    fixture.until_both_show(&second, &fixture.app, cx);
+    fixture.until("the worktree's workspace ends", cx, |this, _| !this.loaded().contains(&worktree));
+    assert_eq!(fixture.thread(&first).active_at_ms, Some(0));
+    assert!(worktree.join("lib.rs").exists(), "closing a thread deleted its files");
+
+    cx.update(|cx| fixture.store(&fixture.app, cx).unwrap().update(cx, |store, cx| store.select_thread(first.clone(), cx)));
+    fixture.until_both_show(&first, &worktree, cx);
+    assert!(fixture.loaded().contains(&worktree));
+}
+
+#[gpui_kit::test]
+fn closing_the_idle_threads_leaves_open_what_still_runs(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    let third = fixture.new_thread(cx);
+    fixture.until_both_show(&third, &fixture.app, cx);
+    fixture.send(&third, cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    fixture.run_in_terminal(&first, cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{third}"), cx);
+    fixture.until_both_show(&third, &fixture.app, cx);
+
+    fixture.show_active_threads(cx);
+    fixture.click("close-idle", cx);
+    fixture.until("the thread nothing runs of closes", cx, |this, _| this.thread(&second).active_at_ms == Some(0));
+    assert!(!fixture.shows("still-running", cx), "closing the idle threads asked something");
+    assert!(fixture.thread(&first).active_at_ms != Some(0), "a thread closed over what runs in its workspace");
+    assert!(fixture.loaded().contains(&worktree));
+    assert!(fixture.thread(&third).active_at_ms != Some(0));
+}
+
+#[gpui_kit::test]
+fn a_thread_closed_from_elsewhere_closes_in_the_window(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    fixture.until("the host heard the opening", cx, |this, _| this.thread(&id).active_at_ms.is_some_and(|at| at > 0));
+    let ix = fixture.ide.read().active();
+    let running = code_code_core::runtime::block_on(code_code_chat::closing::close_here(&fixture.ide, ix, id.clone(), false)).unwrap();
+    assert!(running.is_empty());
+    assert_eq!(fixture.thread(&id).active_at_ms, Some(0));
+    fixture.until("closing the last thread hides Chat", cx, |this, cx| this.shows_files_only(&this.app, cx));
+}

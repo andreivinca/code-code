@@ -5,7 +5,8 @@
 
 use std::time::{Duration, Instant};
 
-use agent_chat_connect::{start_lead_thread, start_thread, thread_workspace};
+use agent_chat_connect::{Stream, start_lead_thread, start_thread, thread_workspace};
+use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
 use code_code_core::plugin::PreparedThread;
 use loft_client::Client;
@@ -39,6 +40,25 @@ pub struct Chat {
 }
 
 impl Chat {
+    /// The chat of the project at `ix` of `ide`: in the project's folder, where its agents
+    /// work, listing that project's threads.
+    pub fn of_project(ide: &Ide, ix: usize) -> Self {
+        let project = &ide.projects()[ix];
+        Self::in_folder(ide, project.dir().to_string_lossy().into_owned(), Some(project.path().to_string_lossy().into_owned()))
+    }
+
+    /// The chat of this machine's Lead, in the home folder.
+    pub fn of_lead(ide: &Ide) -> anyhow::Result<Self> {
+        Ok(Self::in_folder(ide, ide.lead_dir(None)?.to_string_lossy().into_owned(), None))
+    }
+
+    /// The chat in `dir` of the project at `owner`, with the threads it started in other
+    /// folders.
+    fn in_folder(ide: &Ide, dir: String, owner: Option<String>) -> Self {
+        let elsewhere = ide.chat_threads_elsewhere(None, &dir);
+        Self { dir, owner, elsewhere }
+    }
+
     /// Whether `thread` is one of the chat's: started elsewhere by it, or of its folder
     /// (the host's project `folder`) and listed among its IDE project's threads.
     fn holds(&self, thread: &loft_protocol::Thread, folder: &loft_protocol::ProjectId) -> bool {
@@ -239,18 +259,6 @@ pub async fn wait(link: ChatLink, chat: Chat, thread: Option<String>, timeout: D
     .await
 }
 
-/// Close a thread on the host without interrupting its agent.
-pub async fn close(link: ChatLink, chat: Chat, thread: String, locally_active: bool) -> anyhow::Result<Value> {
-    runtime::run(async move {
-        let client = connect(link).await?;
-        let kept = of_chat(&client, &chat, ThreadId(thread)).await?;
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64;
-        anyhow::ensure!(kept.shared_activity(now).unwrap_or(locally_active), "Thread {} is not active", kept.id);
-        client.request(Request::SetThreadActive { thread_id: kept.id, activity: loft_protocol::ThreadActivity::Close }).await?;
-        threads_of(&client, &chat).await
-    }).await
-}
-
 /// Stop what the agent of `thread` of `chat` is doing, the thread that changed last
 /// when it names none.
 pub async fn stop(link: ChatLink, chat: Chat, thread: Option<String>) -> anyhow::Result<Value> {
@@ -265,7 +273,12 @@ pub async fn stop(link: ChatLink, chat: Chat, thread: Option<String>) -> anyhow:
 
 /// A client of the host at the other end of `link`.
 pub(crate) async fn connect(link: ChatLink) -> anyhow::Result<Client> {
-    let (client, _events) = Client::connect_over(stream(link), ClientKind::McpBridge, env!("CARGO_PKG_VERSION"), &[]).await?;
+    connect_over(stream(link)).await
+}
+
+/// A client of the host at the other end of `stream`.
+pub(crate) async fn connect_over(stream: Stream) -> anyhow::Result<Client> {
+    let (client, _events) = Client::connect_over(stream, ClientKind::McpBridge, env!("CARGO_PKG_VERSION"), &[]).await?;
     Ok(client)
 }
 
@@ -280,7 +293,7 @@ pub(crate) async fn thread_or_latest(client: &Client, chat: &Chat, thread: Optio
 
 /// `thread`, when it is one of `chat`'s: of its folder and listed among its project's
 /// threads, or started elsewhere by it. A call naming another chat's thread acts on none.
-async fn of_chat(client: &Client, chat: &Chat, thread: ThreadId) -> anyhow::Result<loft_protocol::Thread> {
+pub(crate) async fn of_chat(client: &Client, chat: &Chat, thread: ThreadId) -> anyhow::Result<loft_protocol::Thread> {
     let kept = thread_workspace(client, thread.clone()).await?;
     let folder = project_of(client, chat.dir.clone()).await?;
     anyhow::ensure!(chat.holds(&kept, &folder), "Thread {thread} is not a thread of {}: name its project", chat.owner.as_ref().unwrap_or(&chat.dir));
@@ -295,7 +308,7 @@ async fn latest_of(client: &Client, chat: &Chat) -> anyhow::Result<Option<Thread
 
 /// The threads of `chat`, the one that changed last first: its IDE project's, else its
 /// folder's.
-async fn threads_of(client: &Client, chat: &Chat) -> anyhow::Result<Value> {
+pub(crate) async fn threads_of(client: &Client, chat: &Chat) -> anyhow::Result<Value> {
     let project_id = project_of(client, chat.dir.clone()).await?;
     let request = Request::ListChatThreads { project_id, owner: chat.owner.clone(), elsewhere: chat.elsewhere.clone() };
     json_of(client.request(request).await?)

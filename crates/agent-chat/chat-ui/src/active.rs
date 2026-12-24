@@ -4,7 +4,6 @@
 //! closes when the user closes it, or by itself after it sits idle for a day. The
 //! program that shows the chat may keep them between sessions ([`ActiveThreads`]).
 
-use std::collections::HashSet;
 use std::rc::Rc;
 
 pub use agent_chat_model::active::{ActiveDot, ActiveThread, ActiveThreads, DotState, KeptInMemory, ThreadSet, is_working, shown_dots};
@@ -96,12 +95,31 @@ pub fn lead_crown(state: Option<DotState>, size: Pixels, p: &Palette) -> AnyElem
     div().relative().flex_none().size(size).children(filling).child(layer(Icon::new(IconName::Crown), p.lead)).into_any_element()
 }
 
-/// A close asked of the host, until it comes back as a change of the thread. The host
-/// takes a chat's opens and closes in the order asked.
+/// A close asked, until the host tells it as a change of the thread.
 pub(crate) struct Closing {
     pub(crate) thread: ThreadId,
+    /// The chat's next active thread shows in its place.
+    shows_next: bool,
     /// The chat opened the thread again since: this close is over by the time it comes.
     reopened: bool,
+}
+
+impl Closing {
+    /// A close of `thread`, after which the chat shows its next active thread when
+    /// `shows_next`.
+    pub(crate) fn new(thread: ThreadId, shows_next: bool) -> Self {
+        Self { thread, shows_next, reopened: false }
+    }
+}
+
+/// How the host's word that a thread closed is followed.
+pub(crate) enum Closed {
+    /// The chat opened it again since it asked for the close.
+    Reopened,
+    /// The user closed the thread shown here: the next active one shows.
+    ShowsNext,
+    /// It closed: no other thread shows because of it.
+    Plain,
 }
 
 impl AppStore {
@@ -117,56 +135,54 @@ impl AppStore {
     }
 
     pub(crate) fn publish_active(&mut self, id: &ThreadId, activity: ThreadActivity, cx: &mut Context<Self>) {
-        self.note_closing(id, activity);
-        self.request(loft_protocol::Request::SetThreadActive { thread_id: id.clone(), activity }, cx, |_, _, _| {});
-    }
-
-    /// Remember a close sent to the host, and that an open sent after it undoes it.
-    fn note_closing(&mut self, id: &ThreadId, activity: ThreadActivity) {
-        if self.client().is_none() {
-            return;
-        }
-        match activity {
-            ThreadActivity::Close => self.closing.push(Closing { thread: id.clone(), reopened: false }),
-            ThreadActivity::Open => {
-                for closing in self.closing.iter_mut().filter(|closing| closing.thread == *id) {
-                    closing.reopened = true;
-                }
+        if activity == ThreadActivity::Open && self.client().is_some() {
+            for closing in self.closing.iter_mut().filter(|closing| closing.thread == *id) {
+                closing.reopened = true;
             }
-            ThreadActivity::Import => {}
+        }
+        self.request(loft_protocol::Request::SetThreadActive { thread_id: id.clone(), activity, stop: false }, cx, |_, _, _| {});
+    }
+
+    /// The host says that thread `id` is closed; how this chat, which may have asked for
+    /// it, follows.
+    pub(crate) fn heard_closed(&mut self, id: &ThreadId) -> Closed {
+        let asked = self.closing.iter().position(|closing| closing.thread == *id).map(|ix| self.closing.remove(ix));
+        match asked {
+            Some(Closing { reopened: true, .. }) => Closed::Reopened,
+            Some(Closing { shows_next: true, .. }) => Closed::ShowsNext,
+            _ => Closed::Plain,
         }
     }
 
-    /// The host says that thread `id` is closed. Returns whether this chat asked for it
-    /// and opened the thread again since.
-    pub(crate) fn closed_before_reopening(&mut self, id: &ThreadId) -> bool {
-        let asked = self.closing.iter().position(|closing| closing.thread == *id);
-        asked.is_some_and(|ix| self.closing.remove(ix).reopened)
+    /// Whether the host says that thread `id` is closed.
+    pub(crate) fn is_closed(&self, id: &ThreadId) -> bool {
+        self.workspace.threads.iter().any(|thread| &thread.id == id && thread.active_at_ms == Some(0))
     }
 
-    /// Close the active thread `id`: it stays in the list of threads.
+    /// The close asked last of thread `id` is over.
+    pub(crate) fn forget_closing(&mut self, id: &ThreadId) {
+        if let Some(ix) = self.closing.iter().rposition(|closing| closing.thread == *id) {
+            self.closing.remove(ix);
+        }
+    }
+
+    /// Close the active thread `id`, which nothing was done in: it stays in the list of
+    /// threads.
     pub fn close_active(&mut self, id: &ThreadId, cx: &mut Context<Self>) {
         let mut active = self.active.list();
         active.retain(|thread| &thread.id != id);
         self.active.set(active);
-        self.publish_active(id, ThreadActivity::Close, cx);
+        self.close_unused(id, cx);
         cx.notify();
     }
 
-    /// Close every active thread that neither shows, works nor waits for the user.
-    pub fn close_idle(&mut self, cx: &mut Context<Self>) {
-        let closed: HashSet<_> = self.active_threads()
+    /// The active threads that neither show, work nor wait for the user.
+    pub(crate) fn idle_threads(&self) -> Vec<ThreadId> {
+        self.active_threads()
             .into_iter()
             .filter(|(entry, thread)| self.selected.as_ref() != Some(&entry.id) && !is_working(thread.status))
             .map(|(entry, _)| entry.id)
-            .collect();
-        let mut kept = self.active.list();
-        kept.retain(|entry| !closed.contains(&entry.id));
-        self.active.set(kept);
-        for id in closed {
-            self.publish_active(&id, ThreadActivity::Close, cx);
-        }
-        cx.notify();
+            .collect()
     }
 
     /// The selection moved from `left` to the thread selected now: the one left was
@@ -181,7 +197,7 @@ impl AppStore {
                 true => {
                     if active.iter().any(|a| a.id == left) {
                         active.retain(|thread| thread.id != left);
-                        self.publish_active(&left, ThreadActivity::Close, cx);
+                        self.close_unused(&left, cx);
                     }
                 }
                 false => {

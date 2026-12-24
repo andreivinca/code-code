@@ -121,6 +121,8 @@ export const tools: Groups = {
     get_chat_thread:
       "Read how a thread stands, its latest reply and its transcript, waiting until the agent is done if asked.",
     stop_chat: "Stop what a thread’s agent is doing.",
+    close_chat_thread:
+      "Close a thread with its agent and what runs in its own worktree, saying what still runs first.",
     set_chat_thread:
       "Change a thread’s agent, model, effort, permission mode, title or workspace.",
     list_chat_models: "List the models and reasoning efforts an agent offers.",
@@ -199,7 +201,6 @@ export const tools: Groups = {
     show_lead:
       "Show the Lead of this machine or of another one, with its projects.",
     show_chat: "Show a project’s chat at one of its threads, or hide it.",
-    close_chat_thread: "Close an active thread of a project’s chat.",
     open_in_browser: "Show an HTML file in this computer’s browser.",
     open_agent_instructions:
       "Show the file with the user’s suggestions for agents in a tab.",

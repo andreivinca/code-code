@@ -417,9 +417,14 @@ impl Host {
                     self.events.emit(Event::DiskChanged { workspace: copy.read().id(), structure });
                 }
             }
-            ServerMessage::Closed { workspace } => {
+            ServerMessage::Closed { workspace, for_good } => {
                 for copy in self.copies(workspace) {
-                    copy.update(|copy| copy.go_offline("the project was closed there".into()));
+                    copy.update(|copy| {
+                        copy.go_offline("the project was closed there".into());
+                        if for_good {
+                            copy.end();
+                        }
+                    });
                     self.events.emit(Event::WorkspaceChanged(copy.read().id()));
                 }
                 self.workspaces.borrow_mut().remove(&workspace);

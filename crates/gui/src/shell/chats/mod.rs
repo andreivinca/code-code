@@ -10,6 +10,7 @@ mod agent_chat;
 mod agent_watch;
 mod branches;
 mod chat_panel;
+mod closing;
 mod folders;
 mod lead_panel;
 mod project_picker;

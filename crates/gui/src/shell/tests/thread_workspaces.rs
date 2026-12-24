@@ -124,7 +124,7 @@ fn first_visit_finds_closed_history_without_a_saved_selection(cx: &mut TestAppCo
         let harness = HarnessId(code_code_chat::threads::DEFAULT_AGENT.into());
         let id = agent_chat_connect::start_thread(&client, fixture.notes.to_string_lossy().into_owned(), harness).await.unwrap();
         client.request(loft_protocol::Request::SetThreadActive {
-            thread_id: id.clone(), activity: loft_protocol::ThreadActivity::Close,
+            thread_id: id.clone(), activity: loft_protocol::ThreadActivity::Close, stop: false
         }).await.unwrap();
         id
     });

@@ -28,6 +28,7 @@ mod terminals;
 #[cfg(test)]
 mod test_support;
 mod watch;
+mod work;
 
 use std::path::{Path, PathBuf};
 

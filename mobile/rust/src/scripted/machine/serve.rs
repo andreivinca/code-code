@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use bytes::Bytes;
+use code_code_chat::closing::CLOSE_CHAT_THREAD;
 use code_code_core::events::FrontendId;
 use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo};
 use code_code_core::plugin::view::{FieldKind, Form, FormField};
@@ -216,6 +217,11 @@ impl ScriptedMachine {
                 let branch = args["branch"].as_str().context("Missing branch")?;
                 self.inner.host.switch_branch(thread_id, expected_revision, branch.into()).await?;
                 Ok(Response::Tool(Value::Null))
+            }
+            Request::Tool { name, args } if name == CLOSE_CHAT_THREAD => {
+                let thread = args["thread"].as_str().context("Missing thread")?;
+                let running = self.inner.host.close(thread.into(), args["stop"] == true).await?;
+                Ok(Response::Tool(json!({ "thread_id": thread, "closed": running.is_empty(), "running": running })))
             }
             request => self.answer(request, out),
         }

@@ -63,6 +63,10 @@ pub struct Replica {
     unanswered_edits: HashMap<DocumentId, usize>,
     /// The text each document this side changed had before it got unsaved changes.
     saved_texts: HashMap<DocumentId, String>,
+    /// Closed once the other machine closed the workspace for good: what waits for that
+    /// ([`Self::over`]) waits on it.
+    ending: Sender<()>,
+    over: Receiver<()>,
 }
 
 /// A workspace the other machine attached the copy to, as it sends it. The copy goes on
@@ -114,6 +118,7 @@ impl Replica {
     /// The copy of the workspace `of` the project at `path` on `machine`.
     pub(crate) fn new(machine: &str, path: PathBuf, of: CopyOf) -> Self {
         let data = WorkspaceData { status: format!("Connecting to {}...", label(machine)), ..WorkspaceData::default() };
+        let (ending, over) = bounded(1);
         Self {
             id: WorkspaceId::next(),
             machine: machine.to_string(),
@@ -135,6 +140,8 @@ impl Replica {
             screens: HashMap::new(),
             unanswered_edits: HashMap::new(),
             saved_texts: HashMap::new(),
+            ending,
+            over,
         }
     }
 
@@ -501,6 +508,16 @@ impl Replica {
         self.disconnect();
         self.data.status = format!("Disconnected from {}: {reason}", label(&self.machine));
         self.connection = Connection::Offline(reason);
+    }
+
+    /// The other machine closed the workspace for good.
+    pub(crate) fn end(&mut self) {
+        self.ending.close();
+    }
+
+    /// Closed once the other machine closed the workspace for good; it says nothing.
+    pub(crate) fn over(&self) -> Receiver<()> {
+        self.over.clone()
     }
 
     /// The connection ended under the copy, which attaches again once the machine can be

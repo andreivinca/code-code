@@ -72,6 +72,59 @@ pub fn kill_tree(pid: u32) {
     }
 }
 
+/// Those of `shells`, the shells of terminals by their process, that run a command now.
+pub fn busy_shells(shells: &[u32]) -> Vec<u32> {
+    if shells.is_empty() {
+        return Vec::new();
+    }
+    #[cfg(windows)]
+    {
+        let parents = parents();
+        shells.iter().copied().filter(|shell| parents.contains(shell)).collect()
+    }
+    #[cfg(unix)]
+    {
+        // A shell gives the terminal to the command it runs and takes it back after.
+        let ids: Vec<String> = shells.iter().map(u32::to_string).collect();
+        let mut listing = command("ps");
+        listing.args(["-o", "pid=,pgid=,tpgid=", "-p", &ids.join(",")]);
+        let listed = output_of(listing).unwrap_or_default();
+        let of_line = |line: &str| {
+            let numbers: Vec<i64> = line.split_whitespace().filter_map(|number| number.parse().ok()).collect();
+            let [pid, group, foreground] = numbers[..] else {
+                return None;
+            };
+            u32::try_from(pid).ok().filter(|_| foreground > 0 && foreground != group)
+        };
+        listed.lines().filter_map(of_line).collect()
+    }
+}
+
+/// Every process that has a child running.
+#[cfg(windows)]
+fn parents() -> std::collections::HashSet<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+
+    let mut parents = std::collections::HashSet::new();
+    // SAFETY: the snapshot is read through its own handle, which is closed once, into an
+    // entry that says its size as the calls require.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return parents;
+        }
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..std::mem::zeroed() };
+        let mut found = Process32FirstW(snapshot, &mut entry);
+        while found != 0 {
+            parents.insert(entry.th32ParentProcessID);
+            found = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+    parents
+}
+
 /// `pid` and every process below it, as strings ready for `kill`.
 #[cfg(unix)]
 fn descendants(pid: u32) -> Vec<String> {

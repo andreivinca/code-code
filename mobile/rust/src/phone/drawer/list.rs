@@ -109,7 +109,7 @@ impl ThreadList {
             .on_click(self.on_click(move |phone, window, cx| phone.select_thread(&opened, window, cx)));
         let close = IconButton::new(part(row, "drawer-close-thread"), Symbol::CLOSE, format!("Close thread {title}"))
             .button_size(ButtonSize::ExtraSmall).size(TOUCH_TARGET).min_h(TOUCH_TARGET).flex_none()
-            .on_click(self.on_click(move |phone, _, cx| phone.close_drawer_thread(&closed, cx)));
+            .on_click(self.on_click(move |phone, window, cx| phone.close_drawer_thread(&closed, window, cx)));
         let background = if state.shown {
             p.selected
         } else {

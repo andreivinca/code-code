@@ -7,6 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
+use code_code_chat::closing::LEAD;
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::events::FrontendId;
 use code_code_core::ide::{ProjectRef, ResolvedWorkspace, ThreadBinding, WorkspaceRequest};
@@ -20,9 +21,6 @@ use serde_json::{Value, json};
 use crate::caller::features_of;
 use crate::tools::Scope;
 use crate::{ToolArgs, ToolId, window};
-
-/// What `project` is for this machine's Lead: the left panel's chat, in no project.
-pub(super) const LEAD: &str = "@lead";
 
 /// Whom a call acts for: what decides what it acts on when it names nothing.
 pub(super) enum Asker {

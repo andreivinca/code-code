@@ -173,7 +173,13 @@ pub enum ServerMessage {
     /// Files of an attached workspace's project changed on disk.
     DiskChanged { workspace: WorkspaceId, structure: bool },
     /// The project of an attached workspace was closed there.
-    Closed { workspace: WorkspaceId },
+    Closed {
+        workspace: WorkspaceId,
+        /// Whether it stays closed, as the workspace of a closed thread does, instead of
+        /// opening again with its project changed ([`Request::EditProject`]).
+        #[serde(default)]
+        for_good: bool,
+    },
     /// The server's list of projects changed, for a client that watches it.
     Projects(Vec<RemoteProjectInfo>),
     /// An app started there asks for this page to be opened.

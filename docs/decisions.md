@@ -607,7 +607,7 @@ Short records of choices that are not obvious from the code. Newest last.
   them; it is unread when it finishes while another thread shows. The dots open a drop-down of
   the active threads, to switch to one or close it; the list shows them first. The chat
   decides what is active; the engine remembers each chat's active threads in the saved state,
-  and `close_chat_thread` (a UI tool) closes one, `list_chat_threads` says which are.
+  and `close_chat_thread` closes one (D-40), `list_chat_threads` says which are.
   Terminal threads, their shells and `open_terminal_thread` / `close_terminal_thread` are gone.
 - **Consequences:** a thread an agent starts working on becomes active, so it shows up by the
   Threads button. A new thread left without a message closes. How long an idle thread stays
@@ -812,3 +812,25 @@ Short records of choices that are not obvious from the code. Newest last.
   not work, as the shell does not wait. A Windows console also tells a terminal program less: a
   paste arrives as typed keys and AltGr as Ctrl+Alt, which the terminal UI's `input.rs` makes a
   paste and a character again.
+
+## D-40 A closed thread leaves nothing running
+
+- **Context:** closing a thread only took it off the active ones. Its agent's process, what the
+  agent had started and the workspace of its worktree, with its apps, terminals and language
+  server, went on until the machine's core and chat host ended, hours after nobody looked at them.
+- **Decision:** closing a thread ends all of that. The chat's host ends the agent
+  (`SetThreadActive` with `Close`), and the core of the thread's machine ends the workspace of its
+  own, unless another open thread works there. One tool does both, `close_chat_thread`, which
+  agents and every UI call; it closes nothing while something runs or a file is unsaved, but
+  answers what, and the UI asks its user before it calls again with `stop`. **Close idle** asks
+  nothing and leaves such threads open.
+- **Alternatives:** the host alone cannot end what the core runs, nor the core the agent without
+  the host. Asking in each UI from what it knows would have missed what runs in a workspace that
+  UI does not show.
+- **Consequences:** the files and the conversation stay, and opening the thread again loads its
+  workspace and starts its agent. A UI that showed the workspace shows the project's original
+  in its place (`Closed` with `for_good`). What runs in the project's original checkout is not the
+  thread's, being shared with the user and other threads. A thread idle for a day closes by
+  itself and ends its agent, but not its workspace: nobody is there to be asked. A command put in
+  the background of a shell on Linux or macOS is not seen as running. A machine with an older
+  code-code still closes the thread at its host only.

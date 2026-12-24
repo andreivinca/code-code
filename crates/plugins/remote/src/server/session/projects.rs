@@ -132,7 +132,7 @@ impl Session {
         let ide = self.ide()?;
         let ix = self.project_index(&ide, path)?;
         ide.update(|ide| ide.edit_local_project(ix, values))?;
-        self.drop_closed();
+        self.drop_closed(false);
         Ok(Response::Reply(Reply::Done))
     }
 

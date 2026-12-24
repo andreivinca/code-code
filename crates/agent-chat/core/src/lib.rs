@@ -1279,8 +1279,8 @@ impl Core {
             } => Ok(Response::Text {
                 text: self.read_thread_text(&thread_id, detail)?,
             }),
-            Request::SetThreadActive { thread_id, activity } => {
-                self.thread_call(&thread_id, |reply| ThreadCmd::SetActive { activity, reply })
+            Request::SetThreadActive { thread_id, activity, stop } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::SetActive { activity, stop, reply })
                     .await
             }
             Request::RenameThread { thread_id, title } => {

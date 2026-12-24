@@ -25,6 +25,8 @@ base64 = "0.22"
 
 [dev-dependencies]
 tempfile.workspace = true
+# The closing tests let a day pass.
+tokio = { workspace = true, features = ["test-util"] }
 
 # Unsafe code is denied, as in Agentloft's crates.
 [lints.rust]

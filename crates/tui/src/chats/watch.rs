@@ -73,12 +73,4 @@ impl Watch {
     pub(super) fn working(&self) -> usize {
         self.hosts.values().map(|host| host.store.working()).sum()
     }
-
-    /// Close the active thread `id` of the chat `kept`, which is not open here.
-    pub(super) fn close(&mut self, kept: &KeptChat, id: &ThreadId) {
-        if let Some(host) = self.hosts.get_mut(kept.machine()) {
-            kept.set(kept.list().into_iter().filter(|thread| &thread.id != id).collect());
-            host.store.close_active(id);
-        }
-    }
 }

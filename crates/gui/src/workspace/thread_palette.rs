@@ -146,8 +146,8 @@ impl ThreadSwitch for ThreadPalette {
         cx.emit(PaletteEvent::Chosen(()));
     }
 
-    fn close(&mut self, owner: &ThreadOwner, id: &ThreadId, cx: &mut Context<Self>) {
-        self.threads.update(cx, |threads, cx| threads.close(owner, id, cx));
+    fn close(&mut self, owner: &ThreadOwner, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.threads.update(cx, |threads, cx| threads.close(owner, id, window, cx));
         cx.notify();
     }
 

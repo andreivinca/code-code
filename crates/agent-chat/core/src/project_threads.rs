@@ -1315,7 +1315,7 @@ mod tests {
 
         let host = Host::new().await;
         let draft = host.worktree_thread("activity").await.unwrap();
-        let change = |activity| Request::SetThreadActive { thread_id: draft.id.clone(), activity };
+        let change = |activity| Request::SetThreadActive { thread_id: draft.id.clone(), activity, stop: false };
         host.core.handle(change(Open)).await.unwrap();
         let opened = host.stored(&draft.id).await;
         assert!(opened.active_at_ms.is_some_and(|at| at > 0));

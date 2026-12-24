@@ -297,7 +297,7 @@ impl Chat {
                 }
             }
             Action::SelectThread(id) => self.store.select_thread(id),
-            Action::CloseThread(id) => self.store.close_active(&id),
+            Action::CloseThread(id) => self.store.ask(StoreEvent::CloseThread(id)),
             Action::CloseIdle => self.store.close_idle(),
             Action::NewThread => self.store.new_thread(),
             Action::Send => self.send(Delivery::Queued),

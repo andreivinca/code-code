@@ -11,12 +11,14 @@ use agent_chat_ui::project_threads::CreationState;
 use agent_chat_ui::store::ProjectGit;
 use anyhow::Result;
 use code_code_chat::bindings::{self, Proposal};
+use code_code_chat::closing;
 use code_code_core::git::ChangeKind;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::FormValues;
 use code_code_remote_client::{Session, calls};
 use code_code_remote_protocol::files;
 pub use code_code_remote_protocol::files::FileText;
+use loft_protocol::ThreadId;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -447,6 +449,14 @@ pub async fn new_thread(session: Session, project: PathBuf) -> CreationState {
 /// checkout has unsaved documents.
 pub async fn switch_thread_branch(session: Session, project: PathBuf, thread: String, revision: u64, branch: String) -> Result<()> {
     session.call(calls::thread_tool(project.clone(), thread, revision, code_code_chat::branches::SWITCH_THREAD_BRANCH, json!({ "project": project, "branch": branch }))).await.map(drop)
+}
+
+/// Close the thread `thread` of the chat of the project at `project`, or of the Lead, with
+/// everything it started, there. While something of it still runs, or is unsaved, it stays
+/// open unless `stop` says to end that: what.
+pub async fn close_thread(session: Session, project: Option<PathBuf>, thread: ThreadId, stop: bool) -> Result<Vec<String>> {
+    let answer = session.call(calls::tool(closing::CLOSE_CHAT_THREAD, closing::arguments(project.as_deref(), &thread, stop))).await;
+    closing::closed(answer, async { closing::close_over(Box::new(session.open_chat().await?), thread, stop).await }).await
 }
 
 /// Run tool `name` with `args` there, on `target`: what it answered.
