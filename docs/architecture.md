@@ -119,6 +119,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `mod.rs` | `Ide`: the project list, lazy loading, opening (`Opened`: where the project is, and whether that added it), closing, the start page's workspace, shutdown. |
 | `entries.rs` | `ProjectEntry`, `ProjectRef` and `MachineEntry`: what the lists hold. |
 | `attached.rs` | A UI's `Ide`, which shows the core running on this machine: starting or reaching it, opening projects there, keeping its list in the core's order, and leaving it when the UI quits, with what is lost then. |
+| `clients.rs` | In the core: the clients connected to it, each with the computer or phone it said it runs on. |
 | `windows.rs` | In the core: the UIs attached to it, which one the user used last, and ending with the last of them when a UI started it. |
 | `selection.rs` | What shows: a project, one of its workspaces and the thread of its chat that works in it. Everything that changes what shows goes through here. |
 | `project_paths.rs` | Finding a project by its `ProjectRef`, by path, name or branch, or the one holding a path. |
@@ -571,6 +572,11 @@ sequenceDiagram
   that speak different ones connect all the same: the machine's row, in the Projects panel
   and on the phone, shows a warning (`mismatch`), and what one says that the other doesn't
   know fails. Raise it with any change to the messages or to what they carry.
+- **Names:** `Hello` and `Welcome` carry the `computer` each side runs on, too (`me@workpc`; a
+  phone's maker and model). A tunnel passes the client's own `Hello` on, so the machine at its
+  end knows the client and not the machine in between. The core keeps its clients' names
+  (`Ide::clients`) for as long as they are connected. An older code-code says none, and passes
+  over the one it is told.
 - **Text:** an editor's change is sent as a delta against the document's version. When
   another frontend changed it first, the whole text is resent.
 - **Passwords:** ssh runs without `BatchMode`, with `SSH_ASKPASS` set to code-code itself. That

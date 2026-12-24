@@ -13,6 +13,7 @@ mod attached;
 mod chat;
 mod chat_memory;
 mod checkouts;
+mod clients;
 mod close;
 mod dependencies;
 mod entries;
@@ -35,6 +36,7 @@ use anyhow::Context as _;
 
 pub use activity::{Activity, Happening, What};
 pub use checkouts::{checkout_root, checkout_switched, switch_checkout_branch};
+pub use clients::ConnectedClient;
 pub use close::{CloseDecision, CloseReview, DirtyDocument, ProjectReview, saved_all};
 pub use entries::{MachineEntry, ProjectEntry, ProjectRef};
 pub use projects_view::ProjectsView;
@@ -94,6 +96,8 @@ pub struct Ide {
     not_restored: Vec<NotRestored>,
     /// This machine's own engine, when this one is a UI's attached to it.
     core: Option<AttachedCore>,
+    /// The clients connected to this engine ([`Self::clients`]).
+    clients: Vec<ConnectedClient>,
     /// The UIs attached to this engine, the one used last at the end.
     windows: Vec<AttachedWindow>,
     /// Whether this engine ends with the last of [`Self::windows`] ([`Self::end_with_windows`]).
@@ -230,6 +234,7 @@ impl Ide {
             activity: activity.clone(),
             not_restored,
             core,
+            clients: Vec::new(),
             windows: Vec::new(),
             ends_with_uis: false,
             mcp_port: None,

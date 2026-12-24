@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{Event, Question};
-use code_code_core::plugin::remote::{Connection, RemoteProjectInfo};
+use code_code_core::plugin::remote::{Connection, RemoteProjectInfo, this_computer};
 use code_code_core::runtime;
 use code_code_remote_protocol::calls::{self, Call, Wait};
 use code_code_remote_protocol::{self as protocol, Request, Response};
@@ -95,7 +95,7 @@ impl Host {
             let _ = route.to.try_send(Incoming::Ended(Ending::because(reason)));
             return;
         }
-        let answer = self.request_then(Request::OpenTunnel { machine: machine.to_string(), hello: protocol::hello() }, Then::OpenTunnel(route));
+        let answer = self.request_then(Request::OpenTunnel { machine: machine.to_string(), hello: protocol::hello(&this_computer()) }, Then::OpenTunnel(route));
         let through = Rc::downgrade(self);
         let opened = Rc::downgrade(&opened);
         runtime::spawn(async move {

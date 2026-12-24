@@ -26,8 +26,8 @@ pub enum ClientMessage {
     /// Stop following this grid without closing its process.
     UnwatchTerminal { watch: u64 },
     UnwatchNavigation { watch: u64 },
-    /// The first message: which code-code is asking.
-    Hello(Peer),
+    /// The first message: which code-code is asking, and from where.
+    Hello(Hello),
     Request { id: u64, request: Request },
     /// A message for the code-code at the other end of tunnel `tunnel`.
     Tunnel { tunnel: u64, message: Value },
@@ -224,6 +224,17 @@ pub enum WindowCall {
     Ask { title: String, prompt: String, secret: bool },
 }
 
+/// What a client says of itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    #[serde(flatten)]
+    pub peer: Peer,
+    /// The computer or phone the client runs on (`me@workpc`); empty from a code-code
+    /// older than this.
+    #[serde(default)]
+    pub computer: String,
+}
+
 /// What a server says of itself, and who the client is to it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Welcome {
@@ -298,9 +309,9 @@ pub struct Entry {
     pub kind: Option<String>,
 }
 
-/// The first message a client says, as it goes on the wire: this code-code.
-pub fn hello() -> Value {
-    plain(&ClientMessage::Hello(Peer::this()))
+/// The first message a client says, as it goes on the wire: this code-code, on `computer`.
+pub fn hello(computer: &str) -> Value {
+    plain(&ClientMessage::Hello(Hello { peer: Peer::this(), computer: computer.to_string() }))
 }
 
 /// [`ClientMessage::Tunnel`], as it goes on the wire.

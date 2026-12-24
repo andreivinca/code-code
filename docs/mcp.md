@@ -359,7 +359,10 @@ argument like them, and are rejected for a project of another kind. The .NET plu
 `offline` with `offline_reason`), whether it is expanded in the Projects panel (`expanded`), whether
 the Lead panel shows its Lead (`lead_shown`), how many of its projects are listed, and the
 project files its plugins open (`opens`: `kind` and menu `label`, once it said). It gives
-this machine's name too (`this_computer`), and whether its Lead shows (`lead_shown_here`). `remove_machine` (`host`, required) takes a
+this machine's name too (`this_computer`), and whether its Lead shows (`lead_shown_here`). `clients`
+are the connections to this machine's code-code now, from other machines, phones and its own
+windows: each one's `computer` (`user@hostname`, a phone's maker and model), null from a code-code
+too old to say. `remove_machine` (`host`, required) takes a
 machine added here, the machines it added and their projects out of the list; they go on
 running there. Every tool that takes `machine` takes the path of one reached through another.
 

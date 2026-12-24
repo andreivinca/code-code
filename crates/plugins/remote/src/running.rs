@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use code_code_core::core_seat::CoreAddress;
 use code_code_core::paths;
-use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::plugin::remote::{RemoteProjectInfo, this_computer};
 use code_code_remote_protocol::calls::{self, Call};
 use code_code_remote_protocol::{self as protocol, ClientMessage, ServerMessage, Welcome};
 
@@ -54,7 +54,7 @@ impl Running {
         };
         writer.set_read_timeout(Some(ANSWERS_WITHIN))?;
         let mut reader = BufReader::new(writer.try_clone()?);
-        let welcomed = protocol::write(&mut writer, &protocol::hello()).map_err(anyhow::Error::from).and_then(|()| read(&mut reader));
+        let welcomed = protocol::write(&mut writer, &protocol::hello(&this_computer())).map_err(anyhow::Error::from).and_then(|()| read(&mut reader));
         match welcomed {
             Ok(Some(ServerMessage::Welcome(welcome))) => Ok(Some(Self { reader, writer, welcome, next_request: 1 })),
             Err(error) if has_timed_out(&error) => anyhow::bail!("The code-code running here does not answer"),

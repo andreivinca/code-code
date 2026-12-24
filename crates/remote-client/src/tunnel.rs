@@ -37,7 +37,7 @@ impl Session {
     pub async fn connect_through(&self, machine: &str, questions: mpsc::UnboundedSender<Question>) -> Result<(Session, mpsc::UnboundedReceiver<Event>)> {
         let Tunnel { stream, mut ended, asking } = self.open_tunnel(machine, questions).await?;
         let (input, output) = tokio::io::split(stream);
-        match Session::greeted(input, output, out_of_patience(asking)).await {
+        match Session::greeted(input, output, self.computer(), out_of_patience(asking)).await {
             Ok(connected) => Ok(connected),
             Err(err) => {
                 let why = ended.try_recv().map_or(err, |why| anyhow!(why));
@@ -51,7 +51,7 @@ impl Session {
 
     /// A tunnel to the code-code of `machine`, what `ssh` asks for it going to `questions`.
     async fn open_tunnel(&self, machine: &str, questions: mpsc::UnboundedSender<Question>) -> Result<Tunnel> {
-        let (claim, mut heard) = self.open_tunnel_route(machine.to_owned(), protocol::hello()).await?;
+        let (claim, mut heard) = self.open_tunnel_route(machine.to_owned(), protocol::hello(self.computer())).await?;
         let tunnel = claim.tunnel();
         let (theirs, ours) = tokio::io::duplex(BUFFER);
         let (from_session, to_session) = tokio::io::split(ours);

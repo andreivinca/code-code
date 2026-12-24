@@ -19,6 +19,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 /// How long code-code may take to start or to answer.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// The name the phone gives the computers it connects to.
+const PHONE: &str = "a phone";
+
 /// The password of the computer another one added.
 const PASSWORD: &str = "hunter2";
 
@@ -118,7 +121,7 @@ impl Computer {
     async fn connect(&self) -> (Session, UnboundedReceiver<Event>, Child) {
         let mut relay = code_code(&self.root).arg("--remote-stdio").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let stream = tokio::io::join(relay.stdout.take().unwrap(), relay.stdin.take().unwrap());
-        let (session, events) = tokio::time::timeout(PATIENCE, Session::connect(stream)).await.unwrap().unwrap();
+        let (session, events) = tokio::time::timeout(PATIENCE, Session::connect(stream, PHONE)).await.unwrap().unwrap();
         (session, events, relay)
     }
 }
@@ -218,6 +221,27 @@ async fn the_phone_watches_the_projects_of_a_computer_without_attaching() {
     assert!(changed.iter().any(|project| project.dir == web));
 }
 
+/// A computer knows the clients connected to it by the names they said, until they go.
+#[tokio::test]
+async fn a_computer_knows_who_is_connected_to_it() {
+    let computer = Computer::start().await;
+    let (first, _, _relay) = computer.connect().await;
+    let (second, _, _second_relay) = computer.connect().await;
+    assert_eq!(clients(&first).await, [PHONE, PHONE]);
+    second.close();
+    let started = tokio::time::Instant::now();
+    while clients(&first).await != [PHONE] {
+        assert!(started.elapsed() < PATIENCE, "the client that went is still listed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The names of the clients connected to the computer of `session`.
+async fn clients(session: &Session) -> Vec<String> {
+    let listed = session.call(calls::tool("list_machines", serde_json::json!({}))).await.unwrap();
+    listed["clients"].as_array().unwrap().iter().map(|client| client["computer"].as_str().unwrap().to_owned()).collect()
+}
+
 /// A code-code that was killed leaves behind where it took connections. The next connection
 /// starts another one, though a program that says nothing listens there by now.
 #[tokio::test]
@@ -268,6 +292,7 @@ async fn the_phone_reaches_a_computer_through_the_one_that_added_it() {
     let (through, _events) = connect("far").await.unwrap().unwrap();
     assert!(asked.try_recv().is_err(), "the password was asked again");
     assert_eq!(through.welcome().home, Some(far.home()));
+    assert!(clients(&through).await.contains(&PHONE.to_owned()), "the far computer doesn't know the phone");
     let web = far.home().join("work/web");
     through.call(calls::open_project(web.clone())).await.unwrap();
     let there: Vec<PathBuf> = through.call(calls::watch_projects()).await.unwrap().into_iter().map(|project| project.dir).collect();

@@ -13,7 +13,7 @@ use code_code_core::runtime::LocalFuture;
 use code_code_core::runtime;
 use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
 use code_code_core::plugin::{FolderProject, Plugins, ProjectMaker, ProjectModel, ProjectPlugin, ToolInstall};
-use code_code_remote_protocol::{Response, ServerMessage};
+use code_code_remote_protocol::{Hello, Peer, Response, ServerMessage};
 use serde_json::Value;
 
 use super::Session;
@@ -365,6 +365,20 @@ fn close_hidden_workspace(how: ReviewedClose, expected: &str) {
     assert!(!listed());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_client_is_known_by_its_computer_while_it_is_connected() {
+    let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+    let mut session = Session::new(ide.downgrade(), smol::channel::unbounded().0, Rc::new(NoTools), Hosts::default());
+    let known = || ide.read().clients().iter().map(|client| client.computer.clone()).collect::<Vec<_>>();
+    assert!(known().is_empty());
+    session.welcome(Hello { peer: Peer::this(), computer: "me@laptop".into() });
+    assert_eq!(known(), [Some("me@laptop".to_string())]);
+    session.welcome(Hello { peer: Peer::this(), computer: String::new() });
+    assert_eq!(known(), [None], "a client that names no computer");
+    session.leave();
+    assert!(known().is_empty());
 }
 
 #[test]

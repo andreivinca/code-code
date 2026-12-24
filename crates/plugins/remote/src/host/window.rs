@@ -193,7 +193,7 @@ mod tests {
         let events = there.ide.read().events().subscribe();
         let (client, _answers) = session_in_process(&there.ide, there.tools());
         runtime::block_on(async {
-            client.send(protocol::hello()).await.unwrap();
+            client.send(protocol::hello("me@here")).await.unwrap();
             let attaching = ClientMessage::Request { id: 1, request: calls::attach_window(Vec::new()).split().0 };
             client.send(protocol::encode(&attaching).unwrap()).await.unwrap();
             until("the window is attached", || there.ide.read().window_in_front().is_some()).await;

@@ -10,6 +10,7 @@ mod android {
     use code_code_mobile::app::MAX_PASTED_BYTES;
     use code_code_mobile::secrets::FileSecrets;
     use gpui_mobile::android::jni;
+    use gpui_mobile::packages::device_info::get_device_info;
 
     /// The tag of the app's lines in logcat.
     const LOG_TAG: &str = "code-code";
@@ -55,6 +56,12 @@ mod android {
                 }
             }
         });
-        code_code_mobile::app::run(gpui_kit::Application::with_platform(platform.into_rc()), &dir, &secrets, Some(keyboard))
+        code_code_mobile::app::run(gpui_kit::Application::with_platform(platform.into_rc()), &dir, &secrets, &this_phone()?, Some(keyboard))
+    }
+
+    /// This phone, for people: its maker and model (`samsung SM-S911B`).
+    fn this_phone() -> anyhow::Result<String> {
+        let device = get_device_info().map_err(anyhow::Error::msg)?;
+        Ok(format!("{} {}", device.manufacturer, device.model))
     }
 }

@@ -128,7 +128,7 @@ async fn a_device_the_machine_does_not_list_needs_the_password() {
 async fn a_machine_without_code_code_says_so() {
     let key = DeviceKey::generate().unwrap();
     let sshd = Sshd::start(&[&key]);
-    let err = connect(&sshd.target, as_device(&key), Some(&sshd.fingerprint()), "no-such-program-code-code-test", unread()).await.err().unwrap().to_string();
+    let err = connect(&sshd.target, as_device(&key), Some(&sshd.fingerprint()), "no-such-program-code-code-test", "me@phone", unread()).await.err().unwrap().to_string();
     assert!(err.contains("isn't on the PATH"), "{err}");
 }
 
@@ -151,11 +151,12 @@ async fn the_code_code_running_there_is_reached_at_its_port() {
         says.send(json!({ "Welcome": { "version": "test", "frontend": 1, "computer": "me@running", "protocol": PROTOCOL } })).await.unwrap();
         (token, hello, heard)
     });
-    let reached = connect(&sshd.target, as_device(&key), Some(&sshd.fingerprint()), "no-such-program-code-code-test", unread()).await.unwrap();
+    let reached = connect(&sshd.target, as_device(&key), Some(&sshd.fingerprint()), "no-such-program-code-code-test", "me@phone", unread()).await.unwrap();
     assert_eq!(reached.session.welcome().computer, "me@running");
     let (token, hello, _heard) = running.await.unwrap();
     assert_eq!(token, "t0ken\n");
     assert_eq!(hello["Hello"]["protocol"], json!(PROTOCOL));
+    assert_eq!(hello["Hello"]["computer"], "me@phone");
 }
 
 /// A server that lets a device in by its address, saying where it is approved, as

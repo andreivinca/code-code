@@ -186,7 +186,7 @@ pub fn projects_json(ide: &Ide) -> Value {
     json!({ "projects": projects })
 }
 
-/// The other machines added, as list_machines reports them.
+/// The other machines added, and the clients connected to this one, as list_machines reports them.
 pub fn machines_json(ide: &Ide) -> Value {
     let lead = ide.lead_machine().map(|machine| machine.name());
     let view = ide.projects_view();
@@ -224,7 +224,8 @@ pub fn machines_json(ide: &Ide) -> Value {
             })
         })
         .collect();
-    json!({ "this_computer": this_computer(), "lead_shown_here": lead.is_none(), "machines": machines })
+    let clients: Vec<_> = ide.clients().iter().map(|client| json!({ "computer": client.computer })).collect();
+    json!({ "this_computer": this_computer(), "lead_shown_here": lead.is_none(), "machines": machines, "clients": clients })
 }
 
 pub fn panel_tab_json(workspace: &Workspace, tab: PanelTab) -> Value {

@@ -57,20 +57,22 @@ pub trait Dial: Send + Sync {
 /// ([`ssh::connect`]), code-code being on the PATH there ([`DEFAULT_PROGRAM`]).
 pub struct SshDial {
     key: Arc<DeviceKey>,
+    /// The name this device gives the machines it connects to.
+    device: Arc<str>,
 }
 
 impl SshDial {
-    pub fn new(key: DeviceKey) -> Self {
-        Self { key: Arc::new(key) }
+    pub fn new(key: DeviceKey, device: &str) -> Self {
+        Self { key: Arc::new(key), device: device.into() }
     }
 }
 
 impl Dial for SshDial {
     fn dial(&self, profile: &Profile, password: Option<String>, banners: mpsc::UnboundedSender<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>> {
-        let (key, target, pinned) = (self.key.clone(), profile.target(), profile.fingerprint.clone());
+        let (key, device, target, pinned) = (self.key.clone(), self.device.clone(), profile.target(), profile.fingerprint.clone());
         Box::pin(async move {
             let credentials = Credentials { key: &key, name: KEY_NAME, password: password.as_deref() };
-            ssh::connect(&target, credentials, pinned.as_deref(), DEFAULT_PROGRAM, banners).await
+            ssh::connect(&target, credentials, pinned.as_deref(), DEFAULT_PROGRAM, &device, banners).await
         })
     }
 }

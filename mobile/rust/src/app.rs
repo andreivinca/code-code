@@ -27,13 +27,14 @@ pub const MAX_PASTED_BYTES: usize = agent_chat_ui::MAX_ATTACHMENT_BYTES;
 
 /// Run the app on `application` (the platform's GPUI application), keeping
 /// its machines in `dir` and its key in `secrets`, its text fields typed into
-/// with `soft_keyboard`. Returns when the app ends, on a phone never.
-pub fn run(application: Application, dir: &Path, secrets: &dyn Secrets, soft_keyboard: Option<KeyboardContent>) -> Result<()> {
+/// with `soft_keyboard`. The machines it connects to know it as `device`.
+/// Returns when the app ends, on a phone never.
+pub fn run(application: Application, dir: &Path, secrets: &dyn Secrets, device: &str, soft_keyboard: Option<KeyboardContent>) -> Result<()> {
     let key = secrets::device_key(secrets)?;
     let (profiles, chats) = (Profiles::load(dir)?, Chats::load(dir)?);
     let runtime = tokio::runtime::Runtime::new()?;
     let handle = runtime.handle().clone();
-    let setup = Setup { profiles, chats, dial: Arc::new(SshDial::new(key)), runtime: handle };
+    let setup = Setup { profiles, chats, dial: Arc::new(SshDial::new(key, device)), runtime: handle };
     application.with_assets(gpui_kit_material::icons::Assets::with(Assets)).run(move |cx| {
         install(setup, WindowOptions::default(), soft_keyboard, cx);
         cx.activate(true);

@@ -356,7 +356,7 @@ impl ScriptedMachine {
 
     /// A connection to its code-code, without SSH.
     pub async fn connect(&self) -> Result<(Session, mpsc::UnboundedReceiver<Event>)> {
-        Session::connect(self.open()).await
+        Session::connect(self.open(), "phone").await
     }
 
     /// The byte stream of a new connection to its code-code.

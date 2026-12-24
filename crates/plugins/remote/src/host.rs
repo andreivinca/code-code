@@ -22,7 +22,7 @@ use std::time::Duration;
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{DocumentId, Event, Events, WorkspaceId};
 use code_code_core::machine_name::{HERE, label};
-use code_code_core::plugin::remote::{Connection, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, Window};
+use code_code_core::plugin::remote::{Connection, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, Window, this_computer};
 use code_code_core::runtime::{self, WeakModel};
 use code_code_remote_protocol::calls::{self, Call, Wait};
 use code_code_remote_protocol::{self as protocol, ClientMessage, Peer, Request, Response, ServerMessage, THREADS, Welcome};
@@ -132,7 +132,7 @@ impl Host {
         let askpass = Askpass::start(machine, known, move |question| asking.emit(Event::Ask(question))).inspect_err(|error| eprintln!("ssh to {machine} cannot ask for passwords: {error}")).ok();
         let ssh_to = Ssh::new(machine, askpass.as_ref().map(Askpass::env).unwrap_or_default());
         let passwords = askpass.as_ref().map(Askpass::passwords);
-        let SshConnection { out, incoming, process } = spawn_connection(ssh_to.clone(), program.to_string(), protocol::hello(), passwords);
+        let SshConnection { out, incoming, process } = spawn_connection(ssh_to.clone(), program.to_string(), protocol::hello(&this_computer()), passwords);
         let transport = Transport::Ssh(SshLink::new(ssh_to, process, askpass));
         Self::start_with(machine, out, incoming, transport, events)
     }
@@ -152,7 +152,7 @@ impl Host {
     /// Connect to the code-code of this machine, starting it when none runs or comes back
     /// within `patience`.
     pub(crate) fn connect_local(patience: Duration, events: Events) -> Rc<Self> {
-        let (out, incoming) = spawn_local(protocol::hello(), patience);
+        let (out, incoming) = spawn_local(protocol::hello(&this_computer()), patience);
         Self::start_with(HERE, out, incoming, Transport::Local, events)
     }
 

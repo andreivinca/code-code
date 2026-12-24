@@ -59,7 +59,7 @@ impl There {
     /// The connection, to what is called `machine` here, of an engine whose events are `events`.
     pub(super) fn connected_as(&self, machine: &str, tools: Rc<dyn AgentTools>, events: Events) -> Rc<Host> {
         let (to_session, from_session) = session_in_process(&self.ide, tools);
-        let _ = to_session.try_send(protocol::hello());
+        let _ = to_session.try_send(protocol::hello("me@here"));
         let (out, outgoing) = unbounded::<Value>();
         let (to_host, incoming) = unbounded::<Incoming>();
         runtime::spawn(async move {

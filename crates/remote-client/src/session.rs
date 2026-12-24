@@ -83,6 +83,8 @@ impl Eq for Session {}
 
 struct Inner {
     welcome: Welcome,
+    /// The computer or phone this side said it runs on.
+    computer: String,
     /// What goes to the other side.
     outgoing: mpsc::Sender<Outgoing>,
     next_id: AtomicU64,
@@ -342,23 +344,24 @@ impl Drop for Waiting<'_> {
 }
 
 impl Session {
-    /// Say hello over `stream` and wait for the other code-code's welcome. Must run
-    /// within a tokio runtime, where the connection's reading and writing go on.
+    /// Say hello over `stream`, as a client on `computer`, and wait for the other
+    /// code-code's welcome. Must run within a tokio runtime, where the connection's
+    /// reading and writing go on.
     /// With another protocol it connects all the same, [`Peer::mismatch`](protocol::Peer::mismatch) saying so.
-    pub async fn connect<S>(stream: S) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
+    pub async fn connect<S>(stream: S, computer: &str) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
         let (input, output) = tokio::io::split(stream);
         let mut frames_out = FramedWrite::new(output, Codec::default());
-        frames_out.send(protocol::hello()).await.context("couldn't say hello")?;
-        Self::greeted(input, frames_out.into_inner(), tokio::time::sleep(HANDSHAKE)).await
+        frames_out.send(protocol::hello(computer)).await.context("couldn't say hello")?;
+        Self::greeted(input, frames_out.into_inner(), computer, tokio::time::sleep(HANDSHAKE)).await
     }
 
-    /// The session with the other code-code, which has heard hello: once it
+    /// The session with the other code-code, which has heard hello from `computer`: once it
     /// says its welcome through `input`; `output` goes to it. It is waited for until
     /// `patience` ends.
-    pub(crate) async fn greeted<R, W>(input: R, output: W, patience: impl Future<Output = ()>) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
+    pub(crate) async fn greeted<R, W>(input: R, output: W, computer: &str, patience: impl Future<Output = ()>) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
     where
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
@@ -375,13 +378,18 @@ impl Session {
         let shared = Arc::new(Shared { routes: Mutex::default(), events, in_flight: Semaphore::new(IN_FLIGHT), control, stop: CancellationToken::new() });
         tokio::spawn(write(output, to_send, to_control, shared.clone()));
         tokio::spawn(read(frames_in, shared.clone()));
-        let inner = Inner { welcome, outgoing, next_id: AtomicU64::new(1), shared };
+        let inner = Inner { welcome, computer: computer.to_owned(), outgoing, next_id: AtomicU64::new(1), shared };
         Ok((Session { inner: Arc::new(inner) }, heard))
     }
 
     /// What the other code-code said of itself.
     pub fn welcome(&self) -> &Welcome {
         &self.inner.welcome
+    }
+
+    /// The computer or phone this side said it runs on.
+    pub(crate) fn computer(&self) -> &str {
+        &self.inner.computer
     }
 
     /// Whether the connection ended, whichever side ended it: what is asked

@@ -15,12 +15,12 @@ use std::time::{Duration, Instant};
 
 use code_code_core::Ide;
 use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
-use code_code_core::ide::{CloseReview, switch_checkout_branch};
+use code_code_core::ide::{CloseReview, ConnectedClient, switch_checkout_branch};
 use code_code_core::plugin::remote::{AgentTools, RemoteProjectInfo, this_computer};
 use code_code_core::runtime::{self, LocalFuture, Model, WeakModel};
 use code_code_core::workspace::{Command, Navigate, Pending, Reply, Workspace};
 use code_code_remote_protocol::text::TextDelta;
-use code_code_remote_protocol::{self as protocol, ClientMessage, PRIVATE_EDITORS, Peer, Request, Response, ServerMessage, TUNNEL_QUESTIONS, Welcome};
+use code_code_remote_protocol::{self as protocol, ClientMessage, Hello, PRIVATE_EDITORS, Peer, Request, Response, ServerMessage, TUNNEL_QUESTIONS, Welcome};
 use serde_json::Value;
 use smol::channel::{Receiver, Sender};
 
@@ -162,7 +162,13 @@ impl Session {
                 Input::Ended => break,
             }
         }
-        this.borrow_mut().detach_window();
+        this.borrow_mut().leave();
+    }
+
+    /// The client is gone, however it went.
+    fn leave(&mut self) {
+        self.detach_window();
+        let _ = self.ide.update(|ide| ide.client_gone(self.frontend));
     }
 
     /// The client said something this code-code cannot read: a newer code-code may say
@@ -212,7 +218,7 @@ impl Session {
 
     fn on_message(this: &Rc<RefCell<Self>>, message: ClientMessage) {
         match message {
-            ClientMessage::Hello(client) => this.borrow_mut().welcome(&client),
+            ClientMessage::Hello(hello) => this.borrow_mut().welcome(hello),
             ClientMessage::Request { id, request } => Self::on_request(this, id, request),
             ClientMessage::Tunnel { tunnel, message } => {
                 if let Some(tunnel) = this.borrow().tunnels.get(&tunnel) {
@@ -247,10 +253,12 @@ impl Session {
         }
     }
 
-    /// Say to `client` who this machine is, and who the client is to it.
-    fn welcome(&mut self, client: &Peer) {
-        self.private_editors = client.speaks(PRIVATE_EDITORS);
-        self.answers_ssh = client.speaks(TUNNEL_QUESTIONS);
+    /// The client said `hello`: say to it who this machine is, and who the client is to it.
+    fn welcome(&mut self, hello: Hello) {
+        self.private_editors = hello.peer.speaks(PRIVATE_EDITORS);
+        self.answers_ssh = hello.peer.speaks(TUNNEL_QUESTIONS);
+        let client = ConnectedClient { frontend: self.frontend, computer: Some(hello.computer).filter(|computer| !computer.is_empty()) };
+        let _ = self.ide.update(|ide| ide.client_connected(client));
         let ide = self.ide.upgrade();
         let ide = ide.as_ref().map(|ide| ide.read());
         self.send(ServerMessage::Welcome(Welcome {

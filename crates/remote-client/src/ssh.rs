@@ -168,22 +168,23 @@ impl DeviceKey {
 /// host key the one trusted for it (`pinned`, a fingerprint; any the first
 /// time), as the desktop does: straight to the code-code running there, at the
 /// port its endpoint file gives, else through `program` run there as the relay
-/// ([`RELAY_ARG`]), which starts one. What the machine says for the user to
+/// ([`RELAY_ARG`]), which starts one. That code-code hears that this device is `computer`.
+/// What the machine says for the user to
 /// read while it signs the device in goes to `banners`. Fails with
 /// [`Untrusted`] when the machine shows another key, with [`PasswordNeeded`]
 /// when it doesn't let the device in.
-pub async fn connect(target: &Target, credentials: Credentials<'_>, pinned: Option<&str>, program: &str, banners: mpsc::UnboundedSender<String>) -> Result<Reached> {
+pub async fn connect(target: &Target, credentials: Credentials<'_>, pinned: Option<&str>, program: &str, computer: &str, banners: mpsc::UnboundedSender<String>) -> Result<Reached> {
     let (handle, fingerprint) = sign_in(target, credentials, pinned, banners).await?;
     let handle = Arc::new(handle);
     let shell = Shell::of(&output(&handle, PROBE).await?);
     if let Some(endpoint) = endpoint(&handle, shell).await {
-        match direct(&handle, &endpoint).await {
+        match direct(&handle, &endpoint, computer).await {
             Ok((session, events)) => return Ok(Reached { session, events, fingerprint }),
             Err(err) => tracing::info!("the code-code running on {target} didn't take the connection, so its relay is run: {err:#}"),
         }
     }
     let (stream, said) = run(handle, &format!("{} {RELAY_ARG}", shell.command(program))).await?;
-    match Session::connect(stream).await {
+    match Session::connect(stream, computer).await {
         Ok((session, events)) => Ok(Reached { session, events, fingerprint }),
         Err(err) => Err(said.explain(err, target, program).await),
     }
@@ -206,12 +207,12 @@ async fn endpoint(handle: &Handle<Handler>, shell: Shell) -> Option<Endpoint> {
 }
 
 /// The code-code running on `handle`'s machine, at its `endpoint`: a channel
-/// to its port, as `ssh -W` opens one, saying its token first.
-async fn direct(handle: &Arc<Handle<Handler>>, endpoint: &Endpoint) -> Result<(Session, mpsc::UnboundedReceiver<Event>)> {
+/// to its port, as `ssh -W` opens one, saying its token first, then hello from `computer`.
+async fn direct(handle: &Arc<Handle<Handler>>, endpoint: &Endpoint, computer: &str) -> Result<(Session, mpsc::UnboundedReceiver<Event>)> {
     let channel = handle.channel_open_direct_tcpip("127.0.0.1", u32::from(endpoint.port), "127.0.0.1", 0).await.context("the machine didn't open its code-code's port")?;
     let (mut stream, _) = carry(handle.clone(), channel);
     stream.write_all(endpoint.greeting().as_bytes()).await?;
-    tokio::time::timeout(RUNNING_ANSWERS, Session::connect(stream)).await.map_err(|_| anyhow!("the code-code running there didn't answer in time"))?
+    tokio::time::timeout(RUNNING_ANSWERS, Session::connect(stream, computer)).await.map_err(|_| anyhow!("the code-code running there didn't answer in time"))?
 }
 
 /// What `command` printed on `handle`'s machine, once it ended well.

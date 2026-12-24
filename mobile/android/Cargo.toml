@@ -13,8 +13,8 @@ crate-type = ["cdylib"]
 [target.'cfg(target_os = "android")'.dependencies]
 code-code-mobile = { path = "../rust" }
 # GPUI's Android platform, vendored (gpui-mobile/VENDORED.md); the clipboard
-# for copying the device's key.
-gpui-mobile = { path = "gpui-mobile", default-features = false, features = ["clipboard"] }
+# for copying the device's key, the device's info for the name machines know it by.
+gpui-mobile = { path = "gpui-mobile", default-features = false, features = ["clipboard", "device_info"] }
 # The version gpui-mobile drives the activity with.
 android-activity = { version = "0.6.1", features = ["native-activity"] }
 android_logger = "0.15"

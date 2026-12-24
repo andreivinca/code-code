@@ -732,7 +732,7 @@ impl Tool {
             Tool::ListMachines => json!({
                 "name": name,
                 "title": "List machines",
-                "description": "The other machines added to this code-code (add_machine adds one), then those they added as far as they are known, reached through them (host workpc/buildbox, added_by workpc): each one's host, whether it is reached (idle, connecting, online, offline and why), whether the Projects and Lead panels show it, and how many of its projects are listed. Pass a host as `machine` to run a tool there, as project \"@lead\" to reach its Lead.",
+                "description": "The other machines added to this code-code (add_machine adds one), then those they added as far as they are known, reached through them (host workpc/buildbox, added_by workpc): each one's host, whether it is reached (idle, connecting, online, offline and why), whether the Projects and Lead panels show it, and how many of its projects are listed. `clients` are the connections other code-codes have to this one now (other machines, phones, and the windows of this machine), each with the `computer` it said it runs on. Pass a host as `machine` to run a tool there, as project \"@lead\" to reach its Lead.",
                 "inputSchema": schema(json!({}), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
