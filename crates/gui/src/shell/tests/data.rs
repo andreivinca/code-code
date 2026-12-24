@@ -166,11 +166,19 @@ impl DataModel for Server {
     }
 }
 
+/// A window on the project of `plugin`, once its chat's first thread shows: that takes the
+/// keyboard, which a query opened before would lose.
+fn with_server(plugin: ServerPlugin, cx: &mut TestAppContext) -> Fixture {
+    let fixture = Fixture::with_plugins(Plugins::new(vec![Box::new(plugin)], vec![]), cx);
+    fixture.until("the chat starts a thread", cx, |this, cx| this.shows_new_thread(&this.app, cx));
+    fixture
+}
+
 #[gpui_kit::test]
 fn a_cell_typed_in_a_grid_is_kept_until_applied(cx: &mut TestAppContext) {
     let plugin = ServerPlugin::default();
     let applied = plugin.applied.clone();
-    let fixture = Fixture::with_plugins(Plugins::new(vec![Box::new(plugin)], vec![]), cx);
+    let fixture = with_server(plugin, cx);
     let current = fixture.ide.read().current().unwrap();
     drop(current.send(Command::NewText { text: "select".into(), context: None, run: true }));
     let grid = |this: &Fixture| {
@@ -218,7 +226,7 @@ fn a_cell_typed_in_a_grid_is_kept_until_applied(cx: &mut TestAppContext) {
 fn a_query_s_databases_are_asked_for_again_each_time_their_menu_opens(cx: &mut TestAppContext) {
     let plugin = ServerPlugin::default();
     let databases = plugin.databases.clone();
-    let fixture = Fixture::with_plugins(Plugins::new(vec![Box::new(plugin)], vec![]), cx);
+    let fixture = with_server(plugin, cx);
     let current = fixture.ide.read().current().unwrap();
     drop(current.send(Command::NewText { text: "select".into(), context: None, run: false }));
     let entry = |cx: &mut App| {
