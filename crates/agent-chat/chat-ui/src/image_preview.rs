@@ -93,7 +93,7 @@ impl Pic {
         match self {
             Pic::Loaded { image, .. } => {
                 let size = imagesize::blob_size(image.bytes()).ok()?;
-                (size.width > 0 && size.height > 0).then(|| size.width as f32 / size.height as f32)
+                (size.width > 0 && size.height > 0).then_some(size.width as f32 / size.height as f32)
             }
             Pic::File { path, thread, .. } => crate::host::image_ratio(path, thread.as_ref()),
         }

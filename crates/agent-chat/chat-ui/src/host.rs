@@ -17,7 +17,7 @@ impl gpui_kit::Global for PictureArrived {}
 
 /// Width ÷ height of an image of `size`; `None` for an empty one.
 fn ratio_of(size: imagesize::ImageSize) -> Option<f32> {
-    (size.width > 0 && size.height > 0).then(|| size.width as f32 / size.height as f32)
+    (size.width > 0 && size.height > 0).then_some(size.width as f32 / size.height as f32)
 }
 
 /// Something to draw the image at `path` with, right now: the image, or

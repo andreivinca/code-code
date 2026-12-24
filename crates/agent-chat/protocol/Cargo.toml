@@ -17,3 +17,7 @@ loft-view.workspace = true
 # Unsafe code is denied, as in Agentloft's crates.
 [lints.rust]
 unsafe_code = "deny"
+
+# Agentloft's files have types below their tests, and stay in its order to compare with it.
+[lints.clippy]
+items_after_test_module = "allow"
