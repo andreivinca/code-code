@@ -439,6 +439,8 @@ impl WorkspaceView {
             Focus::Document(id) => {
                 self.show_editor_area(cx);
                 self.leave_agent_tab(cx);
+                // An image has nothing of its own that takes the keyboard.
+                self.parts_focus.editor.focus(window, cx);
                 self.editors.focus(id, window, cx);
             }
             Focus::Terminal(id) => {

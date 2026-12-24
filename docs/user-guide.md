@@ -413,9 +413,8 @@ Open a nested folder separately to use its own Makefile.
 
 ## Solution Explorer
 
-- Ctrl+Shift+E focuses the file tree. Click a file or select it with the arrow keys
-  and press Enter to preview it.
-  Double-click to open it and focus the editor.
+- Ctrl+Shift+E focuses the file tree. Click a file to preview it.
+  Double-click it, or select it with the arrow keys and press Enter, to open it and focus the editor.
 - Startup projects are shown in bold.
 - Right-click a project: Set as Startup Project, Build, Edit Project File, Open Folder in File
   Explorer, Add File, Add Folder, Paste. Right-click a folder: Add File, Add Folder, Paste,

@@ -237,9 +237,9 @@ impl WorkspaceView {
         if tree.focus_handle(cx).is_focused(window)
             && let Some(item) = tree.selected_item()
             && explorer::kind_of(&item.id) == NodeKind::File
+            && let Some(path) = explorer::path_of(&item.id)
         {
-            let id = item.id.clone();
-            self.on_tree_click(&id, 1, window, cx);
+            self.open_file(path, window, cx);
         } else {
             // Leave Enter to the focused control for folders and inline renames.
             cx.propagate();

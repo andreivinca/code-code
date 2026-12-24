@@ -1,6 +1,7 @@
 //! Going through the window with the keyboard alone.
 
 use code_code_core::state::Panel;
+use code_code_core::workspace::Command;
 
 use super::*;
 
@@ -68,6 +69,18 @@ fn the_keyboard_moves_to_the_panel_beside(cx: &mut TestAppContext) {
         press(&fixture, &alt(letter), cx);
         until_in(&fixture, panel, cx);
     }
+}
+
+#[gpui_kit::test]
+fn an_image_opened_from_the_explorer_takes_the_keyboard_from_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    press(&fixture, if cfg!(target_os = "macos") { "cmd-shift-e" } else { "ctrl-shift-e" }, cx);
+    until_in(&fixture, Panel::Right, cx);
+    let current = fixture.ide.read().current().unwrap();
+    drop(current.send(Command::OpenFile { path: fixture.app.join("logo.png"), focus: true }));
+    until_in(&fixture, Panel::Editor, cx);
 }
 
 #[gpui_kit::test]

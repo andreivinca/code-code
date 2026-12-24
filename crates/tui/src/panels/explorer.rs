@@ -105,7 +105,8 @@ impl Explorer {
             KeyCode::PageDown => self.list.move_by(20, len),
             KeyCode::Home => self.list.select(0),
             KeyCode::End => self.list.move_by(len as isize, len),
-            KeyCode::Enter | KeyCode::Char(' ') => return selected.map(Row::action),
+            KeyCode::Enter => return selected.map(Row::enter),
+            KeyCode::Char(' ') => return selected.map(Row::action),
             KeyCode::Right if selected.is_some_and(|row| row.expanded == Some(false)) => return selected.map(Row::action),
             KeyCode::Left if selected.is_some_and(|row| row.expanded == Some(true)) => return selected.map(Row::action),
             KeyCode::Left => {
@@ -163,6 +164,14 @@ impl Row {
         }
     }
 
+    /// What Enter does: it opens a file, also one with others under it, and else what a click does.
+    fn enter(&self) -> Action {
+        match explorer::kind_of(&self.id) {
+            NodeKind::File => Action::OpenRow(self.id.clone()),
+            _ => self.action(),
+        }
+    }
+
     fn draw(&self, painter: &mut Painter, line: Rect, emphasized: bool) {
         let arrow = match self.expanded {
             Some(true) => "▾",
@@ -184,5 +193,22 @@ impl Row {
         painter.text(x + 2, line.y, columns.saturating_sub(2), &self.label, style);
         let menu = Action::ShowMenu(MenuOf::Row(self.id.clone()), Position { x: x + 2, y: line.y + 1 });
         painter.hits.add_with_menu(line, self.action(), menu);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enter_opens_a_file_with_others_under_it_and_space_unfolds_it() {
+        let row = |id: String| Row { id, label: String::new(), depth: 0, expanded: Some(false) };
+        let rows = vec![row(explorer::file_id(Path::new("/app/appsettings.json"))), row(explorer::dir_id(Path::new("/app/src")))];
+        let mut explorer = Explorer { rows, ..Explorer::default() };
+        let mut press = |code: KeyCode| explorer.key(KeyEvent::new(code, KeyModifiers::NONE));
+        assert!(matches!(press(KeyCode::Enter), Some(Action::OpenRow(_))));
+        assert!(matches!(press(KeyCode::Char(' ')), Some(Action::ToggleRow(_))));
+        press(KeyCode::Down);
+        assert!(matches!(press(KeyCode::Enter), Some(Action::ToggleRow(_))));
     }
 }

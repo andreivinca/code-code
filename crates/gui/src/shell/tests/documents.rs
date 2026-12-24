@@ -29,7 +29,7 @@ fn the_close_tab_key_closes_the_subagent_shown_and_not_the_file_behind_it(cx: &m
 }
 
 #[gpui_kit::test]
-fn enter_opens_the_file_selected_with_the_explorer_arrows(cx: &mut TestAppContext) {
+fn enter_opens_the_file_selected_with_the_explorer_arrows_and_gives_it_the_keyboard(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     fixture.until("the explorer loaded", cx, |this, _| {
         this.ide.read().current().is_some_and(|current| current.read().explorer().is_some())
@@ -41,19 +41,25 @@ fn enter_opens_the_file_selected_with_the_explorer_arrows(cx: &mut TestAppContex
         }).unwrap();
         cx.run_until_parked();
     };
-    press(if cfg!(target_os = "macos") {
+    let explorer = if cfg!(target_os = "macos") {
         "cmd-shift-e"
     } else {
         "ctrl-shift-e"
-    }, cx);
+    };
+    press(explorer, cx);
     press("down", cx);
     press("up", cx);
     let current = fixture.ide.read().current().unwrap();
     assert!(current.read().docs().is_empty());
     press("enter", cx);
     assert_eq!(current.read().docs().active().map(|doc| doc.path.clone()), Some(fixture.app.join("lib.rs")));
+    press("x", cx);
+    assert_eq!(current.read().docs()[0].text(), Some("xfn main() {}\n"));
+    press(explorer, cx);
     press("enter", cx);
+    press("y", cx);
     assert_eq!(current.read().docs().len(), 1);
+    assert_eq!(current.read().docs()[0].text(), Some("xyfn main() {}\n"));
 }
 
 #[gpui_kit::test]
