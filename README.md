@@ -14,6 +14,8 @@ macOS. The [Android companion](https://andreivinca.github.io/code-code/#mobile) 
 `code-code tui` shows the same IDE in a terminal, over ssh too: projects, chats, tabs, terminals
 and the debugger ([guide](docs/user-guide.md#in-a-terminal)).
 
+![code-code in a terminal with the same .NET project: projects and other machines on the left, the agent chat beside them, Program.cs with a breakpoint at line 6 over a terminal, and Solution Explorer on the right](docs/code-code-terminal.png)
+
 ## What works
 
 - Opens `.sln`, `.slnx` or a project file as a .NET project (`File > Open .net Solution`,
