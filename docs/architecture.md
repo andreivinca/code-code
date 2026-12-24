@@ -591,7 +591,8 @@ sequenceDiagram
 - **One core (`core_seat.rs`):** the core holds a lock on `core.lock`, beside the `state.json` it
   saves, for as long as it runs; the system takes it back however the core ends. Only its holder
   writes `core.json` (private to the user): the port and token for this machine's UIs, commands
-  and relay, and the port MCP is served on.
+  and relay, and the port MCP is served on. `CoreAddress::read` gives it only while the lock is
+  held, so what a killed core left there counts for nothing.
 - **This machine's UIs (D-38):** a UI's `Ide` (`ide/attached.rs`) holds the core as one more
   machine, named `HERE` (the empty name, which a project's `machine()` gives as none), and its
   projects as replicas. `running.rs` finds the core by its `core.json` or starts it, saying what it says in

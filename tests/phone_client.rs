@@ -55,7 +55,7 @@ struct Computer {
     root: PathBuf,
     port: u16,
     /// `code-code serve`, stopped when dropped.
-    _server: Child,
+    server: Child,
 }
 
 impl Computer {
@@ -100,7 +100,7 @@ impl Computer {
         std::fs::write(config.join("state.json"), serde_json::json!({ "mcp_port": port, "machines": machines }).to_string()).unwrap();
         prepare(&root);
         let server = code_code(&root).arg("serve").arg(root.join("home/work/api")).spawn().unwrap();
-        let computer = Self { _folder: folder, root, port, _server: server };
+        let computer = Self { _folder: folder, root, port, server };
         let endpoint = app_dir(&computer.root, "run").join("remote.json");
         let started = tokio::time::Instant::now();
         while !endpoint.exists() {
@@ -216,6 +216,25 @@ async fn the_phone_watches_the_projects_of_a_computer_without_attaching() {
         }
     };
     assert!(changed.iter().any(|project| project.dir == web));
+}
+
+/// A code-code that was killed leaves behind where it took connections. The next connection
+/// starts another one, though a program that says nothing listens there by now.
+#[tokio::test]
+async fn a_computer_whose_code_code_was_killed_starts_another() {
+    let mut computer = Computer::start().await;
+    computer.server.kill().await.unwrap();
+    let left = app_dir(&computer.root, "config").join("core.json");
+    let stranger = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut address: serde_json::Value = serde_json::from_slice(&std::fs::read(&left).unwrap()).unwrap();
+    address["port"] = stranger.local_addr().unwrap().port().into();
+    std::fs::write(&left, address.to_string()).unwrap();
+
+    let (session, _, _relay) = computer.connect().await;
+    let home = session.welcome().home.clone();
+    let stopped = code_code(&computer.root).args(["stop", "--discard"]).status().await.unwrap();
+    assert_eq!(home, Some(computer.home()));
+    assert!(stopped.success(), "the code-code started in its place still runs");
 }
 
 /// The phone reaches a computer another one added through that one, whose

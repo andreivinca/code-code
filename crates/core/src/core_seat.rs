@@ -28,13 +28,16 @@ pub struct CoreAddress {
 }
 
 impl CoreAddress {
-    /// Where the core of this machine said it is; `None` when none runs. One that was killed
-    /// leaves its address behind until the next one starts.
+    /// Where the core of this machine says it is; `None` when none runs. One that was killed
+    /// leaves its address behind, which counts only while a process holds the lock.
     pub fn read() -> Option<Self> {
         Self::read_in(&paths::config_dir()?)
     }
 
     fn read_in(dir: &Path) -> Option<Self> {
+        if !is_seat_taken(dir) {
+            return None;
+        }
         serde_json::from_slice(&std::fs::read(address_file(dir)).ok()?).ok()
     }
 }
@@ -57,7 +60,7 @@ impl CoreSeat {
     /// process is the core.
     fn take_in(dir: PathBuf, patience: Duration) -> io::Result<Option<Self>> {
         std::fs::create_dir_all(&dir)?;
-        let lock = File::options().create(true).truncate(false).write(true).open(dir.join("core.lock"))?;
+        let lock = File::options().create(true).truncate(false).write(true).open(lock_file(&dir))?;
         let asked = Instant::now();
         loop {
             match lock.try_lock() {
@@ -87,6 +90,16 @@ impl Drop for CoreSeat {
     fn drop(&mut self) {
         self.withdraw();
     }
+}
+
+/// Whether a process is the core with the settings in `dir`. Asking shares the lock for a
+/// moment, so that others asking meanwhile hear the same; [`CoreSeat::take_in`] waits it out.
+fn is_seat_taken(dir: &Path) -> bool {
+    File::open(lock_file(dir)).is_ok_and(|lock| matches!(lock.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
+fn lock_file(dir: &Path) -> PathBuf {
+    dir.join("core.lock")
 }
 
 fn address_file(dir: &Path) -> PathBuf {
@@ -125,11 +138,14 @@ mod tests {
     }
 
     #[test]
-    fn the_address_of_a_killed_core_goes_with_the_next_one() {
+    fn the_address_a_killed_core_left_is_never_given() {
         let scratch = Scratch::new("core-seat");
         let dir = scratch.0.clone();
+        let take = || CoreSeat::take_in(dir.clone(), Duration::ZERO).unwrap().unwrap();
+        drop(take());
         code_code_storage::save_json(&super::address_file(&dir), &address(3)).unwrap();
-        let _seat = CoreSeat::take_in(dir.clone(), Duration::ZERO).unwrap().unwrap();
+        assert_eq!(CoreAddress::read_in(&dir), None);
+        let _seat = take();
         assert_eq!(CoreAddress::read_in(&dir), None);
     }
 }

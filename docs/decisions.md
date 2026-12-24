@@ -789,5 +789,7 @@ Short records of choices that are not obvious from the code. Newest last.
   the core, and a core on another port would have been a second one. `remote.json` alone did not do
   either: a code-code from before this overwrites it and leaves an address where nobody answers.
   A broadcast could be answered by any program, and silence does not say that no core runs; a
-  socket with a fixed name outlives a killed core on Unix, so it needs the lock as well. A core
-  does not start beside a code-code from before the lock, which it knows by its MCP answer.
+  socket with a fixed name outlives a killed core on Unix, so it needs the lock as well.
+  `core.json` outlives one too, and another program may have its port by then: it counts only
+  while the lock is held. A core does not start beside a code-code from before the lock, which it
+  knows by its MCP answer.
