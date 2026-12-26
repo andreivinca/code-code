@@ -368,3 +368,27 @@ fn the_model_command_opens_the_model_sheet(cx: &mut TestAppContext) {
     fixture.tap("send", cx);
     fixture.wait("sheet-permissions", false, cx);
 }
+
+/// Back closes what a button opened without a focus ring on the button: Android sends
+/// Back as a key, and a button with the focus shows its ring after one.
+#[gpui_kit::test]
+fn back_leaves_the_focus_off_the_button_that_was_tapped(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap(fixture.conversation(), cx);
+    let phone_has_keys = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        fixture.phone.read(cx).focus.is_focused(window)
+    }).unwrap();
+    for (button, opened) in [("thread-work", "sheet-content"), ("active-threads", "thread-drawer-panel")] {
+        fixture.tap(button, cx);
+        fixture.wait(opened, false, cx);
+        assert!(fixture.back(cx));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        fixture.wait(opened, true, cx);
+        cx.run_until_parked();
+        assert!(phone_has_keys(cx), "Back gave the focus to {button}");
+    }
+}

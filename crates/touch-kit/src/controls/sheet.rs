@@ -96,6 +96,7 @@ type BuildSheet = Box<dyn Fn(&FocusHandle, &mut Window, &mut App) -> AnyElement>
 
 struct ActiveSheet {
     build: BuildSheet,
+    /// What takes the keys back as the sheet closes.
     previous: Option<WeakFocusHandle>,
     focus: FocusHandle,
 }
@@ -128,6 +129,13 @@ pub fn bottom_sheet_focus(window: &Window, cx: &App) -> Option<FocusHandle> {
 
 pub fn has_bottom_sheet(window: &Window, cx: &App) -> bool {
     bottom_sheet_focus(window, cx).is_some()
+}
+
+/// Whether what has the focus uses the keys: a text field, or whatever the user reached
+/// with a keyboard. A button only tapped does not, and would show its focus ring once
+/// Back, which Android sends as a key, is pressed.
+fn holds_keys(window: &mut Window, cx: &mut App) -> bool {
+    window.last_input_was_keyboard() || window.has_focused_input(cx)
 }
 
 /// Close after a choice. The dismissal callback is reserved for cancelling.
@@ -213,7 +221,7 @@ pub fn bottom_sheet<B: IntoElement>(
     let pull = Rc::new(RefCell::new(Pull::default()));
     let on_close = Rc::new(on_close);
     let layer = Root::read(window, cx).plugin::<SheetLayer>().expect("init_sheets before opening a phone window");
-    let previous = window.focused(cx).map(|h| h.downgrade());
+    let previous = window.focused(cx).filter(|_| holds_keys(window, cx)).map(|h| h.downgrade());
     let focus: FocusHandle = cx.focus_handle();
     window.focus(&focus, cx);
     TextSelection::clear(window, cx);
