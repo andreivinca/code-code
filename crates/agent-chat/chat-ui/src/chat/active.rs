@@ -61,9 +61,9 @@ impl SwitchLook {
         Self { height, dots_padding, fill, colors }
     }
 
-    /// `button`, the `ix`th of the `count` standing together.
-    fn shaped(&self, button: Button, ix: usize, count: usize) -> Button {
-        code_code_touch_kit::grouped_button(button.custom(self.colors).bg(self.fill), ix, count, self.height)
+    /// `button`, the `ix`th of the `count` standing together, with `padding` at its sides.
+    fn shaped(&self, button: Button, ix: usize, count: usize, padding: gpui_kit::Pixels) -> Button {
+        code_code_touch_kit::grouped_button(button.custom(self.colors).bg(self.fill), ix, count, self.height, padding)
     }
 
     /// The button `id` of the threads whose `dots` it shows, more of them `loading`, the
@@ -75,8 +75,8 @@ impl SwitchLook {
         };
         let button = Button::new(id)
             .accessibility_label(label)
-            .px(self.dots_padding).min_w(self.height).child(dots_label(dots, loading, p));
-        self.shaped(button, 0, count)
+            .min_w(self.height).child(dots_label(dots, loading, p));
+        self.shaped(button, 0, count, self.dots_padding)
     }
 }
 
@@ -224,7 +224,7 @@ pub fn thread_buttons<T: 'static>(
         true => plus.size(PHONE_ICON_SIZE),
         false => plus.small(),
     };
-    let new_thread = look.shaped(Button::new(new_id).icon(plus).w(look.height), count - 1, count);
+    let new_thread = look.shaped(Button::new(new_id).icon(plus).w(look.height), count - 1, count, px(0.));
     let new_thread = create(new_thread, cx).into_any_element();
     let parts: Vec<_> = dots.into_iter().chain([new_thread]).collect();
     code_code_touch_kit::button_group(parts, look.height).into_any_element()

@@ -17,6 +17,10 @@ pub const TOUCH_TARGET: Pixels = px(44.);
 const GROUPED_BUTTON_GAP: f32 = 3. / 44.;
 const GROUPED_BUTTON_INNER_RADIUS: f32 = 10. / 44.;
 
+/// How much of a button its round end takes from what stands in it, as a share of its
+/// height: centred on the whole button, that would seem too close to the round end.
+const GROUPED_BUTTON_ROUND_INSET: f32 = 4. / 44.;
+
 /// `buttons` standing together in a row, as a phone's top bar groups them
 /// (Claude's app has its search and its menu so): each its own surface, a
 /// gap apart, shaped by its caller with [`grouped_button`] for the same `height`.
@@ -26,8 +30,9 @@ pub fn button_group(buttons: impl IntoIterator<Item = AnyElement>, height: Pixel
 
 /// `button`, the `ix`th of a [`button_group`] of `count`, made `height` tall
 /// and shaped for where it stands: round at the group's outer ends, its
-/// corners only softened beside another button.
-pub fn grouped_button<E: Styled>(button: E, ix: usize, count: usize, height: Pixels) -> E {
+/// corners only softened beside another button. What it holds has `padding` at its sides
+/// and stands in the middle as the eye sees it, away from a round end.
+pub fn grouped_button<E: Styled>(button: E, ix: usize, count: usize, height: Pixels, padding: Pixels) -> E {
     let outer = height / 2.;
     let inner = height * GROUPED_BUTTON_INNER_RADIUS;
     let start = match ix {
@@ -38,7 +43,12 @@ pub fn grouped_button<E: Styled>(button: E, ix: usize, count: usize, height: Pix
         true => outer,
         false => inner,
     };
-    button.h(height).rounded_tl(start).rounded_bl(start).rounded_tr(end).rounded_br(end)
+    let (before, after) = match start == end {
+        true => (padding, padding),
+        false if start == outer => (padding + height * GROUPED_BUTTON_ROUND_INSET, padding),
+        false => (padding, padding + height * GROUPED_BUTTON_ROUND_INSET),
+    };
+    button.h(height).pl(before).pr(after).rounded_tl(start).rounded_bl(start).rounded_tr(end).rounded_br(end)
 }
 
 /// One required choice among icon buttons. Material supplies the selection
@@ -66,7 +76,7 @@ pub fn icon_segments<T: Copy + Eq + 'static, I: Into<Icon>, const N: usize>(
                     on_change(&value, window, cx);
                 }
             });
-        grouped_button(button, index, N, TOUCH_TARGET).into_any_element()
+        grouped_button(button, index, N, TOUCH_TARGET, Pixels::ZERO).into_any_element()
     });
     button_group(segments, TOUCH_TARGET).id(id).role(Role::Group).aria_label(label)
 }

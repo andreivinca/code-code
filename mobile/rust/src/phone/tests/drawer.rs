@@ -744,6 +744,8 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
         let quads = window.painted_quads();
         let first = quads.iter().filter(|q| button.contains(&q.bounds.center()) && q.bounds.size.height < button.size.height)
             .min_by(|a, b| a.bounds.left().0.total_cmp(&b.bounds.left().0)).expect("a hollow idle dot");
+        let inset = gpui_kit::px(14. + 4.).scale(window.scale_factor());
+        assert_eq!(first.bounds.left() - button.left(), inset, "the dots stand their padding away from what the round end takes");
         assert!(first.border_widths.left.0 > 0.);
         assert_eq!(first.border_color, palette.muted_foreground);
         assert!(!quads.iter().any(|q| q.bounds.center() == first.bounds.center() && q.bounds.size != first.bounds.size),
