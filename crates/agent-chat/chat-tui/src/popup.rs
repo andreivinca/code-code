@@ -1,7 +1,7 @@
 //! The lists that open over the conversation: threads, models and the other settings.
 
 use agent_chat_model::active::{DotState, is_working};
-use agent_chat_model::artifacts::Published;
+use agent_chat_model::artifacts::{Published, ReplyImage};
 use agent_chat_model::choice::Pick;
 use agent_chat_model::names::{harness_name, mode_label};
 use agent_chat_model::threads::{in_history, row_title};
@@ -176,14 +176,16 @@ impl Popup {
     }
 }
 
-/// The files changed where the thread shown works, its artifacts and its subagents.
+/// The files changed where the thread shown works, its artifacts, the images its agent's
+/// replies show and its subagents.
 fn work(store: &Store) -> Vec<Choice> {
-    let Work { changed_files, artifacts, subagents } = Work::shown(store);
+    let Work { changed_files, artifacts, images, subagents } = Work::shown(store);
     let mut choices = Vec::new();
     if changed_files > 0 {
         choices.push(Choice::new("Changed files", Action::ShowChanges).detail(changed_files.to_string()).marked(("±", theme::MUTED)));
     }
     choices.extend(artifacts.into_iter().map(|published| artifact(published).under("Artifacts")));
+    choices.extend(images.into_iter().map(|shown| image(shown).under("Images")));
     if let Some(model) = store.shown_model() {
         choices.extend(subagents.into_iter().map(|item| subagent(model, item).under("Subagents")));
     }
@@ -204,6 +206,11 @@ fn subagent(model: &ThreadModel, item: &Item) -> Choice {
 fn artifact(Published { title, version, .. }: Published) -> Choice {
     let detail = version.map(|version| format!("v{version}")).unwrap_or_default();
     Choice::new(title.clone(), Action::OpenArtifact(title)).detail(detail).marked(("▤", theme::ACCENT))
+}
+
+/// A terminal cannot show it: its path is copied, to open it elsewhere.
+fn image(ReplyImage { title, path, .. }: ReplyImage) -> Choice {
+    Choice::new(title, Action::Copy(path)).detail("copy path").marked(("▨", theme::MUTED))
 }
 
 fn models(store: &Store, thread: &Thread) -> Vec<Choice> {

@@ -1,6 +1,7 @@
 //! Full-screen images from chats and files.
 
 use agent_chat_ui::image_preview::{Gallery, Pic, ZoomAction};
+use code_code_touch_kit::SheetAside;
 use gpui_kit_material::components::ButtonSize;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -11,16 +12,25 @@ use crate::phone::colors::Palette;
 
 pub(super) struct GalleryScreen {
     gallery: Entity<Gallery>,
+    /// The menu the images were opened from, which Back leads to.
+    menu: Option<SheetAside>,
 }
 
 impl EventEmitter<Ask> for GalleryScreen {}
 
-impl PhoneScreen for GalleryScreen {}
+impl PhoneScreen for GalleryScreen {
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(menu) = self.menu.take() {
+            menu.show_again(window, cx);
+        }
+        false
+    }
+}
 
 impl GalleryScreen {
-    pub(super) fn new(gallery: Entity<Gallery>, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(gallery: Entity<Gallery>, menu: Option<SheetAside>, cx: &mut Context<Self>) -> Self {
         cx.observe(&gallery, |_, _, cx| cx.notify()).detach();
-        Self { gallery }
+        Self { gallery, menu }
     }
 }
 

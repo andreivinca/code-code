@@ -836,3 +836,19 @@ Short records of choices that are not obvious from the code. Newest last.
   itself and ends its agent, but not its workspace: nobody is there to be asked. A command put in
   the background of a shell on Linux or macOS is not seen as running. A machine with an older
   code-code still closes the thread at its host only.
+
+## D-41 The images of an agent's replies are listed by themselves
+
+- **Context:** the Artifacts button listed only what an agent published with `publish_artifact`,
+  so an image the agent showed in a reply was found again only by scrolling to it.
+- **Decision:** the button lists each image of a file that a reply shows in its Markdown, once,
+  newest first; a click opens it large, and in the terminal copies its path. The handshake tells
+  the agents of chats to show the images that matter to the user that way. A long thread's
+  outline carries the replies that show images, as it does the subagents and artifacts.
+- **Alternatives:** listing every image an agent read or a tool answered with would bury those
+  meant for the user under the ones it only checked its work with; they stay in the conversation.
+  The user's own images are not listed: the user has them.
+- **Consequences:** agents need no tool for it, and `get_chat_thread` gives the same images in the
+  replies' text. The image is read from its file, so one deleted or moved since shows empty, and
+  one written again shows as it is now. Images at web addresses are not listed. A machine with an
+  older code-code lists only those of the turns loaded.

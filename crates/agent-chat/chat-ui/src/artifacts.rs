@@ -3,7 +3,7 @@
 //! lists. Opening one asks the program showing the chat to open it in the browser
 //! ([`crate::store::StoreEvent::OpenArtifact`]).
 
-pub(crate) use agent_chat_model::artifacts::{Published, of_thread, published, work_items};
+pub(crate) use agent_chat_model::artifacts::{Published, ReplyImage, of_thread, published, reply_images, work_items};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{

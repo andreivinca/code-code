@@ -76,8 +76,8 @@ it shares the conversation's background and shows just the icons below the
 composer. On the list of threads it floats, as on the other pages. It hides while the
 keyboard is open and returns when the
 keyboard closes, even if the composer retains focus. The Changes badge
-counts modified files. Artifacts in the header lists published items and
-subagents, with their combined count on its badge. Explorer's search bar
+counts modified files. Artifacts in the header lists published items, the
+images of the agent's replies and subagents, with their combined count on its badge. Explorer's search bar
 finds text across the thread's workspace. Select a match to open its file.
 From the list of threads the pages act on the project's own folder, on the branch it
 is on, and Chat starts a new thread.
@@ -100,7 +100,8 @@ again shows the document it opened.
 Tap a picture in chat to open the gallery on its own screen. Use the header
 buttons to zoom out, fit the picture or zoom in. When several pictures are
 available, tap an arrow or a thumbnail to change pictures. The back arrow
-and Android's Back both return to the conversation.
+and Android's Back both return to the conversation, or to the Artifacts
+menu when the picture was opened from it.
 
 On Android, pinch with two fingers to zoom in chat, in raster images opened
 from the project and in SVG previews. Double-tap a chat image to zoom in

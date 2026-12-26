@@ -694,9 +694,10 @@ copied may not reach the clipboard from the older console window.
   branch of the project's files, or its worktree. Click it to switch the branch while the agent
   does not work and, until the first message, to choose a worktree or the project's files. In a
   list opened from there, Esc goes back. **▤** with a number, or `/artifacts`, lists the changed
-  files, the artifacts and the subagents, as the window's Artifacts button does: choosing an
-  artifact copies its address, to open in the browser of your computer, and choosing a subagent
-  shows it in the conversation.
+  files, the artifacts, the images of the agent's replies and the subagents, as the window's
+  Artifacts button does: choosing an artifact copies its address, to open in the browser of your
+  computer, choosing an image copies its path, and choosing a subagent shows it in the
+  conversation.
 - **Copying** asks the terminal to do it (OSC 52), which some must be told to allow. A middle or
   right click pastes what was copied in code-code; your terminal's own paste works too.
 - **Beside the desktop** on the same machine, both show the same projects, texts, terminals and

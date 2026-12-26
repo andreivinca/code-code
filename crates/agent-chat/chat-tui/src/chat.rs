@@ -803,6 +803,20 @@ mod tests {
     }
 
     #[test]
+    fn the_list_has_the_images_of_the_replies_whose_path_a_click_copies() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let items = vec![said("1", "go ![mine](/tmp/mine.png)"), wrote("2", "Done: ![New header](/tmp/header.png)")];
+        let mut chat = Chat::new(chat_showing(&runtime, conversation("completed", items)));
+        assert!(drawn(&mut chat)[0].contains("▤ 1 ▾"));
+
+        chat.perform(Action::Open(PopupOf::Artifacts));
+        let rows = drawn(&mut chat);
+        let row = rows.iter().position(|row| row.contains("▨ New header")).unwrap();
+        click(&mut chat, 8, row as u16);
+        assert!(matches!(chat.take_events().as_slice(), [StoreEvent::Copy(path)] if path == "/tmp/header.png"));
+    }
+
+    #[test]
     fn a_thread_whose_work_left_nothing_has_no_list_in_its_header() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let mut chat = Chat::new(chat_showing(&runtime, conversation("completed", vec![said("1", "go")])));

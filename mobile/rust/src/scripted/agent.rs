@@ -173,6 +173,13 @@ impl Session {
                     self.finish(TurnStatus::Completed);
                 }
                 #[cfg(test)]
+                SessionCommand::StartTurn(input) if input.text == "Show a test image" => {
+                    if self.write("image", message(), DeltaChannel::Text, "Here it is:\n\n![New header](header.png)").await.is_err() {
+                        break;
+                    }
+                    self.finish(TurnStatus::Completed);
+                }
+                #[cfg(test)]
                 SessionCommand::StartTurn(input) if input.text == "Answer the async question" => {
                     self.finish(TurnStatus::Completed);
                 }

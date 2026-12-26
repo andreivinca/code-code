@@ -46,6 +46,11 @@ const UNSCOPED: &str = "Not every kind of project takes every tool: a call a pro
 const PROJECT_ROLE: &str = "You are the agent of a thread of this project's chat: carry out the task you were given yourself, \
 in the workspace your thread works in, and check it there as the task calls for.";
 
+/// What the agent of a chat's thread is told of showing the user an image.
+const IMAGES: &str = "To show the user an image that matters to them (a screenshot of the result, a diagram), put it in your \
+reply as Markdown, `![what it shows](/absolute/path.png)`: the chat shows it there and lists it in its Artifacts menu. Leave out \
+the images you only looked at to check your work, and keep the file where it is, since the chat reads it from there.";
+
 /// What the agent of a machine's Lead is told of its part: it coordinates the work of the projects' agents.
 const LEAD_ROLE: &str = "You are the agent of this machine's Lead, which coordinates the work on its projects. \
 Identify the target project with list_projects. For a distinct delegated task, use send_chat_message with the target project, \
@@ -173,8 +178,8 @@ fn handle_message(message: Value, router: &Router) -> Option<Value> {
 
 /// What the server tells a caller at the handshake ([`get_agent_instructions`] says it
 /// too): how its tools fit together, what its project takes of them and, for an agent of
-/// a project's chat, its project; then what its part is, for the agent of a thread whose
-/// host says who made it; then the user's suggestions, read again for each session so
+/// a project's chat, its project; then what its part is and how it shows an image, for the
+/// agent of a thread whose host says who made it; then the user's suggestions, read again for each session so
 /// changes to the file count at once.
 ///
 /// [`get_agent_instructions`]: crate::Tool::GetAgentInstructions
@@ -195,6 +200,9 @@ pub(crate) fn instructions(calling: &Calling) -> String {
         Role::Lead => parts.push(LEAD_ROLE.to_string()),
         Role::Project => parts.push(PROJECT_ROLE.to_string()),
         Role::External => {}
+    }
+    if calling.role != Role::External {
+        parts.push(IMAGES.to_string());
     }
     let suggestions = agent_instructions::read();
     if !suggestions.trim().is_empty() {
@@ -278,6 +286,7 @@ mod tests {
         let instructions = init["result"]["instructions"].as_str().unwrap();
         assert!(instructions.contains("You work in the project crm, a SQL Server (`sql`)") && instructions.contains("It is a PostgreSQL server."), "{instructions}");
         assert!(instructions.contains(super::PROJECT_ROLE) && !instructions.contains(super::LEAD_ROLE), "{instructions}");
+        assert!(instructions.contains(super::IMAGES), "{instructions}");
         assert!(!instructions.contains("`build` compiles") && !instructions.contains("list_terminals"), "{instructions}");
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": { "_meta": meta } }), &router).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();

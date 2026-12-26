@@ -1,8 +1,8 @@
-//! What a thread's work leaves besides its conversation: the artifacts it published
-//! and its subagents, which the Artifacts button at the end of its header lists, the
-//! subagents as a category of its menu, and where the program showing the chat has no
+//! What a thread's work leaves besides its conversation: the artifacts it published,
+//! the images its agent's replies show and its subagents, which the Artifacts button at the
+//! end of its header lists, each as a category of its menu, and where the program showing the chat has no
 //! other place for them, the pages of the project the thread works in. A subagent
-//! opens in the program showing the chat, an artifact in the browser. When something
+//! opens in the program showing the chat, an artifact in the browser, an image large. When something
 //! comes the user has not seen (after they last opened its menu, or after the thread
 //! first showed), the button flashes twice as it fills while hovered, then a dot
 //! pulses on it until they open its menu, where what is new is marked until it closes.
@@ -16,10 +16,10 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, TestSupportExt as _, div,
+    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _, px,
 };
-use code_code_touch_kit::{SheetHeader, sheet_detail, with_rem_size};
+use code_code_touch_kit::{MenuSection, SheetHeader, sheet_detail, with_rem_size};
 use gpui_kit_material::components::{Badge, BadgeColor, IconButton};
 use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_kit_material::tokens::typography::BASE_PX;
@@ -27,7 +27,8 @@ use loft_client::model::ThreadModel;
 use loft_protocol::{ItemBody, ItemId, ThreadId, ToolKind};
 
 use super::ChatView;
-use crate::artifacts::Published;
+use crate::artifacts::{Published, ReplyImage};
+use crate::image_preview::{Pic, open_gallery};
 use crate::items::subagent_status;
 use crate::spinner::Spinner;
 use crate::store::{AppStore, ProjectPage};
@@ -37,8 +38,8 @@ use crate::theme::Palette;
 const FLASH: Duration = Duration::from_millis(1200);
 const FLASHES: f32 = 2.;
 
-/// What of a thread's work the user has seen: its subagents, and its artifacts each at
-/// one version.
+/// What of a thread's work the user has seen: its subagents, its artifacts each at
+/// one version, and the images of its agent's replies.
 pub(super) type Seen = HashSet<String>;
 
 /// A subagent of a thread, as its menu lists it.
@@ -61,7 +62,7 @@ impl ChatView {
             return;
         };
         if !self.work_seen.contains_key(&model.thread.id) {
-            let seen = work_of(&subagents(model), &crate::artifacts::of_thread(model));
+            let seen = work_of(&subagents(model), &crate::artifacts::of_thread(model), &crate::artifacts::reply_images(model));
             self.work_seen.insert(model.thread.id.clone(), seen);
         }
     }
@@ -83,19 +84,21 @@ impl ChatView {
         } else {
             Vec::new()
         };
+        let images = crate::artifacts::reply_images(model);
         let changed = store.git().map(|git| git.changed_files).filter(|count| *count > 0);
-        if subagents.is_empty() && artifacts.is_empty() && changed.is_none() && !actions.pages {
+        if subagents.is_empty() && artifacts.is_empty() && images.is_empty() && changed.is_none() && !actions.pages {
             return None;
         }
-        let listed = artifacts.len() + subagents.len() + usize::from(!(p.phone && actions.pages) && changed.is_some());
-        let work = work_of(&subagents, &artifacts);
+        let listed = artifacts.len() + images.len() + subagents.len() + usize::from(!(p.phone && actions.pages) && changed.is_some());
+        let work = work_of(&subagents, &artifacts, &images);
+        let pics: Vec<Pic> = images.iter().filter_map(|image| pic_of(image, model)).collect();
         let seen = self.work_seen.get(&model.thread.id).cloned().unwrap_or_default();
         let unseen = !work.is_subset(&seen);
         let (store, thread_id, palette) = (self.store.clone(), model.thread.id.clone(), p.clone());
         let (view, seen_thread) = (cx.entity().downgrade(), thread_id.clone());
         let flash = flash_id(&work);
         let choices = move || {
-            let shown = Shown { changed, pages: actions.pages, subagents: &subagents, artifacts: &artifacts, seen: &seen };
+            let shown = Shown { changed, pages: actions.pages, subagents: &subagents, artifacts: &artifacts, images: &images, pics: &pics, seen: &seen };
             work_menu(&store, &thread_id, &shown, &palette)
         };
         let changed = move |open: bool, cx: &mut gpui_kit::App| {
@@ -117,9 +120,10 @@ impl ChatView {
                 code_code_touch_kit::open_grouped_menu(
                     SheetHeader::new("Artifacts", IconName::LayoutDashboard),
                     |section| match section {
-                        "Published" => Some(IconName::LayoutDashboard),
-                        "Subagents" => Some(IconName::Bot),
-                        _ => None,
+                        "Published" => MenuSection::of(IconName::LayoutDashboard),
+                        "Images" => MenuSection::of(IconName::Image).without_arrows().staying_open(),
+                        "Subagents" => MenuSection::of(IconName::Bot),
+                        _ => MenuSection::default(),
                     },
                     choices(), move |cx| changed(false, cx), window, cx,
                 );
@@ -139,7 +143,7 @@ impl ChatView {
                 .dropdown_caret(true)
                 .tooltip("Artifacts");
             button.dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
-                choices().into_iter().fold(menu.min_w(px(280.)).max_w(px(420.)), |menu, item| menu.item(item))
+                choices().into_iter().fold(menu.min_w(px(280.)).max_w(px(420.)).max_h(px(560.)).scrollable(true), |menu, item| menu.item(item))
             })
             .on_open_change(move |open, _, cx| changed(*open, cx)).into_any_element()
         };
@@ -207,12 +211,13 @@ fn subagents(model: &ThreadModel) -> Vec<Subagent> {
         .collect()
 }
 
-/// What `subagents` and `artifacts` are, for telling what the user has not seen: each
-/// subagent, and each artifact at its version.
-fn work_of(subagents: &[Subagent], artifacts: &[Published]) -> Seen {
+/// What `subagents`, `artifacts` and `images` are, for telling what the user has not seen:
+/// each subagent, each artifact at its version, and each image in the reply that showed it
+/// last.
+fn work_of(subagents: &[Subagent], artifacts: &[Published], images: &[ReplyImage]) -> Seen {
     let subagents = subagents.iter().map(subagent_key);
     let artifacts = artifacts.iter().map(artifact_key);
-    subagents.chain(artifacts).collect()
+    subagents.chain(artifacts).chain(images.iter().map(image_key)).collect()
 }
 
 /// How the user's [`Seen`] names `subagent`.
@@ -223,6 +228,17 @@ fn subagent_key(subagent: &Subagent) -> String {
 /// How the user's [`Seen`] names `artifact`, at its version: a new version is new.
 fn artifact_key(artifact: &Published) -> String {
     format!("artifact {} {:?}", artifact.key(), artifact.version)
+}
+
+/// How the user's [`Seen`] names `image`: shown again by a later reply, it is new.
+fn image_key(image: &ReplyImage) -> String {
+    format!("image {} {}", image.item, image.path)
+}
+
+/// `image`, of a reply in `model`'s thread, to show.
+fn pic_of(image: &ReplyImage, model: &ThreadModel) -> Option<Pic> {
+    let path = crate::items::local_image_path(&image.path, &model.thread.cwd)?;
+    Some(Pic::File { path, name: image.title.clone(), thread: Some(model.thread.id.clone()) })
 }
 
 /// The id of the button's flash for `work`: a new one whenever something comes, so the
@@ -258,13 +274,17 @@ struct Shown<'a> {
     pages: bool,
     subagents: &'a [Subagent],
     artifacts: &'a [Published],
+    images: &'a [ReplyImage],
+    /// What shows each of `images`.
+    pics: &'a [Pic],
     /// What of the thread's work the user has seen; the rest is marked new.
     seen: &'a Seen,
 }
 
-/// Project actions for hosts without a toolbar, followed by published artifacts and subagents.
+/// Project actions for hosts without a toolbar, followed by published artifacts, the
+/// images of replies and subagents.
 fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &Palette) -> Vec<PopupMenuItem> {
-    let Shown { changed, pages, subagents, artifacts, seen } = *shown;
+    let Shown { changed, pages, subagents, artifacts, images, pics, seen } = *shown;
     let mut menu = Vec::new();
     let toolbar = p.phone && pages;
     if !toolbar && (changed.is_some() || pages) {
@@ -296,7 +316,7 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
             );
         }
     }
-    if !menu.is_empty() && (!artifacts.is_empty() || !subagents.is_empty()) {
+    if !menu.is_empty() && (!artifacts.is_empty() || !images.is_empty() || !subagents.is_empty()) {
         menu.push(PopupMenuItem::separator());
     }
     if !artifacts.is_empty() {
@@ -327,7 +347,25 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
             }),
         );
     }
-    if !subagents.is_empty() && !artifacts.is_empty() {
+    if !images.is_empty() {
+        if !artifacts.is_empty() {
+            menu.push(PopupMenuItem::separator());
+        }
+        menu.push(PopupMenuItem::label("Images"));
+    }
+    for (ix, (image, pic)) in images.iter().zip(pics).enumerate() {
+        let (title, pics) = (image.title.clone(), pics.to_vec());
+        let (shown, pic, p) = (title.clone(), pic.clone(), p.clone());
+        let new = !seen.contains(&image_key(image));
+        menu.push(
+            PopupMenuItem::element(move |_, _| {
+                row(pic.thumbnail(thumbnail_size(&p)), shown.clone(), new, None, &p)
+            })
+            .accessibility_label(title)
+            .on_click(move |_, window, cx| open_gallery(pics.clone(), ix, window, cx)),
+        );
+    }
+    if !subagents.is_empty() && (!artifacts.is_empty() || !images.is_empty()) {
         menu.push(PopupMenuItem::separator());
     }
     if !subagents.is_empty() {
@@ -366,6 +404,15 @@ fn menu_icon(name: IconName, p: &Palette) -> Icon {
         icon.with_size(px(20.))
     } else {
         icon.xsmall()
+    }
+}
+
+/// How large the menu shows an image before its title.
+fn thumbnail_size(p: &Palette) -> Pixels {
+    if p.phone {
+        px(36.)
+    } else {
+        px(20.)
     }
 }
 

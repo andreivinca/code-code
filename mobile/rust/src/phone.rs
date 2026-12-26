@@ -144,7 +144,8 @@ impl Phone {
         let viewer = cx.entity().downgrade();
         cx.set_global(GalleryPage(std::rc::Rc::new(move |gallery, window, cx| {
             let _ = viewer.update(cx, |phone, cx| {
-                let screen = cx.new(|cx| image::GalleryScreen::new(gallery, cx));
+                let menu = code_code_touch_kit::set_bottom_sheet_aside(window, cx);
+                let screen = cx.new(|cx| image::GalleryScreen::new(gallery, menu, cx));
                 phone.push_here(screen, window, cx);
             });
         })));

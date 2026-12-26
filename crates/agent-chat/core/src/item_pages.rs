@@ -338,7 +338,7 @@ mod tests {
     /// An outlined turn carries what it did besides talking: the subagents
     /// it started and the artifacts it published, not its other tool calls.
     #[test]
-    fn an_outlined_turn_carries_its_subagents_and_artifacts() {
+    fn an_outlined_turn_carries_its_subagents_artifacts_and_images() {
         let mut items = Vec::new();
         for n in 0..6 {
             let turn = TurnId::new();
@@ -350,6 +350,8 @@ mod tests {
             if n == 1 {
                 items.push(item(0, Some(&turn), None, call(ToolKind::Subagent, "Agent", "Review the plan")));
                 items.push(item(0, Some(&turn), None, call(ToolKind::Mcp, "mcp__code-code__publish_artifact", "Publish the plan")));
+                items.push(item(0, Some(&turn), None, ItemBody::AssistantMessage { text: "No image".into() }));
+                items.push(item(0, Some(&turn), None, ItemBody::AssistantMessage { text: "![Plan](/tmp/plan.png)".into() }));
             }
             for _ in 0..300 {
                 items.push(item(0, Some(&turn), None, tool("step")));
@@ -367,7 +369,7 @@ mod tests {
         let none: Vec<String> = Vec::new();
         assert_eq!(
             work,
-            [none.clone(), vec!["Review the plan".to_string(), "Publish the plan".to_string()], none.clone(), none.clone(), none]
+            [none.clone(), vec!["Review the plan".to_string(), "Publish the plan".to_string(), "![Plan](/tmp/plan.png)".to_string()], none.clone(), none.clone(), none]
         );
     }
 
@@ -386,6 +388,7 @@ mod tests {
     fn title_of(item: &Item) -> String {
         match &item.body {
             ItemBody::ToolCall { title, .. } => title.clone(),
+            ItemBody::AssistantMessage { text } => text.clone(),
             _ => String::new(),
         }
     }

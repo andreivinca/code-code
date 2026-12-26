@@ -1017,7 +1017,7 @@ pub struct TurnOutline {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reply: String,
     /// What it did besides talking ([`crate::is_work`]), oldest first: the subagents it
-    /// started and the artifacts it published. Those a subagent published come with its
+    /// started, the artifacts it published and the replies that show images. Those a subagent published come with its
     /// steps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub work: Vec<Item>,

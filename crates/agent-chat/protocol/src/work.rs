@@ -1,18 +1,19 @@
 //! What of a thread's work the chat lists besides its conversation, in the Artifacts
-//! button of its header: the subagents it started and the artifacts it published with
-//! code-code's `publish_artifact` MCP tool. A long thread's outline carries those of
+//! button of its header: the subagents it started, the artifacts it published with
+//! code-code's `publish_artifact` MCP tool and the images its replies show. A long thread's outline carries those of
 //! the turns it leaves out ([`crate::TurnOutline::work`]), so the button lists them
 //! all. code-code's own, not Agentloft's.
 
-use crate::{Item, ItemBody, ToolKind};
+use crate::{Item, ItemBody, ToolKind, image_file, markdown_images};
 
-/// Whether `item` is work the Artifacts button lists: a subagent's call, or a call of
-/// code-code's `publish_artifact`.
+/// Whether `item` is work the Artifacts button lists: a subagent's call, a call of
+/// code-code's `publish_artifact`, or a reply that shows an image of a file.
 pub fn is_work(item: &Item) -> bool {
-    let ItemBody::ToolCall { tool_kind, tool, title, .. } = &item.body else {
-        return false;
-    };
-    *tool_kind == ToolKind::Subagent || code_code_op(tool, title) == Some("publish_artifact")
+    match &item.body {
+        ItemBody::ToolCall { tool_kind, tool, title, .. } => *tool_kind == ToolKind::Subagent || code_code_op(tool, title) == Some("publish_artifact"),
+        ItemBody::AssistantMessage { text } => markdown_images(text).iter().any(|image| image_file(image.src).is_some()),
+        _ => false,
+    }
 }
 
 /// The operation of a call of one of code-code's MCP tools, however the agent names it

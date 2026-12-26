@@ -99,6 +99,11 @@ impl Pic {
         }
     }
 
+    /// The image, small, filling a square with sides of `size`.
+    pub(crate) fn thumbnail(&self, size: gpui_kit::Pixels) -> AnyElement {
+        self.element().flex_none().size(size).aspect_square().rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element()
+    }
+
     fn element(&self) -> gpui_kit::Img {
         match self {
             Pic::Loaded { image, .. } => img(image.clone()),

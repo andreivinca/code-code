@@ -149,6 +149,33 @@ pub fn close_bottom_sheet(window: &mut Window, cx: &mut App) {
     });
 }
 
+/// A sheet out of sight while a page opened from it shows, as the user left it.
+pub struct SheetAside(ActiveSheet);
+
+/// Take the open sheet out of sight, for a page opened from it. The page shows it again
+/// with [`SheetAside::show_again`] as the user goes back.
+pub fn set_bottom_sheet_aside(window: &mut Window, cx: &mut App) -> Option<SheetAside> {
+    let layer = Root::read(window, cx).plugin::<SheetLayer>()?;
+    layer.update(cx, |layer, cx| {
+        cx.notify();
+        layer.0.take().map(SheetAside)
+    })
+}
+
+impl SheetAside {
+    /// Show the sheet where it was scrolled, holding the keys and Back as before.
+    pub fn show_again(self, window: &mut Window, cx: &mut App) {
+        let Some(layer) = Root::read(window, cx).plugin::<SheetLayer>() else {
+            return;
+        };
+        window.focus(&self.0.focus, cx);
+        layer.update(cx, |layer, cx| {
+            layer.0 = Some(self.0);
+            cx.notify();
+        });
+    }
+}
+
 /// Mount before the phone's screens. GPUI sends momentum as more Moved
 /// and Ended events after finger-up, even after the sheet has unmounted.
 /// Only a new Started event gives the underlying screen a new gesture.
@@ -353,13 +380,49 @@ impl<T: InteractiveElement + ParentElement + Styled> ContextSheetExt for T {}
 /// Render the same flat, callback-based commands as the desktop popup.
 /// Labels and separators start a new group. A row without an action is information.
 pub fn open_menu(header: SheetHeader, items: Vec<PopupMenuItem>, on_close: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
-    open_grouped_menu(header, |_| None, items, on_close, window, cx);
+    open_grouped_menu(header, |_| MenuSection::default(), items, on_close, window, cx);
 }
 
-/// A menu with icons for its section labels.
+/// How a section of a menu looks.
+#[derive(Clone, Copy)]
+pub struct MenuSection {
+    /// The icon before the section's label.
+    icon: Option<IconName>,
+    /// Whether the rows that open something end in an arrow.
+    arrows: bool,
+    /// Whether the menu stays open once one of the rows is chosen.
+    stays: bool,
+}
+
+impl Default for MenuSection {
+    fn default() -> Self {
+        Self { icon: None, arrows: true, stays: false }
+    }
+}
+
+impl MenuSection {
+    /// A section with `icon` before its label.
+    pub fn of(icon: IconName) -> Self {
+        Self { icon: Some(icon), ..Self::default() }
+    }
+
+    /// The section with no arrow at the end of its rows.
+    pub fn without_arrows(mut self) -> Self {
+        self.arrows = false;
+        self
+    }
+
+    /// The section with rows that leave the menu open, for what shows above it.
+    pub fn staying_open(mut self) -> Self {
+        self.stays = true;
+        self
+    }
+}
+
+/// A menu whose sections look as `section` says for their labels.
 pub fn open_grouped_menu(
     header: SheetHeader,
-    section_icon: impl Fn(&str) -> Option<IconName> + 'static,
+    section: impl Fn(&str) -> MenuSection + 'static,
     items: Vec<PopupMenuItem>,
     on_close: impl Fn(&mut App) + 'static,
     window: &mut Window,
@@ -376,6 +439,7 @@ pub fn open_grouped_menu(
             let mut body = sheet_body();
             let mut rows: Vec<AnyElement> = Vec::new();
             let mut height = FOOT;
+            let mut shown = MenuSection::default();
             for (ix, item) in items.iter().enumerate() {
                 let (content, disabled, handler) = match item {
                     PopupMenuItem::Separator | PopupMenuItem::Label(_) => {
@@ -383,8 +447,10 @@ pub fn open_grouped_menu(
                             body = body.child(sheet_group(std::mem::take(&mut rows), cx));
                             height += GAP;
                         }
+                        shown = MenuSection::default();
                         if let PopupMenuItem::Label(label) = item {
-                            body = body.child(sheet_heading(label.clone(), section_icon(label), cx));
+                            shown = section(label);
+                            body = body.child(sheet_heading(label.clone(), shown.icon, cx));
                             height += SECTION_HEIGHT + GAP;
                         }
                         continue;
@@ -410,16 +476,16 @@ pub fn open_grouped_menu(
                 } else {
                     px(1.)
                 };
-                let opens = matches!(item, PopupMenuItem::ElementItem { handler: Some(_), .. });
+                let arrow = shown.arrows && matches!(item, PopupMenuItem::ElementItem { handler: Some(_), .. });
                 let row = sheet_row()
                     .when(disabled, |d| d.opacity(0.5))
                     .child(div().min_w_0().flex_1().child(content))
-                    .when(opens, |row| row.child(Icon::new(IconName::ChevronRight).with_size(px(16.)).text_color(c.muted_foreground)));
+                    .when(arrow, |row| row.child(Icon::new(IconName::ChevronRight).with_size(px(16.)).text_color(c.muted_foreground)));
                 let Some(handler) = handler.clone().filter(|_| !disabled) else {
                     rows.push(row.into_any_element());
                     continue;
                 };
-                let close = on_close.clone();
+                let close = (!shown.stays).then(|| on_close.clone());
                 let row = row
                     .id(("sheet-item", ix))
                     .role(Role::Button)
@@ -434,8 +500,10 @@ pub fn open_grouped_menu(
                     .test_support();
                 let row = div().child(row);
                 rows.push(pressable(("sheet-action", ix), row, ROW_HEIGHT, c.foreground, move |event, window, cx| {
-                    close_bottom_sheet(window, cx);
-                    close(cx);
+                    if let Some(close) = &close {
+                        close_bottom_sheet(window, cx);
+                        close(cx);
+                    }
                     handler(event, window, cx);
                 }));
             }

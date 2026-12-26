@@ -32,10 +32,7 @@ const FOLDED_HEIGHT: f32 = 240.;
 /// `file://…`, or a path relative to the thread's folder. `None` for web
 /// addresses and data URLs.
 pub(crate) fn local_image_path(raw: &str, cwd: &str) -> Option<std::path::PathBuf> {
-    if raw.contains("://") && !raw.starts_with("file://") || raw.starts_with("data:") {
-        return None;
-    }
-    let path = raw.strip_prefix("file://").unwrap_or(raw);
+    let path = loft_protocol::image_file(raw)?;
     Some(match path.strip_prefix("~/") {
         Some(rest) => crate::host::user_home().join(rest),
         None => std::path::Path::new(cwd).join(path),
@@ -269,7 +266,7 @@ pub(crate) fn sized_images(text: &str) -> std::borrow::Cow<'_, str> {
     let mut out = String::with_capacity(text.len() + 64);
     let mut in_fence = false;
     for line in text.split_inclusive('\n') {
-        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+        if loft_protocol::is_code_fence(line) {
             in_fence = !in_fence;
             out.push_str(line);
             continue;
@@ -291,44 +288,33 @@ pub(crate) fn sized_images(text: &str) -> std::borrow::Cow<'_, str> {
                 rest = &rest[1..];
                 continue;
             }
-            if !in_code
-                && rest.starts_with("![")
-                && let Some(close) = rest.find("](")
-                && let Some(end) = rest[close + 2..].find(')')
-            {
-                let alt = &rest[2..close];
-                let url = rest[close + 2..close + 2 + end]
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("");
-                if !alt.contains(']') && !url.is_empty() {
-                    let len = out.trim_end_matches([' ', '\t']).len();
-                    out.truncate(len);
-                    if block {
-                        // A blank line before and after: an HTML block
-                        // can't interrupt a paragraph, and runs on until
-                        // a blank line.
-                        if !out.is_empty() && !out.ends_with("\n\n") {
-                            out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
-                        }
-                    } else if !out.is_empty() && !out.ends_with('\n') {
-                        out.push_str("  \n");
+            if !in_code && let Some(image) = loft_protocol::MarkdownImage::at_start(rest) {
+                let len = out.trim_end_matches([' ', '\t']).len();
+                out.truncate(len);
+                if block {
+                    // A blank line before and after: an HTML block
+                    // can't interrupt a paragraph, and runs on until
+                    // a blank line.
+                    if !out.is_empty() && !out.ends_with("\n\n") {
+                        out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
                     }
-                    let alt = alt.replace('"', "&quot;");
-                    let url = url.replace('"', "%22");
-                    out.push_str(&format!(
-                        "<img src=\"{url}\" alt=\"{alt}\" width=\"{REPLY_IMAGE_WIDTH}\">"
-                    ));
-                    rest = &rest[close + 2 + end + 1..];
-                    if block {
-                        out.push_str("\n\n");
-                        rest = rest.trim_start_matches([' ', '\t']);
-                    } else if !rest.trim().is_empty() {
-                        out.push_str("  \n");
-                        rest = rest.trim_start_matches([' ', '\t']);
-                    }
-                    continue;
+                } else if !out.is_empty() && !out.ends_with('\n') {
+                    out.push_str("  \n");
                 }
+                let alt = image.alt.replace('"', "&quot;");
+                let url = image.src.replace('"', "%22");
+                out.push_str(&format!(
+                    "<img src=\"{url}\" alt=\"{alt}\" width=\"{REPLY_IMAGE_WIDTH}\">"
+                ));
+                rest = &rest[image.len..];
+                if block {
+                    out.push_str("\n\n");
+                    rest = rest.trim_start_matches([' ', '\t']);
+                } else if !rest.trim().is_empty() {
+                    out.push_str("  \n");
+                    rest = rest.trim_start_matches([' ', '\t']);
+                }
+                continue;
             }
             let ch = rest.chars().next().expect("non-empty");
             out.push(ch);

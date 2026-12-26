@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use loft_client::model::ThreadModel;
-use loft_protocol::{Item, ItemBody, ItemId, ItemStatus, code_code_op};
+use loft_protocol::{Item, ItemBody, ItemId, ItemStatus, code_code_op, image_file, markdown_images};
 
 /// An artifact a thread published, as its newest publish says.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +51,40 @@ pub fn of_thread(model: &ThreadModel) -> Vec<Published> {
     artifacts
 }
 
+/// An image of a file that a reply of a thread's agent shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyImage {
+    /// The reply that showed it last.
+    pub item: ItemId,
+    /// What the reply says it shows, else its file's name.
+    pub title: String,
+    /// Its file, on the machine the agent runs on; when relative, to the folder the thread
+    /// works in.
+    pub path: String,
+}
+
+/// The images the replies of `model`'s agent show, newest first, each file once. Neither
+/// the user's own images nor those the agent only looked at are among them.
+pub fn reply_images(model: &ThreadModel) -> Vec<ReplyImage> {
+    let mut images: Vec<ReplyImage> = Vec::new();
+    for item in work_items(model).into_iter().rev().filter(|item| item.parent_id.is_none()) {
+        let ItemBody::AssistantMessage { text } = &item.body else {
+            continue;
+        };
+        for image in markdown_images(text).into_iter().rev() {
+            let Some(path) = image_file(image.src).filter(|path| images.iter().all(|known| known.path != *path)) else {
+                continue;
+            };
+            let title = match image.alt.trim() {
+                "" => path.rsplit(['/', '\\']).next().unwrap_or(path),
+                alt => alt,
+            };
+            images.push(ReplyImage { item: item.id.clone(), title: title.to_string(), path: path.to_string() });
+        }
+    }
+    images
+}
+
 /// The items `model`'s work is among, in order: the work of the turns not loaded yet
 /// (their outline's), then the items loaded, each item once.
 pub fn work_items(model: &ThreadModel) -> Vec<&Item> {
@@ -73,7 +107,7 @@ mod tests {
     use loft_client::model::ThreadModel;
     use loft_protocol::{Item, ItemBody, ItemId, ItemStatus, Snapshot, Thread, ThreadId, ToolKind, TurnOutline};
 
-    use super::{answer_of, of_thread, work_items};
+    use super::{answer_of, of_thread, reply_images, work_items};
 
     #[test]
     fn the_answer_is_read_bare_or_from_its_text_block() {
@@ -112,6 +146,29 @@ mod tests {
         let model = model(vec![earlier], vec![finished.clone(), message(10)]);
         let work: Vec<&Item> = work_items(&model).into_iter().filter(|item| item.id == finished.id).collect();
         assert_eq!(work, [&finished]);
+    }
+
+    /// The images are those of the agent's replies, a long thread's earlier ones too, and
+    /// not those the user sent.
+    #[test]
+    fn a_thread_lists_the_images_its_agent_s_replies_show() {
+        let mut asked = message(10);
+        asked.body = ItemBody::UserMessage { text: "Like ![mine](/tmp/mine.png)".into(), attachments: Vec::new() };
+        let mut nested = reply(11, "![Step](/tmp/step.png)");
+        nested.parent_id = Some(ItemId("2".into()));
+        let first = reply(2, "![First](/tmp/a.png) ![](/tmp/shots/b.png)");
+        let last = reply(12, "![Again](/tmp/a.png) ![Web](https://x.dev/c.png)");
+        let earlier = TurnOutline { message: message(1), reply: String::new(), work: vec![first.clone()] };
+        let model = model(vec![earlier], vec![asked, nested, last.clone()]);
+        let images: Vec<(String, String, ItemId)> = reply_images(&model).into_iter().map(|image| (image.title, image.path, image.item)).collect();
+        assert_eq!(images, [
+            ("Again".to_string(), "/tmp/a.png".to_string(), last.id),
+            ("b.png".to_string(), "/tmp/shots/b.png".to_string(), first.id),
+        ]);
+    }
+
+    fn reply(ordinal: u64, text: &str) -> Item {
+        item(ordinal, ItemBody::AssistantMessage { text: text.into() })
     }
 
     fn model(outline: Vec<TurnOutline>, items: Vec<Item>) -> ThreadModel {

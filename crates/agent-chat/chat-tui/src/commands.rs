@@ -20,7 +20,7 @@ const COMMANDS: [(&str, &str); 10] = [
     ("rename", "Name this thread"),
     ("fork", "Go on in a new thread that knows this one"),
     ("diff", "Show what is changed"),
-    ("artifacts", "Show the artifacts, subagents and changed files"),
+    ("artifacts", "Show the artifacts, images, subagents and changed files"),
     ("reconnect", "Start the agent again on the next message"),
 ];
 

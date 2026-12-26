@@ -73,6 +73,38 @@ fn a_published_artifact_opens_from_the_bottom_sheet(cx: &mut TestAppContext) {
     assert_eq!(fixture.machine.calls("get_artifact"), 1);
 }
 
+#[gpui_kit::test]
+fn back_from_an_image_of_a_reply_leads_to_the_artifacts_sheet(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    std::fs::write(std::path::Path::new(&fixture.machine.host().dir()).join("header.png"), IMAGE).unwrap();
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    fixture.runtime.block_on(watcher.send("Show a test image"));
+    fixture.runtime.block_on(watcher.until(|model| ended(model) && last_said(model).contains("header.png")));
+    let project = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.tap(fixture.conversation(), cx);
+    let screens = fixture.screens(cx);
+    fixture.tap("thread-work", cx);
+    fixture.wait("sheet-content", false, cx);
+    for by_gesture in [true, false] {
+        fixture.tap_label("New header", cx);
+        fixture.wait("gallery-picture", false, cx);
+        fixture.wait("sheet-content", true, cx);
+        assert_eq!(fixture.screens(cx), screens + 1);
+        if by_gesture {
+            assert!(fixture.back(cx));
+        } else {
+            fixture.tap("back", cx);
+        }
+        fixture.wait("sheet-content", false, cx);
+        assert_eq!(fixture.screens(cx), screens);
+    }
+    assert!(fixture.back(cx));
+    fixture.wait("sheet-content", true, cx);
+    assert_eq!(fixture.screens(cx), screens);
+}
+
 /// An image the keyboard pastes from its own clipboard, as Android's keyboards offer
 /// one, is attached to the message being written in the chat.
 #[gpui_kit::test]
