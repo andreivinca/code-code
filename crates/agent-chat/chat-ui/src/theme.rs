@@ -13,6 +13,12 @@ const GHOST_ACTIVE_OPACITY: f32 = 0.4;
 const LEAD_ON_DARK: u32 = 0xD1B464;
 const LEAD_ON_LIGHT: u32 = 0x8F6400;
 
+/// How much of that gold a Lead's chat has over its page, over the surfaces lifted from
+/// the page, and over its lines.
+const LEAD_PAGE_OPACITY: f32 = 0.05;
+const LEAD_SURFACE_OPACITY: f32 = 0.12;
+const LEAD_BORDER_OPACITY: f32 = 0.22;
+
 /// The look of a borderless button that only shows a fill while hovered: the accent,
 /// plainer than the faint one of the toolkit's ghost buttons.
 fn ghost(cx: &App) -> ButtonCustomVariant {
@@ -140,6 +146,25 @@ impl Palette {
             touch: if phone { code_code_touch_kit::TOUCH_TARGET } else { px(30.) },
             composer_button: if phone { px(36.) } else { px(30.) },
             header_height: if phone { px(60.) } else { px(36.) },
+        }
+    }
+
+    /// The palette with a touch of the Lead's gold, for the chat of a Lead.
+    pub fn gilded(self) -> Self {
+        let lead = self.lead;
+        let surface = |color: Hsla| color.blend(lead.opacity(LEAD_SURFACE_OPACITY));
+        Self {
+            background: surface(self.background),
+            page: self.page.blend(lead.opacity(LEAD_PAGE_OPACITY)),
+            elevated: surface(self.elevated),
+            muted: surface(self.muted),
+            hover: surface(self.hover),
+            selected: surface(self.selected),
+            bubble: surface(self.bubble),
+            border: self.border.blend(lead.opacity(LEAD_BORDER_OPACITY)),
+            accent: lead,
+            accent_soft: lead.opacity(0.14),
+            ..self
         }
     }
 }

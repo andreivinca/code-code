@@ -44,7 +44,7 @@ use crate::chats::Chats;
 use crate::fleet::Fleet;
 use crate::fonts;
 use crate::machine::Dial;
-use crate::profiles::Profiles;
+use crate::profiles::{Place, Profiles};
 
 /// How long after a Back on the first screen another one closes the app.
 const LEAVING: Duration = Duration::from_secs(2);
@@ -217,6 +217,11 @@ impl Render for Phone {
     /// notch, the home indicator and the keyboard.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
+        // What the system covers continues the page of the screen shown.
+        let page = match self.place() {
+            Some(Place::Lead { .. }) => agent_chat_ui::theme::Palette::of(cx).gilded().page,
+            _ => p.background,
+        };
         let covered = window.insets().effective();
         let (banner_height, banner) = self.notification(&p, window, cx);
         let leaving = self.leaving.is_some().then(|| ui::toast("leaving", "Press back again to exit", covered.bottom, &p));
@@ -230,7 +235,7 @@ impl Render for Phone {
             .pb(covered.bottom)
             .pl(covered.left)
             .pr(covered.right)
-            .bg(p.background)
+            .bg(page)
             .text_color(p.foreground)
             .child(code_code_touch_kit::sheet_scroll_guard(window, cx))
             .children(self.screens.last().map(|screen| code_code_touch_kit::page_scroll_guard(("screen", screen.view.entity_id()), window, cx)))

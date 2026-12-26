@@ -77,11 +77,11 @@ impl ProjectScreen {
         let harness = draft.as_ref().map(|draft| draft.agent.clone()).unwrap_or_else(|| HarnessId(HarnessId::CLAUDE.to_owned()));
         let defaults = ChatDefaults { dir: self.key.dir.clone(), harness };
         let (store, view) = chat(&self.machine, defaults, self.key.scope.clone(), window, cx);
-        let (title, icon) = match &self.project {
-            Some(project) => (project.name.clone(), None),
-            None => (self.machine.read(cx).name().to_owned(), Some(IconName::Crown)),
+        let title = match &self.project {
+            Some(project) => project.name.clone(),
+            None => self.machine.read(cx).name().to_owned(),
         };
-        view.update(cx, |view, _| view.set_title(title, icon));
+        view.update(cx, |view, _| view.set_title(title, self.project.is_none()));
         let closer = ChatCloser::new(self.machine.downgrade(), self.project.as_ref().map(|project| project.path.clone()));
         store.update(cx, |store, _| {
             store.set_active_threads(Rc::new(KeptActiveThreads::new(self.chats.clone(), self.key.clone())));
@@ -235,9 +235,10 @@ fn chat(machine: &Entity<Machine>, defaults: ChatDefaults, scope: ChatScope, win
     windows::embed(window.window_handle(), &store, cx);
     let screen = cx.entity().downgrade();
     chat.update(cx, |chat, _| {
-        chat.set_header_start(move |cx| {
+        chat.set_header_start(move |chat, cx| {
             let screen = screen.clone();
-            let back = ui::header_button("chat-back", IconName::ArrowLeft, "Back", &Palette::of(cx)).on_click(move |_, _, cx| {
+            let p = Palette { elevated: chat.background, ..Palette::of(cx) };
+            let back = ui::header_button("chat-back", IconName::ArrowLeft, "Back", &p).on_click(move |_, _, cx| {
                 let _ = screen.update(cx, |_, cx| cx.emit(Ask::Back));
             });
             with_rem_size(px(BASE_PX), back).into_any_element()

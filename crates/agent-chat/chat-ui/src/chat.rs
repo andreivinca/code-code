@@ -45,7 +45,7 @@ type ProjectPicker = Box<dyn Fn(&ThreadId, &gpui_kit::App) -> AnyElement>;
 type ClickHandler = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static>;
 
 /// What the program that shows the chat puts at the start of the chat's top row.
-type HeaderStart = Box<dyn Fn(&mut gpui_kit::App) -> AnyElement + 'static>;
+type HeaderStart = Box<dyn Fn(&Palette, &mut gpui_kit::App) -> AnyElement + 'static>;
 
 /// The key context the conversation's shortcuts are bound in.
 const CONTEXT: &str = "AgentChat";
@@ -171,20 +171,20 @@ const CHAT_TITLE_SIZE: gpui_kit::Pixels = px(18.);
 #[derive(Clone)]
 struct ChatTitle {
     text: SharedString,
-    /// Drawn before the text.
-    icon: Option<IconName>,
+    /// Whether the chat is a Lead's: its title and crown are golden, and the chat gilded.
+    lead: bool,
 }
 
 impl ChatTitle {
     /// It in the room its row leaves it, cut short with an ellipsis.
-    fn render(self) -> gpui_kit::Div {
+    fn render(self, p: &Palette) -> gpui_kit::Div {
         let text = div().id("chat-title").min_w_0().truncate().text_size(CHAT_TITLE_SIZE).font_weight(FontWeight::SEMIBOLD).child(self.text.clone());
         h_flex()
             .flex_1()
             .min_w_0()
             .gap_3()
             .items_center()
-            .children(self.icon.map(|icon| Icon::new(icon).size(CHAT_TITLE_SIZE).flex_none()))
+            .when(self.lead, |title| title.text_color(p.lead).child(Icon::new(IconName::Crown).size(CHAT_TITLE_SIZE).flex_none()))
             .child(text.role(gpui_kit::Role::Heading).aria_label(self.text).test_support())
     }
 }
@@ -286,21 +286,30 @@ impl ChatView {
 
     /// Put what `start` makes at the start of the top row from now on: the
     /// list's search row and a thread's header.
-    pub fn set_header_start(&mut self, start: impl Fn(&mut gpui_kit::App) -> AnyElement + 'static) {
+    pub fn set_header_start(&mut self, start: impl Fn(&Palette, &mut gpui_kit::App) -> AnyElement + 'static) {
         self.header_start = Some(Box::new(start));
     }
 
     /// What the program that shows the chat puts at the start of the top row,
     /// if it puts anything.
-    fn header_start(&self, cx: &mut gpui_kit::App) -> Option<AnyElement> {
-        self.header_start.as_ref().map(|start| start(cx))
+    fn header_start(&self, p: &Palette, cx: &mut gpui_kit::App) -> Option<AnyElement> {
+        self.header_start.as_ref().map(|start| start(p, cx))
     }
 
-    /// Title the chat `text`, after `icon` if any, from now on, above the list of
-    /// threads and in a thread's header: a phone's names the project whose chat it
-    /// is, or the computer whose Lead it is.
-    pub fn set_title(&mut self, text: impl Into<SharedString>, icon: Option<IconName>) {
-        self.title = Some(ChatTitle { text: text.into(), icon });
+    /// Title the chat `text` from now on, above the list of threads and in a thread's
+    /// header: a phone's names the project whose chat it is, or the computer whose
+    /// `lead` it is.
+    pub fn set_title(&mut self, text: impl Into<SharedString>, lead: bool) {
+        self.title = Some(ChatTitle { text: text.into(), lead });
+    }
+
+    /// The colors of the chat: gilded when its title says it is a Lead's.
+    fn palette(&self, cx: &gpui_kit::App) -> Palette {
+        let p = Palette::of(cx);
+        match self.title.as_ref().is_some_and(|title| title.lead) {
+            true => p.gilded(),
+            false => p,
+        }
     }
 
     fn on_store_event(
@@ -2489,7 +2498,7 @@ impl ChatView {
         let (leading, trailing, below) = match crate::layout::Layout::of(cx).is_phone() {
             true => {
                 let below = h_flex().gap_3().items_center().justify_between().child(title).children(destination);
-                (self.title.clone().map(ChatTitle::render), switch, Some(below))
+                (self.title.clone().map(|title| title.render(p)), switch, Some(below))
             }
             false => (Some(h_flex().min_w_0().gap_3().items_center().children(switch).child(title)), destination, None),
         };
@@ -2507,7 +2516,7 @@ impl ChatView {
         };
         // As tall as the host program's panel headers, its button as far from
         // the left edge as from the top and the bottom.
-        let start = self.header_start(cx);
+        let start = self.header_start(p, cx);
         let mut connection = trouble.map(|(dot, status)| {
             h_flex()
                 .flex_none()
@@ -2670,7 +2679,7 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::of(cx);
+        let p = self.palette(cx);
         let (header, body) = match self.screen.clone() {
             Screen::Threads => (None, self.render_threads(&p, window, cx)),
             Screen::Chat => {

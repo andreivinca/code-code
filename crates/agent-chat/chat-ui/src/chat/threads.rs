@@ -371,7 +371,7 @@ impl ChatView {
         let list = self.phone_list(&listing, p, cx);
         let connection = connection_trouble(&store.conn, store.remote(), p);
         self.drawn_with(changed, cx);
-        let start = self.header_start(cx);
+        let start = self.header_start(p, cx);
         let search = Input::new(&search)
             .appearance(false)
             .flex_1()
@@ -439,7 +439,7 @@ fn titled_header(
         .gap_3()
         .items_center()
         .children(start)
-        .child(title.render());
+        .child(title.render(p));
     let field = h_flex()
         .h(p.touch)
         .items_center()

@@ -160,6 +160,8 @@ The + button starts a conversation in the current project or Lead chat.
 Both stand at the right end of the header, with Artifacts. At its left end is the name of
 the project, or of the machine behind the Lead's crown, cut short when there is no room.
 The dot of a Lead's thread has a golden border, and its title in the drawer is golden.
+A Lead's chat has a touch of the same gold on its page, cards and accents, and a golden
+title, to tell it from a project's.
 
 The drawer highlights the row of the current conversation in both the
 flat list and grouped views. Its dot still shows the agent's status.
