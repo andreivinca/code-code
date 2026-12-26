@@ -1,10 +1,11 @@
 //! The bar of a project's pages: below the composer in a thread, floating on the others
 //! and on the list of threads.
 
-use code_code_touch_kit::with_rem_size;
+use code_code_touch_kit::{TOUCH_TARGET, with_rem_size};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Tab, Tabs};
 use gpui_kit::component::h_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, Context, ElementId, IntoElement as _, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, Window, px, svg};
 use gpui_kit_material::components::{Badge, Ripple, TOOLBAR_MARGIN, TOOLBAR_SIZE, Toolbar};
 use gpui_kit_material::tokens::typography::BASE_PX;
@@ -14,6 +15,10 @@ use crate::phone::colors::Palette;
 
 /// The most a badge counts; above it, it says "99+".
 const MOST_COUNTED: u32 = 99;
+
+/// The widest a tab gets, and how far apart the tabs stand.
+const TAB_WIDTH: f32 = 62.;
+const TAB_GAP: f32 = 10.;
 
 impl Page {
     /// Its tab in the bar: its name, its label and its icon.
@@ -58,17 +63,20 @@ impl ProjectScreen {
         }
         // The floating Material toolbar hugs its contents. Reserve width
         // for its insets so the icons line up across pages.
-        const HEIGHT: f32 = 56.;
+        const HEIGHT: f32 = 48.;
         const SCALE: f32 = HEIGHT / TOOLBAR_SIZE;
-        const PADDING: f32 = 8.;
+        const PADDING: f32 = 8. * SCALE;
+        // The pill of the tab chosen stands as far from the bar's top and bottom as
+        // from its ends.
+        const PILL_HEIGHT: f32 = HEIGHT - 2. * PADDING;
         const MARGIN_Y: f32 = 8.;
         let safe = insets.effective();
         let available = window.viewport_size().width - safe.left - safe.right;
-        let reserved = px(2. * TOOLBAR_MARGIN + 2. * PADDING * SCALE);
-        let width = (available - reserved).clamp(px(0.), px(400.));
-
+        let reserved = px(2. * TOOLBAR_MARGIN + 2. * PADDING);
         let listing = self.lists_threads(cx);
         let shown = self.pages(cx);
+        let widest = (TAB_WIDTH + TAB_GAP) * shown.len() as f32 - TAB_GAP;
+        let width = (available - reserved).clamp(px(0.), px(widest));
         let pages = shown.iter().enumerate().map(|(index, &destination)| {
             let (name, label, icon) = destination.tab();
             let starts_thread = destination == Page::Chat && listing;
@@ -96,21 +104,29 @@ impl ProjectScreen {
             } else {
                 icon.into_any_element()
             };
-            let tab = Tab::new(id.clone())
+            let pill = h_flex()
+                .justify_center()
+                .w_full()
+                .h(px(PILL_HEIGHT))
+                .rounded_full()
+                .when(selected, |pill| pill.bg(p.hover))
+                .child(icon);
+            let pill = Ripple::new((id.clone(), "ripple"), pill).round().ink(p.foreground.into());
+            Tab::new(id)
                 .accessibility_label(label)
                 .set_position(index + 1, shown.len())
                 .selected(selected)
                 .flex_1()
                 .min_w_0()
-                .h(px(47.))
-                .rounded_full()
-                .styles(|styles| styles.selected(|style| style.bg(p.hover)))
+                .h(TOUCH_TARGET)
+                .flex()
+                .items_center()
+                .justify_center()
                 .cursor_pointer()
-                .child(icon)
-                .on_click(cx.listener(move |this, _, window, cx| this.go_to(destination, window, cx)));
-            Ripple::new((id, "ripple"), tab).round().ink(p.foreground.into())
+                .child(pill)
+                .on_click(cx.listener(move |this, _, window, cx| this.go_to(destination, window, cx)))
         });
-        let tabs = Tabs::new("project-pages").aria_label("Project pages").flex().w(width).children(pages);
+        let tabs = Tabs::new("project-pages").aria_label("Project pages").flex().gap(px(TAB_GAP)).w(width).children(pages);
         let row = h_flex().flex_none().justify_center().h(px(HEIGHT + 2. * MARGIN_Y));
         let rem = px(BASE_PX * SCALE);
         if self.page == Page::Chat && !listing {

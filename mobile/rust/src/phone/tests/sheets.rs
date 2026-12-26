@@ -32,7 +32,7 @@ fn the_empty_artifacts_menu_omits_project_tools(cx: &mut TestAppContext) {
             }
             assert!(window.try_find(destination("home")).is_none());
             let composer = window.find("model-picker").bounds();
-            let bar = Bounds::new(gpui_kit::point(px(0.), window.viewport_size().height - px(72.)), size(px(width), px(72.)));
+            let bar = Bounds::new(gpui_kit::point(px(0.), window.viewport_size().height - px(64.)), size(px(width), px(64.)));
             let background = agent_chat_ui::theme::Palette::of(cx).background;
             assert!(window.painted_quads().iter().any(|q| {
                 q.bounds == bar.scale(window.scale_factor()) && q.background == background.into()
@@ -42,7 +42,7 @@ fn the_empty_artifacts_menu_omits_project_tools(cx: &mut TestAppContext) {
                 let button = window.find(destination(page)).bounds();
                 assert!(button.top() > composer.bottom() && button.top() > bar.top() && button.bottom() < bar.bottom());
                 assert!(button.size.width >= px(44.));
-                assert_eq!(button.size.height, px(47.));
+                assert_eq!(button.size.height, code_code_touch_kit::TOUCH_TARGET);
                 assert!(button.left() >= edge && button.right() <= px(width));
                 edge = button.right();
             }

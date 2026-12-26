@@ -64,9 +64,9 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
             let first = window.find(destination("explorer")).bounds();
             let last = window.find(destination("run")).bounds();
             let chat = window.find(destination("chat")).bounds();
-            assert_eq!(first.left(), gpui_kit::px(23.), "the toolbar needs its outer margin and inner padding");
-            assert_eq!(last.size.height, gpui_kit::px(47.));
-            assert_eq!(width - chat.right(), gpui_kit::px(23.));
+            assert!(first.left() >= gpui_kit::px(22.), "the toolbar needs its outer margin and inner padding");
+            assert_eq!(last.size.height, code_code_touch_kit::TOUCH_TARGET);
+            assert_eq!(width - chat.right(), first.left());
             assert_eq!(chat.size.height, last.size.height);
             assert!((chat.size.width - last.size.width).abs() <= gpui_kit::px(1.));
             for id in ["changes-as-list", "changes-as-tree"] {

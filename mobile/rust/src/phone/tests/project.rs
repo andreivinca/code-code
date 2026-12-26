@@ -170,10 +170,18 @@ fn project_icons_keep_their_shape_and_position_across_pages(cx: &mut TestAppCont
         let changes = bounds("changes");
         let active = bounds(selected);
         let quads = window.painted_quads();
+        let pill_height = gpui_kit::px(36.).scale(window.scale_factor());
+        let pill = quads.iter().find(|q| {
+            active.contains(&q.bounds.center()) && q.bounds.size.height == pill_height && q.corner_radii.top_left.0 > 0.
+        }).expect("selected tab");
         let badge = quads.iter().find(|q| {
-            changes.contains(&q.bounds.center()) && q.bounds.size.height < changes.size.height && q.corner_radii.top_left.0 > 0.
+            changes.contains(&q.bounds.center()) && q.bounds.size.height < pill_height && q.corner_radii.top_left.0 > 0.
         }).expect("Changes badge");
-        let pill = quads.iter().find(|q| q.bounds == active && q.corner_radii.top_left.0 > 0.).expect("selected tab");
+        if let Some(bar) = window.try_find("project-toolbar") {
+            let bar = bar.bounds().scale(window.scale_factor());
+            let first = bounds(PAGES[0]);
+            assert_eq!(first.left() - bar.left(), pill.bounds.top() - bar.top(), "the pill's margins differ");
+        }
         (PAGES.map(bounds), pill.corner_radii, badge.bounds)
     }).unwrap();
     for width in [320., 360., 412.] {
