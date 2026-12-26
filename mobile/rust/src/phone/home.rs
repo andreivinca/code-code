@@ -47,7 +47,19 @@ const CROWN_SIZE: Pixels = px(16.);
 const BAND_INSET: Pixels = px(16.);
 
 /// The space between the line beside a machine's projects and their rows.
-const BRANCH_GAP: Pixels = px(8.);
+const BRANCH_GAP: Pixels = px(16.);
+
+/// The rounding of the corner in which the line turns towards a row.
+const BRANCH_RADIUS: Pixels = px(10.);
+
+/// How far the line goes towards a row, which leaves some room before it.
+const BRANCH_REACH: Pixels = px(12.);
+
+/// How thick the line is.
+const BRANCH_LINE: Pixels = px(2.);
+
+/// The space above each row under a machine's band.
+const BRANCH_ROW_GAP: Pixels = px(4.);
 
 /// The room around a thread's dot, which a finger taps.
 const DOT_PADDING: Pixels = px(4.);
@@ -55,8 +67,18 @@ const DOT_PADDING: Pixels = px(4.);
 /// The height of a project's row.
 const ROW_HEIGHT: f32 = 56.;
 
+/// The height of the line saying that a machine has no project open.
+const EMPTY_HEIGHT: f32 = 40.;
+
 /// What the buttons that add a machine say.
 const ADD: &str = "Add remote code-code machine";
+
+/// What is on one branch of a machine's tree: a project, or a machine with its own tree.
+struct Branch {
+    content: AnyElement,
+    /// The height of its first row, to whose middle the line goes.
+    row_height: f32,
+}
 
 /// The machines and their projects.
 pub(super) struct HomeScreen {
@@ -215,41 +237,40 @@ impl HomeScreen {
 
     /// `machine`'s band and, while it is online and expanded, its projects and
     /// the machines it added, under it.
-    fn machine(&self, machine: Listed, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn machine(&self, machine: Listed, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let expanded = !self.collapsed.contains(&machine.id);
-        let mut items = vec![self.band(&machine, expanded, p, cx)];
-        if expanded && machine.is_online() {
-            items.push(branch(self.inside(machine, p, cx), p));
-        }
-        items
+        let band = self.band(&machine, expanded, p, cx);
+        let inside = (expanded && machine.is_online()).then(|| tree(self.inside(machine, p, cx), p));
+        v_flex().child(band).children(inside).into_any_element()
     }
 
     /// The list of `machine` alone: what it has or, while it isn't online, its band, which
     /// says what keeps it from being.
     fn alone(&self, machine: Listed, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if machine.is_online() {
-            return self.inside(machine, p, cx);
+            return self.inside(machine, p, cx).into_iter().map(|branch| branch.content).collect();
         }
         vec![self.band(&machine, true, p, cx)]
     }
 
     /// What `machine` has while it is online: its projects, or a line saying that none is
     /// open, then the machines it added.
-    fn inside(&self, machine: Listed, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn inside(&self, machine: Listed, p: &Palette, cx: &mut Context<Self>) -> Vec<Branch> {
         let Some(Connection::Connected { projects, .. }) = machine.connection else {
             return Vec::new();
         };
-        let mut rows = Vec::new();
+        let mut branches = Vec::new();
         if projects.is_empty() {
-            rows.push(div().pl_3().py_2().text_sm().text_color(p.muted_foreground).child("No projects open").into_any_element());
+            let empty = h_flex().h(px(EMPTY_HEIGHT)).pl_1().text_sm().text_color(p.muted_foreground).child("No projects open");
+            branches.push(Branch { content: empty.into_any_element(), row_height: EMPTY_HEIGHT });
         }
         for (ix, project) in projects.into_iter().enumerate() {
-            rows.push(self.project_row(&machine.id, ix, project, p, cx));
+            branches.push(Branch { content: self.project_row(&machine.id, ix, project, p, cx), row_height: ROW_HEIGHT });
         }
         for added in machine.added {
-            rows.extend(self.machine(added, p, cx));
+            branches.push(Branch { content: self.machine(added, p, cx), row_height: BAND_HEIGHT });
         }
-        rows
+        branches
     }
 
     /// The button to the Lead of machine `id`, in its home folder `home`: a golden crown,
@@ -381,7 +402,8 @@ impl HomeScreen {
             .h(px(ROW_HEIGHT))
             .flex_none()
             .py_0()
-            .px_3()
+            .pl_1()
+            .pr_3()
             .line_height(relative(1.3))
             .gap_3()
             .rounded(px(10.))
@@ -432,11 +454,21 @@ impl HomeScreen {
     }
 }
 
-/// The rows of a machine's projects, under its band: further in, with a line
-/// beside them down from the middle of the machine's icon, as the desktop's
-/// Projects panel draws them.
-fn branch(rows: Vec<AnyElement>, p: &Palette) -> AnyElement {
-    v_flex().ml(BAND_INSET + ui::ICON_SIZE / 2.).pl(BRANCH_GAP).gap_1().border_l_1().border_color(p.border).children(rows).into_any_element()
+/// What a machine has, under its band and further in: a line goes down from the middle
+/// of the machine's icon and turns in a rounded corner towards each of `branches`,
+/// ending at the last.
+fn tree(branches: Vec<Branch>, p: &Palette) -> AnyElement {
+    let color = p.background.blend(p.muted_foreground.opacity(0.3));
+    let last = branches.len().saturating_sub(1);
+    let rows = branches.into_iter().enumerate().map(|(ix, branch)| {
+        let turn = BRANCH_ROW_GAP + px(branch.row_height / 2.);
+        // GPUI rounds a corner by at most half its box, so the box is wider than what shows of it.
+        let rounded = div().w(BRANCH_RADIUS * 2.).h_full().border_l(BRANCH_LINE).border_b(BRANCH_LINE).border_color(color).rounded_bl(BRANCH_RADIUS);
+        let corner = div().absolute().top_0().left_0().w(BRANCH_REACH).h(turn).overflow_hidden().child(rounded);
+        let onwards = (ix < last).then(|| div().absolute().top(turn - BRANCH_RADIUS).bottom_0().left_0().w(BRANCH_LINE).bg(color));
+        div().relative().pt(BRANCH_ROW_GAP).pl(BRANCH_GAP).child(corner).children(onwards).child(branch.content)
+    });
+    v_flex().ml(BAND_INSET + (ui::ICON_SIZE - BRANCH_LINE) / 2.).children(rows).into_any_element()
 }
 
 /// What a machine's band says of its `connection` besides its name, and in
@@ -468,7 +500,7 @@ impl Render for HomeScreen {
                 let machines = Listed::all(self.fleet.read(cx), cx);
                 let add = ui::icon_action("add-machine", Symbol::ADD, ADD, &p, cx.listener(|_, _, _, cx| cx.emit(Ask::AddMachine)));
                 let header = ui::app_bar("projects-header", "Projects", self.threads_button(cx).into_iter().chain([add.into_any_element()]));
-                (header.into_any_element(), machines.into_iter().flat_map(|machine| self.machine(machine, &p, cx)).collect())
+                (header.into_any_element(), machines.into_iter().map(|machine| self.machine(machine, &p, cx)).collect())
             }
         };
         let error = self.error.clone().map(|error| ui::note(error, p.danger, &p));
