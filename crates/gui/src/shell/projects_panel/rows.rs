@@ -1,8 +1,8 @@
 //! The rows of the Projects panel's projects: a tile of the project's kind, its name over
-//! the dots of its chat's threads (as the chat's header shows them), and at its end what
-//! it is doing (running, building) and whether it has unsaved files. Unless folded, a
-//! row of each of its chat's threads at work follows it, which shows the project with
-//! that thread.
+//! its git branch and the dots of its chat's threads (as the chat's header shows them),
+//! and at its end what it is doing (running, building) and whether it has unsaved files.
+//! Unless folded, a row of each of its chat's threads at work follows it, in place of the
+//! dots, which shows the project with that thread.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -10,6 +10,7 @@ use std::rc::Rc;
 use agent_chat_ui::active::{ActiveDot, dot as thread_dot, shown_dots};
 use agent_chat_ui::store::request_in;
 use agent_chat_ui::theme::Palette;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
@@ -46,7 +47,7 @@ pub(super) const TILE_ICON_SIZE: Pixels = px(14.);
 pub(super) const INSET: Pixels = px(10.);
 /// The space between a row's tile and its name.
 pub(super) const GAP: Pixels = px(10.);
-/// The line height of a project's name and its dots, a little tighter than the text's.
+/// The line height of a project's name and the line under it, a little tighter than the text's.
 const NAME_LINES_HEIGHT: f32 = 1.5;
 
 /// A list of projects whose rows are reordered by dragging: the projects of one machine
@@ -59,6 +60,8 @@ pub(super) struct Row {
     /// Its index in the engine's list.
     pub(super) ix: usize,
     pub(super) name: SharedString,
+    /// The git branch of its folder; empty when it has none.
+    pub(super) branch: SharedString,
     /// The kind of project: a plugin's, or a folder.
     pub(super) kind: String,
     pub(super) path: PathBuf,
@@ -185,6 +188,20 @@ fn thread_dots(ix: usize, owner: &ProjectRef, threads: Vec<ActiveDot>, tree: &Tr
         .when(hidden > 0, |row| row.child(div().pl_1().text_xs().text_color(cx.theme().muted_foreground).child(format!("+{hidden}"))))
 }
 
+/// The git `branch` of the project at `ix`, under its name.
+fn branch_label(ix: usize, branch: SharedString, cx: &App) -> impl IntoElement {
+    h_flex()
+        .id(("project-branch", ix))
+        .aria_label(branch.clone())
+        .min_w_0()
+        .gap_1()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(AssetIcon::GitBranch).xsmall().flex_none())
+        .child(div().min_w_0().truncate().child(branch))
+        .test_support()
+}
+
 /// The row of `thread`, one of the threads at work of the project `owner` at `ix`, under the
 /// project's row: its dot and its title, highlighted while the project shows it.
 /// Clicking the row opens the thread. Its close button appears on hover.
@@ -277,8 +294,8 @@ fn activity(row: &Row) -> Option<Div> {
 }
 
 /// The row of a project at `position` of `list`, whose rows show the projects at `order`
-/// of the engine's list: the tile of its kind, its name over its chat's dots, what it is doing,
-/// and a dot while it has unsaved files. A right click edits one made from a form, and
+/// of the engine's list: the tile of its kind, its name over its branch and its chat's dots,
+/// what it is doing, and a dot while it has unsaved files. A right click edits one made from a form, and
 /// removes it. Dragged, it slides up and down its list.
 /// Its tile shows `number` instead of its kind while Alt picks a project by its number.
 pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, list: &ProjectList, order: &Rc<[usize]>, tree: &Tree<'_>, cx: &App) -> AnyElement {
@@ -315,7 +332,9 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         true => (threads, Vec::new()),
         false => (Vec::new(), threads),
     };
-    let dots = (!dotted.is_empty()).then(|| thread_dots(ix, &row.owner, dotted, tree, cx));
+    let dots = (!dotted.is_empty()).then(|| thread_dots(ix, &row.owner, dotted, tree, cx).flex_none());
+    let branch = (!row.branch.is_empty()).then(|| branch_label(ix, row.branch.clone(), cx));
+    let under_name = (branch.is_some() || dots.is_some()).then(|| h_flex().min_w_0().gap_2().children(branch).children(dots));
     let thread_rows: Vec<AnyElement> = listed.into_iter().map(|thread| {
         let selected = row.selected.as_ref() == Some(&thread.id);
         thread_row(ix, &row.owner, thread, selected, tree, cx)
@@ -343,7 +362,7 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
                 .min_w_0()
                 .line_height(relative(NAME_LINES_HEIGHT))
                 .child(div().font_weight(FontWeight::MEDIUM).truncate().text_color(name_color).child(row.name.clone()))
-                .children(dots),
+                .children(under_name),
         )
         .children(activity(&row))
         .children(unsaved)

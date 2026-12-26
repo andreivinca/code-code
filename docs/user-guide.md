@@ -98,7 +98,7 @@ Open a nested folder separately to use its own Makefile.
   **Reconnect**. The crown at the
   left of the status bar, ☰ > View > Lead or Ctrl+Alt+`
   shows or hides the panel. Drag its right edge to resize.
-- **Projects panel** (left): the open projects. Drag its right edge to resize; the folder tree
+- **Projects panel** (left): the open projects, each over its git branch. Drag its right edge to resize; the folder tree
   at the left of the status bar (or ☰ > View > Projects) shows or hides it. The robot icon
   just left of the thread dots in the title bar counts agents working or waiting for approval
   across connected machines, even when the panel is hidden. The box

@@ -123,9 +123,12 @@ impl ProjectsPanel {
             .map(|(ix, p)| {
                 let handle = p.handle(ide.frontend());
                 let workspace = handle.as_ref().map(|w| w.read());
+                // A loaded workspace follows its branch; the list has the one found when it was last opened.
+                let branch = workspace.as_ref().and_then(|w| w.branch()).unwrap_or(p.detail()).to_string();
                 Row {
                     ix,
                     name: p.name().to_string().into(),
+                    branch: branch.into(),
                     kind: p.kind().to_string(),
                     path: p.path().to_path_buf(),
                     active: ide.active() == Some(ix),

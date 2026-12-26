@@ -85,3 +85,19 @@ fn hovering_a_thread_shows_its_own_branch_and_changes(cx: &mut TestAppContext) {
     });
     fixture.until_both_show(&second, &fixture.app, cx);
 }
+
+#[gpui_kit::test]
+fn a_project_row_follows_its_branch(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    fixture.click(fixture.project_row(&fixture.app), cx);
+    let ix = fixture.ide.read().projects().iter().position(|project| project.path() == fixture.app).unwrap();
+    let shows = |this: &Fixture, branch: &str, cx: &mut App| {
+        cx.update_window(this.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(("project-branch", ix)).is_some_and(|label| label.label() == Some(branch))
+        }).unwrap()
+    };
+    fixture.until("the row names the branch", cx, |this, cx| shows(this, "main", cx));
+    git(&fixture.app, &["switch", "-c", "row-test"]);
+    fixture.until("the row names the new branch", cx, |this, cx| shows(this, "row-test", cx));
+}
