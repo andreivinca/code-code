@@ -38,6 +38,10 @@ use crate::theme::Palette;
 const FLASH: Duration = Duration::from_millis(1200);
 const FLASHES: f32 = 2.;
 
+/// How much of the accent fills the button at the height of a flash on a phone, whose
+/// button is small and dark; a desktop's fills as while hovered.
+const PHONE_FLASH_OPACITY: f32 = 0.8;
+
 /// What of a thread's work the user has seen: its subagents, its artifacts each at
 /// one version, and the images of its agent's replies.
 pub(super) type Seen = HashSet<String>;
@@ -150,41 +154,17 @@ impl ChatView {
         // The flash and the dot are the button's siblings, never around it: the
         // menu keeps its state by the button's place, which must not change as
         // they come and go, or the click that opens it would close it again.
-        let mut shown = div().relative().flex_none().child(button);
-        if unseen {
-            let dot = div().absolute().right(px(2.))
-                .map(|dot| if p.phone {
-                    dot.bottom(px(3.))
-                } else {
-                    dot.top(px(2.))
-                })
-                .child(crate::items::pulsing_dot(7., p));
-            if cx.reduce_motion() {
-                shown = shown.child(dot);
-            } else {
-                let fill = p.accent;
-                let flash_surface = div().absolute().inset_0().map(|layer| {
-                    if p.phone {
-                        layer.rounded_full()
-                    } else {
-                        layer.rounded(px(8.))
-                    }
-                });
-                let flashing = flash_surface.with_animation(
-                    ElementId::NamedChild(flash.clone().into(), "fill".into()),
-                    Animation::new(FLASH),
-                    move |layer, at| layer.bg(fill.opacity(crate::theme::GHOST_HOVER_OPACITY * flashed(at))),
-                );
-                let dot = dot.with_animation(ElementId::NamedChild(flash.into(), "dot".into()), Animation::new(FLASH), |dot, at| {
-                    dot.opacity(if at < 1. {
-                        0.
-                    } else {
-                        1.
-                    })
-                });
-                shown = shown.child(flashing).child(dot);
-            }
+        let (flashing, dot) = match unseen {
+            true => news_marks(flash, p, cx),
+            false => (None, None),
+        };
+        let shown = div().relative().flex_none();
+        // A phone's flash is strong: below the button, it leaves the icon clear.
+        let mut shown = match p.phone {
+            true => shown.children(flashing).child(button),
+            false => shown.child(button).children(flashing),
         }
+        .children(dot);
         if !p.phone {
             return Some(shown.into_any_element());
         }
@@ -194,6 +174,39 @@ impl ChatView {
         }
         Some(with_rem_size(px(BASE_PX), shown).into_any_element())
     }
+}
+
+/// What marks the button while there is something new: its flash, named `flash`, unless
+/// motion is reduced, and the dot that pulses on it after.
+fn news_marks(flash: ElementId, p: &Palette, cx: &gpui_kit::App) -> (Option<AnyElement>, Option<AnyElement>) {
+    let dot = div().absolute().right(px(2.))
+        .map(|dot| if p.phone {
+            dot.bottom(px(3.))
+        } else {
+            dot.top(px(2.))
+        })
+        .child(crate::items::pulsing_dot(7., p));
+    if cx.reduce_motion() {
+        return (None, Some(dot.into_any_element()));
+    }
+    let fill = p.accent;
+    let (radius, opacity) = match p.phone {
+        true => (p.touch / 2., PHONE_FLASH_OPACITY),
+        false => (px(8.), crate::theme::GHOST_HOVER_OPACITY),
+    };
+    let flashing = div().absolute().inset_0().rounded(radius).with_animation(
+        ElementId::NamedChild(flash.clone().into(), "fill".into()),
+        Animation::new(FLASH),
+        move |layer, at| layer.bg(fill.opacity(opacity * flashed(at))),
+    );
+    let dot = dot.with_animation(ElementId::NamedChild(flash.into(), "dot".into()), Animation::new(FLASH), |dot, at| {
+        dot.opacity(if at < 1. {
+            0.
+        } else {
+            1.
+        })
+    });
+    (Some(flashing.into_any_element()), Some(dot.into_any_element()))
 }
 
 /// The subagents of `model`'s thread, in the order it started them.
