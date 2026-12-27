@@ -683,6 +683,7 @@ mod tests {
             model: Some("model-a".into()),
             permission_mode: None,
             harness: Some(harness),
+            result: None,
         }
     }
 

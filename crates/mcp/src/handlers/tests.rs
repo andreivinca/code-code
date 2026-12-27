@@ -81,7 +81,7 @@ fn only_a_leads_messages_start_threads_in_auto_on_other_machines_too() {
     let machine = RemoteStub::new("beta");
     let project = RemoteProject { workspace: machine.clone(), ..RemoteStub::project("beta", "/src/app") };
     ide.update(|ide| ide.add_remote_projects("sample", vec![project])).unwrap();
-    let record = |thread: &str, role| ThreadRecord { thread: thread.into(), role, cwd: "/home/me".into(), binding: None };
+    let record = |thread: &str, role| ThreadRecord { thread: thread.into(), role, cwd: "/home/me".into(), binding: None, spawned_by: None };
     let threads = Threads::kept(vec![record("lead", Some(ChatRole::Lead)), record("project", Some(ChatRole::Project)), record("old", None)]);
     let sent_by = |thread: Option<&str>, tool: Tool| {
         let origin = Origin { thread: thread.map(str::to_string), folder: None };
@@ -95,6 +95,98 @@ fn only_a_leads_messages_start_threads_in_auto_on_other_machines_too() {
     for caller in [Some("project"), Some("old"), None] {
         assert_eq!(sent_by(caller, Tool::SendChatMessage)["new_thread_permission_mode"], Value::Null, "{caller:?}");
     }
+}
+
+#[test]
+fn a_message_says_which_thread_sent_it_to_the_machine_that_runs_it() {
+    let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+    let machine = RemoteStub::new("beta");
+    let project = RemoteProject { workspace: machine.clone(), ..RemoteStub::project("beta", "/src/app") };
+    ide.update(|ide| ide.add_remote_projects("sample", vec![project])).unwrap();
+    let record = ThreadRecord { thread: "t1".into(), role: Some(ChatRole::Project), cwd: "/home/me".into(), binding: None, spawned_by: None };
+    let threads = Threads::kept(vec![record]);
+    for (thread, said) in [(Some("t1"), json!("t1")), (None, Value::Null)] {
+        let origin = Origin { thread: thread.map(str::to_string), folder: None };
+        let args = ToolArgs::new(json!({ "project": "/src/app", "text": "go" }));
+        runtime::block_on(answer(&ide, &threads, ToolId::Server(Tool::SendChatMessage), args, &origin)).unwrap();
+        assert_eq!(machine.called_with()["started_by_thread"], said);
+    }
+}
+
+/// What a call of `tool` with `args` by the agent of `t1`, a thread `lead` started, does to
+/// what it follows, answered `result` on `machine`.
+fn after(ide: &Model<Ide>, tool: Tool, args: Value, machine: Option<&str>, mut result: Value) -> Value {
+    let origin = Origin { thread: Some("t1".into()), folder: None };
+    let following = super::following::Following::of(ide, &ToolId::Server(tool), &ToolArgs::new(args), &origin, Some("lead"), machine.map(str::to_string)).unwrap();
+    following.after(ide, &mut result);
+    result
+}
+
+#[test]
+fn an_agent_follows_what_it_sends_until_it_reads_or_stops_it() {
+    let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+    ide.update(|ide| ide.reach_chat_here(|| anyhow::bail!("no host in this test")));
+    let followed = || -> Vec<(Option<String>, String)> { ide.read().followed_threads().into_iter().map(|followed| (followed.machine, followed.thread)).collect() };
+    let sent = |thread: &str| json!({ "thread_id": thread, "started": true, "after_turn": null });
+
+    let answer = after(&ide, Tool::SendChatMessage, json!({ "text": "go" }), Some("beta"), sent("t2"));
+    assert_eq!(answer, json!({ "thread_id": "t2", "started": true, "wakes_you": true }));
+    assert_eq!(followed(), [(Some("beta".into()), "t2".into())]);
+    for (args, thread) in [(json!({ "wake_when_done": false }), "t3"), (json!({ "thread": "lead" }), "lead"), (json!({ "thread": "t1" }), "t1")] {
+        assert_eq!(after(&ide, Tool::SendChatMessage, args, None, sent(thread))["wakes_you"], false, "{thread}");
+    }
+    assert_eq!(followed().len(), 1);
+
+    let outcome = |status: &str| json!({ "thread_id": "t2", "status": status, "last_turn": { "turn_id": "a", "status": "completed" } });
+    after(&ide, Tool::GetChatThread, json!({}), None, outcome("idle"));
+    after(&ide, Tool::GetChatThread, json!({}), Some("beta"), outcome("running"));
+    assert_eq!(followed().len(), 1, "neither another machine's thread nor work going on ends it");
+    after(&ide, Tool::GetChatThread, json!({}), Some("beta"), outcome("idle"));
+    assert!(followed().is_empty());
+
+    after(&ide, Tool::SendChatMessage, json!({}), None, sent("t2"));
+    after(&ide, Tool::CloseChatThread, json!({}), None, json!({ "thread_id": "t2", "closed": false }));
+    assert_eq!(followed().len(), 1, "it runs on");
+    after(&ide, Tool::StopChat, json!({}), None, json!({ "thread_id": "t2", "stopped": true }));
+    assert!(followed().is_empty());
+}
+
+#[test]
+fn a_wait_hears_of_its_projects_threads_when_it_asks_and_the_lead_of_every_one() {
+    use code_code_core::ide::{HappenedThread, What};
+
+    let scratch = Scratch::new("thread-events");
+    let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+    ide.update(|ide| ide.reach_chat_here(|| anyhow::bail!("no host in this test")));
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let ix = ide.update(|ide| ide.open_project(scratch.0.clone())).unwrap().index;
+    let project = ide.read().projects()[ix].path().to_path_buf();
+    let finished = |id: &str| What::ThreadFinished { thread: HappenedThread { id: id.into(), title: "Work".into(), spawned_by: None }, outcome: Some("done".into()), stopped: false };
+    ide.read().activity().update(|activity| {
+        activity.log(None, Some(project.clone()), finished("mine"));
+        activity.log(None, Some("/elsewhere".into()), finished("theirs"));
+    });
+    let heard = |args: Value| -> Vec<String> {
+        let args = ToolArgs::new(args);
+        let answer = runtime::block_on(call_tool(&ide, ToolId::Server(Tool::WaitForEvents), &args, Asker::Free { home: None }, None)).unwrap();
+        answer["events"].as_array().unwrap().iter().filter_map(|event| event["thread_id"].as_str()).map(str::to_string).collect()
+    };
+    let asked = json!(["thread_finished"]);
+    assert_eq!(heard(json!({ "project": project, "since": 0, "events": asked, "timeout_seconds": 1 })), ["mine"]);
+    assert_eq!(heard(json!({ "project": "@lead", "since": 0, "events": asked, "timeout_seconds": 1 })), ["mine", "theirs"]);
+    assert!(heard(json!({ "project": project, "since": 0, "timeout_seconds": 0 })).is_empty());
+}
+
+#[test]
+fn the_lead_has_no_project_memory_and_only_a_threads_agent_reports() {
+    let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+    let call = |tool: Tool, args: Value| runtime::block_on(call_tool(&ide, ToolId::Server(tool), &ToolArgs::new(args), Asker::Free { home: None }, None)).unwrap_err().to_string();
+    for tool in [Tool::GetProjectMemory, Tool::SaveProjectMemory, Tool::DeleteProjectMemory] {
+        let refused = call(tool, json!({ "project": "@lead", "title": "a", "text": "b" }));
+        assert!(refused.contains("The Lead is in no project"), "{refused}");
+    }
+    let refused = call(Tool::ReportResult, json!({ "outcome": "done", "summary": "All of it" }));
+    assert!(refused.contains("Only the agent of a chat's thread"), "{refused}");
 }
 
 /// The project `app` of a Git repository, open beside the project shown, and the agent
@@ -147,7 +239,7 @@ impl WorktreeAgent {
             state: BindingState::Ready,
             revision: 1,
         };
-        let threads = Threads::kept(vec![ThreadRecord { thread: "t1".into(), role: Some(ChatRole::Project), cwd: worktree.join("app"), binding: Some(binding) }]);
+        let threads = Threads::kept(vec![ThreadRecord { thread: "t1".into(), role: Some(ChatRole::Project), cwd: worktree.join("app"), binding: Some(binding), spawned_by: None }]);
         let origin = Origin { thread: Some("t1".into()), folder: Some(worktree.join("app")) };
         Self { ide, threads, origin, app, shown, mine: worktree.join("app"), _scratch: scratch }
     }

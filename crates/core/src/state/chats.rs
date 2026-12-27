@@ -51,6 +51,36 @@ pub struct ChatThreadElsewhere {
     pub thread: String,
 }
 
+/// A thread an agent of this machine sent work to, which it is told of when that work is
+/// done or needs an answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowedThread {
+    /// The thread of this machine whose agent sent the work.
+    pub by: String,
+    /// The machine of the thread it sent it to; `None` for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The id of the thread it sent it to.
+    pub thread: String,
+    /// Whether it started that thread, which stops with its own.
+    #[serde(default)]
+    pub started: bool,
+    /// The last turn the thread had when the work was sent: that one ending is not the
+    /// work done. `None` when it had none, or when the work went into a running turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_turn: Option<String>,
+    /// The approvals and questions it was told of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub told: Vec<String>,
+}
+
+impl FollowedThread {
+    /// Whether it is `thread` of `machine`.
+    pub fn is(&self, machine: Option<&str>, thread: &str) -> bool {
+        self.machine.as_deref() == machine && self.thread == thread
+    }
+}
+
 /// A thread a folder's chat held active, as kept before chats were told apart by owner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveChatThread {
@@ -174,6 +204,20 @@ impl AppState {
         }
     }
 
+    /// Have `followed.by` follow that thread, for the work it sent last; it stays one it
+    /// started.
+    pub fn follow_thread(&mut self, followed: FollowedThread) {
+        let before = self.unfollow_thread(&followed.by, followed.machine.as_deref(), &followed.thread);
+        let started = followed.started || before.is_some_and(|before| before.started);
+        self.followed_threads.push(FollowedThread { started, ..followed });
+    }
+
+    /// Have `by` follow `thread` of `machine` no more; what it followed it with, if it did.
+    pub fn unfollow_thread(&mut self, by: &str, machine: Option<&str>, thread: &str) -> Option<FollowedThread> {
+        let ix = self.followed_threads.iter().position(|followed| followed.by == by && followed.is(machine, thread))?;
+        Some(self.followed_threads.remove(ix))
+    }
+
     /// The active threads of the chat of `owner` of folder `dir` on `machine` (this one
     /// for `None`), in the order they became active.
     pub fn active_chat_threads(&self, machine: Option<&str>, dir: &str, owner: &ChatOwner) -> Vec<KeptActiveThread> {
@@ -232,7 +276,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{ActiveChatThread, AppState, ChatAgentChoice, ChatThread};
+    use super::{ActiveChatThread, AppState, ChatAgentChoice, ChatThread, FollowedThread};
     use crate::kept_chats::{ChatOwner, KeptActiveThread};
 
     #[test]
@@ -312,6 +356,26 @@ mod tests {
         assert!(state.chat_threads_elsewhere(None, "/src/api").is_empty());
         assert_eq!(state.chat_of_thread_elsewhere(None, "mockups"), Some("/home/me"));
         assert_eq!(state.chat_of_thread_elsewhere(None, "remote"), None);
+    }
+
+    #[test]
+    fn a_thread_follows_another_once_for_the_work_it_sent_last() {
+        let sent = |machine: Option<&str>, started, after: Option<&str>| FollowedThread {
+            by: "lead".into(),
+            machine: machine.map(str::to_string),
+            thread: "t1".into(),
+            started,
+            after_turn: after.map(str::to_string),
+            told: Vec::new(),
+        };
+        let mut state = AppState::first();
+        state.follow_thread(sent(None, true, None));
+        state.follow_thread(sent(Some("workpc"), false, None));
+        state.follow_thread(sent(None, false, Some("turn-1")));
+        assert_eq!(state.followed_threads, [sent(Some("workpc"), false, None), sent(None, true, Some("turn-1"))]);
+        assert_eq!(state.unfollow_thread("other", None, "t1"), None);
+        assert_eq!(state.unfollow_thread("lead", None, "t1"), Some(sent(None, true, Some("turn-1"))));
+        assert_eq!(state.followed_threads, [sent(Some("workpc"), false, None)]);
     }
 
     #[test]

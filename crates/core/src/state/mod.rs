@@ -15,7 +15,7 @@ use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use chats::{ActiveChatThread, ChatAgentChoice, ChatThread, ChatThreadElsewhere, ThreadSelection};
+pub use chats::{ActiveChatThread, ChatAgentChoice, ChatThread, ChatThreadElsewhere, FollowedThread, ThreadSelection};
 pub use panel::{Panel, Side};
 pub use sessions::{ProjectState, legacy_path_key, path_key};
 pub use window::{ChangesLayout, RightPanelTab, WindowState};
@@ -68,6 +68,10 @@ pub struct AppState {
     /// with their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_threads_elsewhere: Vec<ChatThreadElsewhere>,
+    /// The threads agents of this machine's threads sent work to, each to be told when
+    /// its own is done or needs an answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub followed_threads: Vec<FollowedThread>,
     /// The thread each project showed last with the workspace it works in; a project
     /// not here showed its original workspace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -227,6 +231,11 @@ impl AppState {
         Self { window: WindowState::first(), ..Self::default() }
     }
 
+    /// The folder of the file the state is saved to; `None` for a state kept in memory only.
+    pub fn folder(&self) -> Option<&Path> {
+        self.file.as_deref()?.parent()
+    }
+
     /// Write the state file.
     pub fn save(&self) -> anyhow::Result<()> {
         match &self.file {
@@ -315,6 +324,7 @@ mod tests {
             "active_chat_threads": [{ "machine": "workpc", "dir": "/src", "thread": "a", "unread": false, "touched_at_ms": 7 }],
             "chat_agent_choices": [{ "dir": "/src/api", "agent": "claude", "model": "opus", "effort": "high", "permission_mode": "auto" }],
             "chat_threads_elsewhere": [{ "dir": "/home/me", "thread": "mockups" }],
+            "followed_threads": [{ "by": "lead", "machine": "workpc", "thread": "t2", "started": true, "after_turn": "turn-1", "told": ["r1"] }],
             "thread_selections": [{ "project": "/src/api", "thread": "t1", "collapsed": true }],
             "bottom_panel_height": 240.0,
             "results_height": 180.0,

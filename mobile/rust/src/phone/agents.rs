@@ -10,6 +10,7 @@ use agent_chat_ui::active::ActiveDot;
 use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::{AppStore, ChatDefaults};
 use agent_chat_ui::windows::AppEnv;
+use code_code_core::machine_name::through_all;
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use loft_protocol::{HarnessId, Project, Thread, ThreadId};
 
@@ -73,6 +74,13 @@ impl MachineChat {
     pub fn of_thread(machine: &Machine, thread: &Thread, folder: &Project) -> Option<Self> {
         Self::all(machine).into_iter().find(|chat| chat.key.scope.holds(thread) && chat.key.in_folder(folder))
     }
+
+    /// Thread `id` as `store`, the host of `machine`, has it, and the chat that lists it.
+    pub fn of_id<'a>(machine: &Machine, store: &'a AppStore, id: &ThreadId) -> Option<(&'a Thread, Self)> {
+        let thread = store.workspace.thread(id)?;
+        let folder = store.workspace.projects.iter().find(|folder| folder.id == thread.project_id)?;
+        Some((thread, Self::of_thread(machine, thread, folder)?))
+    }
 }
 
 impl AgentWatch {
@@ -117,6 +125,29 @@ impl AgentWatch {
     /// What the host of `machine` says, while it is watched.
     pub fn store(&self, machine: &str) -> Option<&Entity<AppStore>> {
         Some(&self.hosts.get(machine)?.store)
+    }
+
+    /// The machines online that are watched, with what their hosts say, those reached the
+    /// shortest way first.
+    pub fn nearest<'a>(&'a self, cx: &'a App) -> Vec<(&'a Machine, &'a AppStore)> {
+        let online = self.fleet.read(cx).online(cx);
+        let mut watched: Vec<_> = online.filter_map(|machine| Some((machine, self.store(machine.id())?.read(cx)))).collect();
+        watched.sort_by_key(|(machine, _)| through_all(machine.id()).count());
+        watched
+    }
+
+    /// The chat that lists `thread`, on the machine reached the shortest way that has it.
+    pub fn chat_of(&self, thread: &ThreadId, cx: &App) -> Option<MachineChat> {
+        self.nearest(cx).into_iter().find_map(|(machine, store)| MachineChat::of_id(machine, store, thread)).map(|(_, chat)| chat)
+    }
+
+    /// The names of the machines the phone knows whose threads it does not: not connected,
+    /// or yet to say which they have. One reached another way too, by its name, is left out.
+    pub fn unheard(&self, cx: &App) -> Vec<String> {
+        let known = self.fleet.read(cx).known(cx);
+        let (heard, unheard): (Vec<_>, Vec<_>) = known.into_iter().partition(|(id, _)| self.store(id).is_some_and(|store| store.read(cx).knows_threads()));
+        let mut named: HashSet<String> = heard.into_iter().map(|(_, name)| name.to_lowercase()).collect();
+        unheard.into_iter().map(|(_, name)| name).filter(|name| named.insert(name.to_lowercase())).collect()
     }
 
     /// The machines whose threads are to come: being reached, or online with a host that

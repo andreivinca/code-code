@@ -67,6 +67,8 @@ gpui_kit::actions!(
         PasteInExplorer,
         DeleteInExplorer,
         OpenAgentInstructions,
+        OpenProjectMemory,
+        OpenPhoneNotifications,
         FindAllReferences,
         GoToImplementation,
         ExecuteQuery,
@@ -205,6 +207,8 @@ fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("View: Toggle Right Panel", Box::new(ToggleRightPanel)),
         ("View: Toggle Editor Area", Box::new(ToggleEditorArea)),
         ("MCP: Open Agent Instructions", Box::new(OpenAgentInstructions)),
+        ("MCP: Open Project Memory", Box::new(OpenProjectMemory)),
+        ("Phone: Open Notification Settings", Box::new(OpenPhoneNotifications)),
     ]
 }
 
@@ -261,6 +265,8 @@ impl WorkspaceView {
             .on_action(cx.listener(|this, _: &ToggleEditorArea, _, cx| this.toggle_editor_area(cx)))
             .on_action(sends(|_: &RevealInExplorer| Command::RevealInExplorer { path: None }, cx))
             .on_action(cx.listener(Self::on_open_agent_instructions))
+            .on_action(cx.listener(Self::on_open_project_memory))
+            .on_action(cx.listener(|_, _: &OpenPhoneNotifications, _, cx| cx.emit(WorkspaceEvent::OpenPhoneNotifications)))
             .on_action(cx.listener(|this, _: &FindAllReferences, window, cx| this.find_all_references(window, cx)))
             .on_action(cx.listener(|this, _: &GoToImplementation, window, cx| this.go_to_implementation(window, cx)))
     }
@@ -347,6 +353,13 @@ impl WorkspaceView {
         match agent_instructions::ensure() {
             Ok(path) => self.open_file(path, window, cx),
             Err(error) => self.report(&error),
+        }
+    }
+
+    /// Open the notes the project's agents share, a file on the project's machine.
+    fn on_open_project_memory(&mut self, _: &OpenProjectMemory, _: &mut Window, cx: &mut Context<Self>) {
+        if self.model.read().project_info().is_some() {
+            cx.emit(WorkspaceEvent::OpenProjectMemory);
         }
     }
 

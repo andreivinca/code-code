@@ -192,6 +192,13 @@ request from it can show again.
 Tap it to open the corresponding thread. Swipe up on the banner or tap the
 close button to hide it without answering. The next pending request takes its place.
 
+The [inbox](../mobile/rust/src/phone/inbox.rs), behind the bell on Projects, lists every
+open request, the oldest first, those whose banner was hidden or passed too. A request
+leaves it only once it is answered. Permissions are answered there; questions and plans
+open in chat. The bell counts them. A line names the machines that are not connected, whose
+requests are not listed. Android's Back sends Escape, which on the desktop skips a
+question: on a phone it only leaves the chat.
+
 Tool and file permissions offer **Allow once** and **Allow for session**
 when the agent supports them. Tap the banner to inspect the full request
 before deciding. Questions and plans always open in chat. Answering on
@@ -202,8 +209,25 @@ input. The phone retains their open requests without selecting the threads
 or marking them read. Codex also sends questions as asynchronous messages
 while continuing to work. The host includes the latest such question's
 preview in the workspace until the next user message in that thread.
-Tap the banner to read the choices and reply in chat. These notifications
-stay inside the app.
+Tap the banner to read the choices and reply in chat.
+
+### Notifications while the app is closed
+
+The app does not listen in the background. A machine tells the phone through the ntfy app
+([Phone notifications](mcp.md#phone-notifications), D-44). The
+[section under the inbox](../mobile/rust/src/phone/ntfy.rs) offers to install it from Google Play
+while no app opens `ntfy://` links (`can_launch_url`, the scheme named in the manifest's
+`queries`). Once one does, it turns each connected machine's notifications on and opens
+`ntfy://<server>/<topic>`, to which the app then subscribes. ntfy documents such links for Android
+only, so an iPhone does not show the section.
+
+The message's link `codecode://thread/<id>` starts the app or brings it back: the inbox shows
+until a machine says it has the thread, which then [opens](../mobile/rust/src/phone/link.rs).
+The first message, sent when the user turns them on, opens the inbox (`codecode://inbox`).
+Android hands the link over through `GpuiDeepLink` and `onNewIntent`, iOS through GPUI's
+`on_open_urls`. On a Galaxy S23, finding the app, turning a machine on and a message of high
+priority worked; messages of the default priority did not arrive within
+minutes. They keep that priority all the same, since a high one vibrates too long.
 
 ### Getting the shared chat running
 
@@ -456,7 +480,7 @@ iOS host                       Android host
    restore watches and fetch authoritative thread state. Discard old session
    events. Preserve the draft in memory. Mark sends with uncertain delivery
    for reconciliation and never replay messages, approvals or run commands
-   automatically. Work continues on the computer. Defer background notifications.
+   automatically. Work continues on the computer.
 
 ### Connection and trust
 

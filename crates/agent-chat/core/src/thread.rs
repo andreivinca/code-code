@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes. A closed thread's agent ends with all it runs, and so does one idle for a day.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes. A closed thread's agent ends with all it runs, and so does one idle for a day. A thread keeps the one whose agent started it, and a turn what its agent reported of its task.
 //! One actor per active thread. It owns the harness session, maps native ids
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
@@ -12,8 +12,8 @@ use loft_protocol::{
     AttachmentRef, CheckoutOrigin, DecisionKind, Delta, DeltaChannel, ErrorBody, ErrorCode, Event,
     ForkKind, HandoffDelivery, HandoffStrategy, HarnessId, IDLE_CLOSE_MS, Item, ItemBody, ItemId,
     ItemStatus, LOCAL_CHOICE, LimitStop, MAPPED_CHECKOUT, PermissionMode, QueuedMessage, REUSE_ORIGINAL,
-    RequestId, RequestKind, RequestStatus, Response, RuntimeRequest, Thread, ThreadStatus,
-    ThreadWorkspace, Turn, TurnId, TurnStatus, WORKTREE_CHOICE, WorkIn,
+    RequestId, RequestKind, RequestStatus, Response, RuntimeRequest, TaskResult, Thread, ThreadId,
+    ThreadParent, ThreadStatus, ThreadWorkspace, Turn, TurnId, TurnStatus, WORKTREE_CHOICE, WorkIn,
 };
 use loft_store::now_ms;
 use std::collections::{HashMap, HashSet};
@@ -132,6 +132,16 @@ pub(crate) enum ThreadCmd {
     },
     Rename {
         title: String,
+        reply: Reply,
+    },
+    /// The thread's agent was started by `parent`'s (`Request::SetThreadParent`).
+    SetParent {
+        parent: ThreadId,
+        reply: Reply,
+    },
+    /// What the agent reports of the running turn's task (`Request::ReportResult`).
+    ReportResult {
+        result: TaskResult,
         reply: Reply,
     },
     SetDraft {
@@ -608,6 +618,12 @@ impl ThreadActor {
                     }
                 }
                 let _ = reply.send(result);
+            }
+            ThreadCmd::SetParent { parent, reply } => {
+                let _ = reply.send(self.set_parent(parent));
+            }
+            ThreadCmd::ReportResult { result, reply } => {
+                let _ = reply.send(self.report_result(result));
             }
             ThreadCmd::Rename { title, reply } => {
                 self.thread.title = title;
@@ -1338,6 +1354,7 @@ impl ThreadActor {
             model: None,
             permission_mode: Some(self.thread.permission_mode),
             harness: Some(self.thread.harness.clone()),
+            result: None,
         };
         let mut next_ord = self.next_item_ordinal()?;
         let handoff_item = if let Some(plan) = planned_handoff {
@@ -2436,6 +2453,7 @@ impl ThreadActor {
                         _ => self.thread.permission_mode,
                     }),
                     harness: Some(self.thread.harness.clone()),
+                    result: None,
                 };
                 let mut thread = self.thread.clone();
                 thread.status = ThreadStatus::Running;
@@ -3285,6 +3303,42 @@ impl ThreadActor {
 }
 
 impl ThreadActor {
+    /// Keep that `parent`'s agent started this thread, which has not started working yet.
+    fn set_parent(&mut self, parent: ThreadId) -> CoreResult<Response> {
+        if self.thread.parent.is_some() || self.thread.is_started() {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "only a new thread can be given the thread that started it",
+            ));
+        }
+        let mut thread = self.thread.clone();
+        thread.parent = Some(ThreadParent {
+            thread_id: parent,
+            turn_id: None,
+            kind: ForkKind::Spawned,
+            detached: false,
+        });
+        self.commit_thread(thread)?;
+        Ok(Response::Ok)
+    }
+
+    /// Keep `result` with the running turn, whose task it is about.
+    fn report_result(&mut self, result: TaskResult) -> CoreResult<Response> {
+        let Some(turn) = self.turn.as_mut() else {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "no turn is running in this thread to report the result of",
+            ));
+        };
+        let mut reported = turn.clone();
+        reported.result = Some(result);
+        self.core.commit(vec![Event::TurnUpdated {
+            turn: reported.clone(),
+        }])?;
+        *turn = reported;
+        Ok(Response::Ok)
+    }
+
     /// Get the thread's workspace ready for `cmd` when it may start the agent: make the
     /// worktree a new worktree thread works in, or check the folder it works in. Asking
     /// the agent about itself never makes a worktree, and a message sent as of where the
@@ -4142,5 +4196,124 @@ mod closing_tests {
         assert!(left_alone(&mut session).await);
         tokio::time::advance(AGENT_IDLE).await;
         assert!(matches!(next(&mut session.commands).await, SessionCommand::Shutdown));
+    }
+}
+
+#[cfg(test)]
+mod spawned_tests {
+    use super::permission_tests::{Codex, next};
+    use super::*;
+    use loft_harness::{Harness as _, SessionEnds};
+    use loft_protocol::{Request, TaskOutcome};
+    use std::time::Duration;
+
+    /// A host whose agents the test plays.
+    struct Agents {
+        core: Arc<Core>,
+        harness: HarnessId,
+        opened: mpsc::UnboundedReceiver<SessionEnds>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Agents {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let mut opts = crate::CoreOptions { chats_dir: dir.path().into(), ..Default::default() };
+            opts.config.titles.generate = false;
+            let (tx, opened) = mpsc::unbounded_channel();
+            let agent = Arc::new(Codex(tx));
+            let harness = agent.id();
+            let core = Core::new(loft_store::Store::open_in_memory().unwrap(), vec![agent], opts);
+            Self { core, harness, opened, _dir: dir }
+        }
+
+        async fn thread(&self) -> ThreadId {
+            let Response::Thread { thread } = self.core.handle(Request::CreateChat { harness: self.harness.clone() }).await.unwrap() else {
+                panic!("no chat");
+            };
+            thread.id
+        }
+
+        async fn spawned_by(&self, parent: &ThreadId) -> ThreadId {
+            let thread_id = self.thread().await;
+            self.core.handle(Request::SetThreadParent { thread_id: thread_id.clone(), parent: parent.clone() }).await.unwrap();
+            thread_id
+        }
+
+        async fn start(&mut self, thread_id: &ThreadId) -> SessionEnds {
+            self.core.handle(Request::SendMessage { thread_id: thread_id.clone(), text: "go".into(), attachments: vec![] }).await.unwrap();
+            let mut session = tokio::time::timeout(Duration::from_secs(5), self.opened.recv()).await.unwrap().unwrap();
+            while !matches!(next(&mut session.commands).await, SessionCommand::StartTurn(_)) {}
+            session.emit(HarnessEvent::TurnStarted);
+            session
+        }
+
+        async fn json(&self, request: Request) -> serde_json::Value {
+            let Response::Json { value } = self.core.handle(request).await.unwrap() else {
+                panic!("no JSON");
+            };
+            value
+        }
+    }
+
+    #[tokio::test]
+    async fn a_thread_lists_those_its_agent_started_and_stopping_it_stops_them() {
+        let mut agents = Agents::new();
+        let lead = agents.thread().await;
+        let child = agents.spawned_by(&lead).await;
+        let grandchild = agents.spawned_by(&child).await;
+        let other = agents.thread().await;
+        let mut working = agents.start(&grandchild).await;
+        let mut apart = agents.start(&other).await;
+
+        let spawned = agents.json(Request::ListSpawnedThreads { thread_id: lead.clone() }).await;
+        assert_eq!(spawned.as_array().unwrap().len(), 1);
+        assert_eq!(spawned[0]["thread_id"], child.as_str());
+        assert_eq!(spawned[0]["spawned"][0]["thread_id"], grandchild.as_str());
+        assert_eq!(spawned[0]["spawned"][0]["status"], "running");
+        let outcome = agents.json(Request::ThreadOutcome { thread_id: child.clone(), from: None }).await;
+        assert_eq!(outcome["spawned_by"], lead.as_str());
+
+        agents.core.handle(Request::Interrupt { thread_id: lead }).await.unwrap();
+        assert!(matches!(next(&mut working.commands).await, SessionCommand::Interrupt));
+        assert!(tokio::time::timeout(Duration::from_millis(200), apart.commands.recv()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_a_new_thread_is_given_the_one_that_started_it() {
+        let mut agents = Agents::new();
+        let lead = agents.thread().await;
+        let started = agents.thread().await;
+        let _session = agents.start(&started).await;
+        let given = |thread_id: &ThreadId, parent: &ThreadId| Request::SetThreadParent { thread_id: thread_id.clone(), parent: parent.clone() };
+        assert_eq!(agents.core.handle(given(&started, &lead)).await.unwrap_err().code, ErrorCode::Conflict);
+        assert_eq!(agents.core.handle(given(&lead, &lead)).await.unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(agents.core.handle(given(&lead, &ThreadId::new())).await.unwrap_err().code, ErrorCode::NotFound);
+        let child = agents.spawned_by(&lead).await;
+        assert_eq!(agents.core.handle(given(&child, &started)).await.unwrap_err().code, ErrorCode::Conflict);
+    }
+
+    #[tokio::test]
+    async fn a_result_belongs_to_the_turn_it_was_reported_in() {
+        let mut agents = Agents::new();
+        let id = agents.thread().await;
+        let report = Request::ReportResult {
+            thread_id: id.clone(),
+            result: TaskResult { outcome: TaskOutcome::Done, summary: "Added the filter".into(), commits: vec!["abc123".into()], checks: vec![], open: vec![] },
+        };
+        assert_eq!(agents.core.handle(report.clone()).await.unwrap_err().code, ErrorCode::Conflict);
+        let mut session = agents.start(&id).await;
+        agents.core.handle(report).await.unwrap();
+        session.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None });
+        let outcome = || agents.json(Request::ThreadOutcome { thread_id: id.clone(), from: None });
+        while outcome().await["status"] != "idle" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(outcome().await["result"]["outcome"], "done");
+        assert_eq!(outcome().await["result"]["commits"][0], "abc123");
+
+        agents.core.handle(Request::SendMessage { thread_id: id.clone(), text: "more".into(), attachments: vec![] }).await.unwrap();
+        while !matches!(next(&mut session.commands).await, SessionCommand::StartTurn(_)) {}
+        assert!(outcome().await["result"].is_null());
     }
 }

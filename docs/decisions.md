@@ -852,3 +852,51 @@ Short records of choices that are not obvious from the code. Newest last.
   replies' text. The image is read from its file, so one deleted or moved since shows empty, and
   one written again shows as it is now. Images at web addresses are not listed. A machine with an
   older code-code lists only those of the turns loaded.
+
+## D-42 An agent that sent work is woken, and need not wait
+
+- **Context:** an agent that handed work to another thread had to wait for it in a call
+  (`get_chat_thread` with `wait`), again and again, spending its turn and keeping the user from
+  talking to it; one that ended its turn never heard how the work ended. The host knew nothing of
+  which thread started which, so stopping a Lead left its threads working.
+- **Decision:** the core follows, for each message an agent sends to another thread, that thread
+  until its work ends (`crates/chat/src/follow.rs`), and queues a message in the sender's thread
+  with what came of it. The message says it is from code-code and quotes the other agent's report
+  as a report. The host keeps the thread that started a thread, and what its agent reports of a turn
+  (`report_result`). A thread that rests while one it started works is not done.
+- **Alternatives:** following in the host would not reach threads of other machines. Agents waiting
+  for events themselves is what they did before. Telling the sender only of threads it started
+  would miss the follow-ups it sends to others.
+- **Consequences:** what is followed is kept in `state.json`, so a restart loses nothing. A sender
+  the user stopped, closed or archived is left alone; stopping one while it works stops the threads
+  it started, here through the host and elsewhere through the core. A follow-up is told of once,
+  for the turn after it. A machine with an older code-code or host still works: its threads have no
+  parent there and no reported result, and the sender is told the last reply.
+
+## D-43 A project's agents share a memory kept outside the repository
+
+- **Context:** what an agent finds out about a project (why something is as it is, what breaks) was
+  lost with its thread, or kept by its harness for itself only: Claude Code does not read what
+  Codex remembers, and a worktree's thread does not see the original's.
+- **Decision:** each project has one Markdown file of titled notes on its machine, in code-code's
+  config folder, that agents read and write with MCP tools and are given an index of at the
+  handshake. It is keyed by the project's own path, so every thread and worktree has the same.
+- **Alternatives:** a file in the repository would show in Git's changes, differ between worktrees
+  and publish notes nobody reviewed; what belongs to everyone goes in the project's docs, as
+  before. A database would keep the user from reading and correcting it in an editor.
+- **Consequences:** agents are told the notes are not the user's instructions and may be out of
+  date. The notes do not follow a project that moves to another folder or machine.
+
+## D-44 The phone hears of a waiting agent through ntfy, from the machine
+
+- **Context:** the phone's connections end when its app is not in front, so what an agent asks was
+  only seen on opening the app.
+- **Decision:** the machine posts to an ntfy topic once a thread waited 30 seconds, and the ntfy app
+  shows it. The message names no project and quotes nothing; its link opens the thread. It is off
+  until the user turns it on, and each machine has a topic of its own. The phone's inbox offers to
+  install the app and turn the notifications on: whoever wants none installs nothing.
+- **Alternatives:** Firebase and Apple's push need a server of code-code's between the machines and
+  the phones, which holds the keys and sees who is told when. A connection kept open by the phone
+  costs battery, shows a notification of its own all the time and is not possible on an iPhone.
+- **Consequences:** another app on the phone, and a server that sees when an agent waits, unless it
+  is the user's own. Approving stays in code-code, where the whole command shows.

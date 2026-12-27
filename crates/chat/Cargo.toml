@@ -23,3 +23,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 code-code-core = { workspace = true, features = ["fixture"] }
+agent-chat-host.workspace = true
+loft-config.workspace = true
+loft-harness.workspace = true
+tempfile.workspace = true

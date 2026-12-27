@@ -27,9 +27,9 @@ use futures::{SinkExt as _, StreamExt as _};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext};
 use loft_config::Paths;
-use loft_harness::{Capabilities, Harness, HarnessEvent, SessionCommand, SessionConfig, SessionHandle};
+use loft_harness::{Capabilities, Harness, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, ToolResult};
 use loft_client::Client;
-use loft_protocol::{ClientKind, DeltaChannel, HarnessId, ItemBody, ItemId, ItemStatus, ThreadId, ThreadWorkspace, TurnStatus, WorkIn};
+use loft_protocol::{ClientKind, DeltaChannel, HarnessId, ItemBody, ItemId, ItemStatus, ThreadId, ThreadWorkspace, ToolKind, TurnStatus, WorkIn};
 use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 
 use super::Shell;
@@ -54,6 +54,10 @@ const BUFFER: usize = 64 * 1024;
 
 /// What the agent answers each message with.
 const ANSWER: &str = "Done.";
+
+/// What starts a message that has the agent say it started the thread the rest names, and
+/// go on working.
+const START_THREAD: &str = "Say you started ";
 
 /// The host's settings. Titles and suggested messages are written by the agent's own
 /// program, which would run on the account of whoever runs the tests.
@@ -87,8 +91,15 @@ impl Harness for Agent {
                     SessionCommand::Interrupt => {
                         ends.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Interrupted, usage: None, error: None });
                     }
-                    SessionCommand::StartTurn(_) => {
+                    SessionCommand::StartTurn(input) => {
                         turn += 1;
+                        if let Some(started) = input.text.strip_prefix(START_THREAD) {
+                            let id = format!("{turn}-start");
+                            ends.emit(HarnessEvent::ItemStarted { native_id: id.clone(), body: starting_call(), parent: None });
+                            let result = ToolResult { output: serde_json::json!({ "thread_id": started }).to_string(), ..ToolResult::default() };
+                            ends.emit(HarnessEvent::ItemCompleted { native_id: id, body: None, tool_result: Some(result), status: ItemStatus::Completed });
+                            continue;
+                        }
                         let id = format!("{turn}-answer");
                         ends.emit(HarnessEvent::ItemStarted { native_id: id.clone(), body: ItemBody::AssistantMessage { text: String::new() }, parent: None });
                         ends.emit(HarnessEvent::ItemDelta { native_id: id.clone(), channel: DeltaChannel::Text, text: ANSWER.to_owned() });
@@ -104,6 +115,19 @@ impl Harness for Agent {
             ends.emit(HarnessEvent::Exited { code: Some(0), stderr_tail: String::new() });
         });
         Ok(handle)
+    }
+}
+
+/// The agent's call of code-code's tool that starts a thread.
+fn starting_call() -> ItemBody {
+    ItemBody::ToolCall {
+        tool: "mcp__code-code__send_chat_message".to_owned(),
+        tool_kind: ToolKind::Mcp,
+        title: "send_chat_message".to_owned(),
+        input: serde_json::json!({ "project": "notes", "new_thread": true, "text": "Tidy the notes" }),
+        output: None,
+        is_error: false,
+        images: Vec::new(),
     }
 }
 

@@ -18,8 +18,11 @@ mod close;
 mod close_thread;
 mod dependencies;
 mod entries;
+mod following;
 mod forms;
 mod machines;
+mod memory;
+mod phone_notifications;
 mod project_paths;
 mod projects_view;
 mod selection;
@@ -35,11 +38,12 @@ use std::rc::Rc;
 
 use anyhow::Context as _;
 
-pub use activity::{Activity, Happening, What};
+pub use activity::{Activity, HappenedThread, Happening, What};
 pub use checkouts::{checkout_root, checkout_switched, switch_checkout_branch};
 pub use clients::ConnectedClient;
 pub use close::{CloseDecision, CloseReview, DirtyDocument, ProjectReview, saved_all};
 pub use entries::{MachineEntry, ProjectEntry, ProjectRef};
+pub use following::Attended;
 pub use projects_view::ProjectsView;
 pub use selection::ChatSelection;
 pub use thread_workspaces::{BindingState, RemoteDestination, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
@@ -57,6 +61,7 @@ use crate::runtime::{LocalFuture, Model, WeakModel};
 use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable};
 use crate::workspace::{Focus, Session, Workspace};
 use attached::AttachedCore;
+use following::Following;
 use machines::{follow_machine, restore_machine, restore_remote};
 use selection::Selection;
 
@@ -92,6 +97,8 @@ pub struct Ide {
     frontend: FrontendId,
     /// What happened in the projects, for agents that wait for it.
     activity: Model<Activity>,
+    /// Which threads agents follow, besides what the state keeps of it.
+    following: Following,
     /// What of the last session could not be brought back, told to the user by
     /// [`Ide::restore`]: nobody listens yet when the engine is made.
     not_restored: Vec<NotRestored>,
@@ -233,6 +240,7 @@ impl Ide {
             tools_checked: Vec::new(),
             frontend: FrontendId::next(),
             activity: activity.clone(),
+            following: Following::default(),
             not_restored,
             core,
             clients: Vec::new(),

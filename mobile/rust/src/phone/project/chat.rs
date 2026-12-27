@@ -88,7 +88,7 @@ impl ProjectScreen {
             store.set_thread_closer(Rc::new(closer));
         });
         if let Some(project) = &self.project {
-            store.update(cx, |store, cx| store.set_host_actions(HostActions { pages: true, ..HostActions::default() }, cx));
+            store.update(cx, |store, cx| store.set_host_actions(HostActions { pages: true, open_thread: false, ..HostActions::default() }, cx));
             let branches = ProjectBranches::new(self.machine.downgrade(), project.path.clone());
             store.update(cx, |store, _| store.set_thread_branches(Rc::new(branches)));
             propose_new_threads(&self.machine, project, &store, cx);

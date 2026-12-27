@@ -94,6 +94,10 @@ pub enum WorkspaceEvent {
     OpenProject(PathBuf),
     /// Close this workspace's project.
     CloseProject,
+    /// Show the notes the agents of this workspace's project share.
+    OpenProjectMemory,
+    /// Show the settings of the notifications the user's phone gets from this machine.
+    OpenPhoneNotifications,
     /// Start the flow that adds a machine of remote plugin `kind`.
     StartRemoteFlow(&'static str),
     /// Lay out the changed files in the window's Changes panels this way.

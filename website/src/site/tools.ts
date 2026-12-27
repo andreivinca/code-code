@@ -16,7 +16,7 @@ export const tools: Groups = {
     create_project: "Add the project a form describes.",
     edit_project: "Change the settings of a project added from a form.",
     wait_for_events:
-      "Wait for builds, apps, the debugger, saves, branch switches and changes in the live errors instead of polling.",
+      "Wait for builds, apps, the debugger, chat threads, saves, branch switches and changes in the live errors instead of polling.",
     get_editor_context:
       "Read the user’s file, caret and selection, the unsaved files and the build and debugger state.",
   },
@@ -117,10 +117,12 @@ export const tools: Groups = {
     list_thread_workspaces:
       "List where a new thread can work: the project’s own files or a worktree of its own.",
     send_chat_message:
-      "Send a coding agent a message, in the latest thread, a given one or a new one.",
+      "Send a coding agent a message, in the latest thread, a given one or a new one, and be woken when it is done.",
     get_chat_thread:
       "Read how a thread stands, its latest reply and its transcript, waiting until the agent is done if asked.",
-    stop_chat: "Stop what a thread’s agent is doing.",
+    report_result:
+      "Say what came of a task: outcome, summary, commits, checks and what is left open.",
+    stop_chat: "Stop what a thread’s agent, and the threads it started, are doing.",
     close_chat_thread:
       "Close a thread with its agent and what runs in its own worktree, saying what still runs first.",
     set_chat_thread:
@@ -133,6 +135,13 @@ export const tools: Groups = {
     get_chat_agent_info:
       "Read the agent’s own report of its context, its usage or its status.",
     get_agent_instructions: "Read the user’s suggestions for agents.",
+    get_project_memory: "Read the notes the agents of a project share.",
+    save_project_memory: "Keep a note for the project’s other agents.",
+    delete_project_memory: "Forget a note of the project’s memory.",
+    get_phone_notifications:
+      "Say whether and where the user’s phone hears of waiting agents.",
+    set_phone_notifications:
+      "Turn on or off that the user’s phone hears when an agent waits.",
     publish_artifact:
       "Show the user a web page the agent made, reloaded with each new version.",
     list_artifacts: "List the pages a thread’s agent published.",
@@ -204,5 +213,6 @@ export const tools: Groups = {
     open_in_browser: "Show an HTML file in this computer’s browser.",
     open_agent_instructions:
       "Show the file with the user’s suggestions for agents in a tab.",
+    open_project_memory: "Show the notes a project’s agents share in a tab.",
   },
 };

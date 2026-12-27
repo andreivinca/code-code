@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` and `markdown` modules, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), `SetThreadWorkspace` may move a thread to a worktree made before (`path`), and requests checked against where a thread works (`ChooseThreadWorkspace`, `SendMessageAt`), and closing a thread may stop what it runs (`SetThreadActive::stop`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` and `markdown` modules, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), `SetThreadWorkspace` may move a thread to a worktree made before (`path`), and requests checked against where a thread works (`ChooseThreadWorkspace`, `SendMessageAt`), and closing a thread may stop what it runs (`SetThreadActive::stop`), and requests that say who started a thread (`SetThreadParent`, `ListSpawnedThreads`) and what its agent reports of its task (`ReportResult`).
 //! Wire types shared by `agentloftd` and its clients (PLAN §1.6).
 //!
 //! Everything here is plain serde data: no I/O, no async, no GPUI. Frames are
@@ -11,6 +11,7 @@ pub mod ids;
 pub mod markdown;
 pub mod model;
 pub mod pages;
+pub mod task_result;
 pub mod thread_ref;
 pub mod voice;
 pub mod work;
@@ -22,6 +23,7 @@ pub use ids::*;
 pub use markdown::*;
 pub use model::*;
 pub use pages::*;
+pub use task_result::*;
 pub use voice::*;
 pub use work::*;
 pub use workbench::*;
@@ -528,6 +530,23 @@ pub enum Request {
         /// With `Close`: the person agreed to stop what still runs of the thread.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stop: bool,
+    },
+    /// Say that `parent`'s agent started the thread, which has no message yet and no
+    /// other parent. Refused when the host does not have `parent`.
+    SetThreadParent {
+        thread_id: ThreadId,
+        parent: ThreadId,
+    },
+    /// The threads the thread's agent started, with those theirs started. Answers
+    /// `Response::Json`.
+    ListSpawnedThreads {
+        thread_id: ThreadId,
+    },
+    /// What the thread's agent reports of the task of its running turn, in place of what
+    /// it reported in that turn before.
+    ReportResult {
+        thread_id: ThreadId,
+        result: TaskResult,
     },
     RenameThread {
         thread_id: ThreadId,

@@ -214,7 +214,7 @@ fn a_machine_reached_in_two_ways_tells_its_request_once(cx: &mut TestAppContext)
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));
     }
-    let told_by = |cx: &mut TestAppContext| fixture.phone.read_with(cx, |phone, _| phone.notices.iter().map(|notice| notice.place.machine().to_owned()).collect::<Vec<_>>());
+    let told_by = |cx: &mut TestAppContext| fixture.phone.read_with(cx, |phone, cx| phone.requests.read(cx).open().map(|waiting| waiting.place.machine().to_owned()).collect::<Vec<_>>());
     assert_eq!(told_by(cx), [fixture.profile.id.as_str()]);
 
     fixture.ask(Ask::Project { machine: through.clone(), project: fixture.the_project_named(PROJECT) }, cx);
@@ -240,7 +240,7 @@ fn notification_queue_holds_the_requests_of_two_machines(cx: &mut TestAppContext
     let (behind, second) = connect_behind(&fixture, cx);
     let second_approval = approval_on(&behind);
     let deadline = Instant::now() + PATIENCE;
-    while fixture.phone.read_with(cx, |phone, _| phone.notices.len()) != 2 {
+    while fixture.phone.read_with(cx, |phone, cx| phone.requests.read(cx).open().count()) != 2 {
         assert!(Instant::now() < deadline, "missing second notification");
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));

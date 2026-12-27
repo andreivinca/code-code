@@ -100,6 +100,10 @@ Changed so that the app carries only what it uses:
 - `Cargo.toml`: the crate is built as a Rust library only, not also as a
   `cdylib` and a `staticlib`: the APK carried a second, unused native library.
 
+- `src/packages/deeplink/java/dev/gpui/mobile/GpuiDeepLink.java`: an app started
+  again from the recent apps has no initial link. Android hands it the intent it
+  was first started with, whose link it opened then.
+
 Changed so that clippy passes in code-code's workspace, which the crate joins
 as a path dependency:
 

@@ -10,6 +10,8 @@ public class GpuiDeepLink {
         if (activity == null) return null;
         Intent intent = activity.getIntent();
         if (intent == null) return null;
+        // Started again from the recent apps: the link was opened before.
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null;
         String action = intent.getAction();
         Uri data = intent.getData();
         if (data != null && (Intent.ACTION_VIEW.equals(action) || Intent.ACTION_MAIN.equals(action))) {

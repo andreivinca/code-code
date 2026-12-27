@@ -87,6 +87,25 @@ impl Fleet {
         }
     }
 
+    /// Every machine the phone knows by now, connected to or not, by id and name: those
+    /// added on it, each followed by those it says it added.
+    pub fn known(&self, cx: &App) -> Vec<(String, String)> {
+        let mut known = Vec::new();
+        for profile in self.profiles.machines() {
+            self.add_known(profile.id.clone(), profile.name.clone(), &mut known, cx);
+        }
+        known
+    }
+
+    /// Add machine `id`, named `name`, to `known`, then those it says it added.
+    fn add_known(&self, id: String, name: String, known: &mut Vec<(String, String)>, cx: &App) {
+        let connection = self.connected(&id).map(|machine| machine.read(cx).connection());
+        known.push((id.clone(), name));
+        for added in connection.iter().flat_map(|connection| connection.machines()) {
+            self.add_known(joined(&id, added), added.clone(), known, cx);
+        }
+    }
+
     /// Connect to every machine added on the phone, as the list of them shows them all.
     pub fn connect_all(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.profiles.machines().iter().map(|profile| profile.id.clone()).collect();

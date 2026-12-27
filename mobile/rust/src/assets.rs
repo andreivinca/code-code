@@ -10,7 +10,7 @@ use code_code_core::plugin::icons::{self, KindLook};
 use gpui_kit::assets::icon_assets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(PhoneIcons, [Image, ListOrdered, ListPlus, Share2, SquareFunction, Workflow]);
+icon_assets!(PhoneIcons, [Bell, Image, ListOrdered, ListPlus, Share2, SquareFunction, Workflow]);
 
 /// How the kinds of project are drawn, as the machines connected said: the phone has
 /// none of the plugins.
@@ -80,7 +80,7 @@ mod tests {
             }
         }
         for icon in [
-            IconName::FolderTree, IconName::Search, IconName::GitCompare, IconName::Play, IconName::MessageSquare, IconName::Crown, IconName::Monitor,
+            IconName::FolderTree, IconName::Search, IconName::GitCompare, IconName::Play, IconName::MessageSquare, IconName::Crown, IconName::Monitor, IconName::Bell,
             IconName::Code, IconName::Eye, IconName::ExternalLink, IconName::ZoomIn, IconName::ZoomOut,
             IconName::Image, IconName::Copy, IconName::Download, IconName::Share2,
             IconName::Database, IconName::Folder, IconName::Table, IconName::Workflow, IconName::SquareFunction, IconName::Columns3,

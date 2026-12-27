@@ -1534,16 +1534,20 @@ name = "code-code-chat"
 version = "0.0.36"
 dependencies = [
  "agent-chat-connect",
+ "agent-chat-host",
  "agent-chat-model",
  "anyhow",
  "bytes",
  "code-code-core",
  "futures",
  "loft-client",
+ "loft-config",
+ "loft-harness",
  "loft-protocol",
  "serde",
  "serde_json",
  "smol",
+ "tempfile",
  "tokio",
  "tokio-util",
  "uuid",
@@ -1572,6 +1576,7 @@ dependencies = [
  "smol",
  "tempfile",
  "url",
+ "uuid",
  "windows-sys 0.61.2",
  "zip",
 ]

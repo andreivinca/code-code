@@ -47,7 +47,7 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.directories += "build/jniLibs"
-            java.directories += listOf("android/java", "packages/clipboard/java").map { File(gpuiMobile, it).path }
+            java.directories += listOf("android/java", "packages/clipboard/java", "packages/deeplink/java").map { File(gpuiMobile, it).path }
         }
     }
 }

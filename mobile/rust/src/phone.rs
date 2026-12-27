@@ -15,12 +15,16 @@ mod file;
 mod form_fields;
 mod home;
 mod image;
+mod inbox;
+mod link;
 mod machine;
 mod machine_form;
 mod navigation;
 mod notifications;
+mod ntfy;
 mod project;
 mod project_picker;
+mod requests;
 mod subagent;
 mod terminal;
 mod thread_form;
@@ -36,10 +40,13 @@ use agent_chat_ui::windows;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{Theme, ThemeMode, WindowExt as _};
 use gpui_kit::{App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeystrokeEvent, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div};
+use loft_protocol::ThreadId;
 
 use self::agents::AgentWatch;
 use self::colors::Palette;
 use self::navigation::{Ask, PhoneScreen, Screen};
+use self::requests::Requests;
+pub use self::ntfy::CanOpen;
 use crate::chats::Chats;
 use crate::fleet::Fleet;
 use crate::fonts;
@@ -79,8 +86,11 @@ pub struct Phone {
     /// How the threads stand on the machines online, for the drawer and the notices.
     agents: Entity<AgentWatch>,
     drawer: drawer::Drawer,
-    notices: Vec<notifications::Notice>,
+    /// What waits for the user on them, for the banner and the inbox.
+    requests: Entity<Requests>,
     notice_timer: Option<(gpui_kit::SharedString, Task<()>)>,
+    /// The thread a link is to open, until its machine says it has it.
+    linked: Option<ThreadId>,
     /// The screens, the one shown last.
     screens: Vec<Screen>,
     /// The chats left for a thread of another chat, kept with the drafts in them.
@@ -150,17 +160,20 @@ impl Phone {
             });
         })));
         let agents = cx.new(|cx| AgentWatch::new(fleet.clone(), cx));
-        cx.observe(&agents, |phone, _, cx| {
-            phone.refresh_notices(cx);
+        cx.observe_in(&agents, window, |phone, _, window, cx| {
             phone.refresh_thread_switch(cx);
+            phone.open_linked(window, cx);
         }).detach();
-        let home = cx.new(|cx| home::HomeScreen::new(fleet.clone(), agents.clone(), None, cx));
+        let requests = cx.new(|cx| Requests::new(fleet.clone(), agents.clone(), cx));
+        cx.observe(&requests, |_, _, cx| cx.notify()).detach();
+        let home = cx.new(|cx| home::HomeScreen::new(fleet.clone(), agents.clone(), requests.clone(), None, cx));
         let mut phone = Self {
             fleet,
             agents,
             drawer: drawer::Drawer::default(),
-            notices: Vec::new(),
+            requests,
             notice_timer: None,
+            linked: None,
             screens: Vec::new(),
             left: Vec::new(),
             active: window.is_window_active(),

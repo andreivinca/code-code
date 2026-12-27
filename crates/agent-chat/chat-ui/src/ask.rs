@@ -1,10 +1,11 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/ask.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/ask.rs, and changed: on a phone the system's Back leaves a question open.
 //! What an agent asks of the user beyond allow/deny: questions to answer
 //! (Claude's `AskUserQuestion`, Codex's `requestUserInput`, ACP's
 //! `elicitation/create`) and a plan to approve (Claude's `ExitPlanMode`). The
 //! open request shows as a form above the composer; once answered, the timeline
 //! keeps a record of it.
 
+use crate::layout::Layout;
 use crate::store::{AppStore, ThreadState};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
@@ -257,7 +258,8 @@ impl AskForm {
         cx.notify();
     }
 
-    /// Keys while the form itself has focus (not one of its fields).
+    /// Keys while the form itself has focus (not one of its fields). On a phone Escape is
+    /// the system's Back, which leaves the chat and answers nothing.
     fn on_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.request.kind != RequestKind::Question || self.questions.is_empty() {
             return false;
@@ -267,7 +269,7 @@ impl AskForm {
             "enter" => self.next_or_submit(window, cx),
             "left" if ix > 0 => self.current = ix - 1,
             "right" if ix + 1 < self.questions.len() => self.current = ix + 1,
-            "escape" => self.decide(DecisionKind::Deny, cx),
+            "escape" if !Layout::of(cx).is_phone() => self.decide(DecisionKind::Deny, cx),
             k => {
                 let Some(n) = k.parse::<usize>().ok().filter(|n| *n >= 1) else {
                     return false;

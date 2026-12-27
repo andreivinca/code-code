@@ -136,6 +136,15 @@ impl Route {
         let resolved = Ide::resolve_workspace(ide, request).await?;
         Ok(Route::Here(Target::Workspace(Place { resolved, files, editor: None })))
     }
+
+    /// The machine a call runs on, as this one names it; `None` for this one.
+    pub(super) fn machine(&self) -> Option<String> {
+        match self {
+            Route::Machine { machine, .. } => Some(machine.name()),
+            Route::Remote { workspace, .. } => Some(workspace.location()),
+            Route::Global | Route::Here(_) => None,
+        }
+    }
 }
 
 impl Target {

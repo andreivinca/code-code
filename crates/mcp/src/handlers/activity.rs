@@ -1,6 +1,7 @@
 //! What happens in the projects, for agents that wait for it, and what the user
 //! has in front of them.
 
+use code_code_chat::follow;
 use code_code_core::Ide;
 use code_code_core::runtime::Model;
 use serde_json::{Value, json};
@@ -24,6 +25,10 @@ pub(super) async fn wait_for_events(ide: &Model<Ide>, target: &Target, args: &To
         Some(events) => serde_json::from_value::<Vec<String>>(events.clone())
             .map_err(|_| anyhow::anyhow!("`events` must be an array of event names"))?,
     };
+    if wanted.iter().any(|name| is_of_threads(name)) {
+        follow::watch(ide, None);
+    }
+    let owner = target.owner().map(|owner| owner.path.clone());
     let since = args.number("since").unwrap_or_else(|| activity.read().next_seq());
     let matching = || -> Vec<Value> {
         activity
@@ -34,7 +39,15 @@ pub(super) async fn wait_for_events(ide: &Model<Ide>, target: &Target, args: &To
                 (Some(workspace), Some(watched)) => workspace == watched,
                 (Some(_), None) => false,
             })
-            .filter(|happening| wanted.is_empty() || wanted.iter().any(|name| name == reports::happening_name(&happening.what)))
+            .filter(|happening| {
+                let name = reports::happening_name(&happening.what);
+                let named = wanted.iter().any(|wanted| wanted == name);
+                if is_of_threads(name) {
+                    named && (owner.is_none() || happening.project == owner)
+                } else {
+                    named || wanted.is_empty()
+                }
+            })
             .map(reports::happening_json)
             .collect()
     };
@@ -47,6 +60,11 @@ pub(super) async fn wait_for_events(ide: &Model<Ide>, target: &Target, args: &To
     .await;
     let activity = activity.read();
     Ok(json!({ "events": events, "next": activity.next_seq(), "missed_some": since < activity.oldest_seq(), "closed": closed() }))
+}
+
+/// Whether `name` is a happening of the chat's threads.
+fn is_of_threads(name: &str) -> bool {
+    reports::THREAD_HAPPENINGS.contains(&name)
 }
 
 pub(super) fn get_editor_context(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Value> {

@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed for the embedded chat. Per-thread state and rows separated from the host connection.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed for the embedded chat. Per-thread state and rows separated from the host connection; a thread started with code-code's `send_chat_message` shows as one started with `spawn_thread`.
 //! One conversation's model, timeline rows, scroll position and rendered documents.
 
 use agent_chat_model::turns;
@@ -1710,12 +1710,20 @@ pub(crate) fn is_spawn_thread(tool: &str, title: &str) -> bool {
     agentloft_mcp_op(tool, title) == Some("spawn_thread")
 }
 
+/// Whether a tool call starts another thread: Agentloft's `spawn_thread`, or
+/// code-code's `send_chat_message` for a new thread.
+pub(crate) fn starts_thread(tool: &str, title: &str, input: &serde_json::Value) -> bool {
+    is_spawn_thread(tool, title)
+        || (loft_protocol::code_code_op(tool, title) == Some("send_chat_message")
+            && input.get("new_thread").and_then(serde_json::Value::as_bool) == Some(true))
+}
+
 /// A subagent (Task/Agent call) or a thread the agent started
-/// (`spawn_thread`): shown as an agent card.
+/// ([`starts_thread`]): shown as an agent card.
 pub(crate) fn is_agent(item: &loft_protocol::Item) -> bool {
-    matches!(&item.body, ItemBody::ToolCall { tool_kind, tool, title, .. }
+    matches!(&item.body, ItemBody::ToolCall { tool_kind, tool, title, input, .. }
         if *tool_kind == loft_protocol::ToolKind::Subagent
-            || is_spawn_thread(tool, title))
+            || starts_thread(tool, title, input))
 }
 
 /// The thread id in a `spawn_thread` result (its JSON, or the text around it).

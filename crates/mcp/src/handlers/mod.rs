@@ -10,8 +10,11 @@ mod diagnostics;
 mod editing;
 mod explorer;
 mod files;
+mod following;
 mod git;
 mod instructions;
+mod memory;
+mod phone;
 mod projects;
 mod refactoring;
 mod remote_calls;
@@ -55,7 +58,7 @@ pub(crate) async fn run(ide: Model<Ide>, threads: Rc<Threads>, call: Box<ToolCal
 
 /// The answer to a call of `tool` with `args` from `origin`: on the workspace its thread
 /// works in, when its chat bound it to one; failing when the chat's host cannot say
-/// where that is.
+/// where that is. The agent of a thread follows the threads it sends work to ([`following`]).
 async fn answer(ide: &Model<Ide>, threads: &Threads, tool: ToolId, args: ToolArgs, origin: &Origin) -> anyhow::Result<Value> {
     let record = threads.of(origin).await?;
     if tool == ToolId::Server(Tool::GetAgentInstructions) {
@@ -64,12 +67,18 @@ async fn answer(ide: &Model<Ide>, threads: &Threads, tool: ToolId, args: ToolArg
     }
     let args = with_callers_thread(&tool, args, origin);
     let args = with_leads_permissions(&tool, args, Role::of(record.as_ref()));
+    let args = following::with_starter(&tool, args, origin);
+    let sender = record.as_ref().and_then(|record| record.spawned_by.clone());
     let asker = {
         let ide = ide.read();
         let home = origin.project(&ide, record.as_ref()).map(|ix| ide.projects()[ix].reference());
         Asker::of(record.and_then(|record| record.binding), home)
     };
-    call_tool(ide, tool, &args, asker, None).await
+    let route = Route::of(ide, &tool, &args, asker).await?;
+    let following = following::Following::of(ide, &tool, &args, origin, sender.as_deref(), route.machine())?;
+    let mut result = run_on(ide, tool, &args, route, None).await?;
+    following.after(ide, &mut result);
+    Ok(result)
 }
 
 /// `args` of a call of `tool` with `thread` the caller's, when the tool defaults to it
@@ -95,7 +104,14 @@ fn with_leads_permissions(tool: &ToolId, args: ToolArgs, role: Role) -> ToolArgs
 /// Run a call of `tool` with `args` for `asker` where it goes ([`Route::of`]). What it shows,
 /// it shows to `frontend`, the caller's own, else in the window attached that was used last.
 async fn call_tool(ide: &Model<Ide>, tool: ToolId, args: &ToolArgs, asker: Asker, frontend: Option<FrontendId>) -> anyhow::Result<Value> {
-    let target = match Route::of(ide, &tool, args, asker).await? {
+    let route = Route::of(ide, &tool, args, asker).await?;
+    run_on(ide, tool, args, route, frontend).await
+}
+
+/// Run a call of `tool` with `args` on `route`, showing what it shows to `frontend` as
+/// [`call_tool`] says.
+async fn run_on(ide: &Model<Ide>, tool: ToolId, args: &ToolArgs, route: Route, frontend: Option<FrontendId>) -> anyhow::Result<Value> {
+    let target = match route {
         Route::Machine { machine, args } => return machine.call_tool(tool.name().to_string(), args).await,
         Route::Remote { workspace, args } => {
             if tool == ToolId::Server(Tool::OpenFile) {
@@ -130,7 +146,7 @@ async fn call_tool(ide: &Model<Ide>, tool: ToolId, args: &ToolArgs, asker: Asker
 /// Whether a call of `tool` with `args` is to show the user something in its project.
 fn shows_project(tool: &ToolId, args: &ToolArgs) -> anyhow::Result<bool> {
     match tool {
-        ToolId::Server(Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer | Tool::SelectTerminal) => Ok(true),
+        ToolId::Server(Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer | Tool::SelectTerminal | Tool::OpenProjectMemory) => Ok(true),
         ToolId::Server(Tool::OpenTerminal) => args.boolean("select", true),
         _ => Ok(false),
     }
@@ -221,10 +237,17 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::GetEditorContext => activity::get_editor_context(ide, here()?),
         Tool::GetAgentInstructions => instructions::get_agent_instructions(&Calling::external()),
         Tool::OpenAgentInstructions => instructions::open_agent_instructions(ide),
+        Tool::GetProjectMemory => memory::get_project_memory(here()?),
+        Tool::SaveProjectMemory => memory::save_project_memory(here()?, args),
+        Tool::DeleteProjectMemory => memory::delete_project_memory(here()?, args),
+        Tool::OpenProjectMemory => memory::open_project_memory(here()?),
+        Tool::GetPhoneNotifications => phone::get_phone_notifications(ide),
+        Tool::SetPhoneNotifications => phone::set_phone_notifications(ide, args).await,
         Tool::ListChatThreads => chat::list_chat_threads(ide, here()?).await,
         Tool::ListThreadWorkspaces => chat::list_thread_workspaces(ide, here()?).await,
         Tool::SendChatMessage => chat::send_chat_message(ide, here()?, args).await,
         Tool::GetChatThread => chat::get_chat_thread(ide, here()?, args).await,
+        Tool::ReportResult => chat::report_result(args).await,
         Tool::StopChat => chat::stop_chat(ide, here()?, args).await,
         Tool::CloseChatThread => chat::close_chat_thread(ide, here()?, args).await,
         Tool::SetChatThread => chat::set_chat_thread(ide, here()?, args).await,

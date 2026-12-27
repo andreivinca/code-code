@@ -1283,6 +1283,24 @@ impl Core {
                 self.thread_call(&thread_id, |reply| ThreadCmd::SetActive { activity, stop, reply })
                     .await
             }
+            Request::SetThreadParent { thread_id, parent } => {
+                let known = self.with_store(|s| s.thread(&parent))?.is_some();
+                if !known || parent == thread_id {
+                    return Err(ErrorBody::new(
+                        ErrorCode::NotFound,
+                        "the thread that started it is not on this machine",
+                    ));
+                }
+                self.thread_call(&thread_id, |reply| ThreadCmd::SetParent { parent, reply })
+                    .await
+            }
+            Request::ListSpawnedThreads { thread_id } => Ok(Response::Json {
+                value: self.spawned_threads(&thread_id)?,
+            }),
+            Request::ReportResult { thread_id, result } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::ReportResult { result, reply })
+                    .await
+            }
             Request::RenameThread { thread_id, title } => {
                 let title = title.trim().to_owned();
                 if title.is_empty() {

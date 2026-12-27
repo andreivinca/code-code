@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`); where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`); a turn keeps what its agent reported of its task (`Turn::result`); where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`).
 //! Domain model shared over the wire (PLAN §1.4).
 
 use crate::ids::*;
@@ -973,6 +973,9 @@ pub struct Turn {
     /// to the thread's harness).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<HarnessId>,
+    /// What the agent reported of its task (`Request::ReportResult`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<crate::TaskResult>,
 }
 
 /// Tokens in the agent's context, and the most it holds when it says.

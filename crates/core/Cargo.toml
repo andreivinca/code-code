@@ -21,6 +21,7 @@ regex = "1"
 url = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
+uuid.workspace = true
 
 # Tells which shells of the terminals run a command.
 [target.'cfg(windows)'.dependencies]

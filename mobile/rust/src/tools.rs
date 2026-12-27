@@ -428,6 +428,25 @@ struct ArtifactPage {
     html: String,
 }
 
+/// Whether and where a machine tells the phone that an agent waits, as
+/// `get_phone_notifications` gives it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct PhoneNotifications {
+    pub enabled: bool,
+    /// The ntfy topic's address.
+    pub address: String,
+}
+
+/// How the machine tells the phone that an agent waits.
+pub async fn phone_notifications(session: Session) -> Result<PhoneNotifications> {
+    Ok(serde_json::from_value(session.call(calls::tool("get_phone_notifications", json!({}))).await?)?)
+}
+
+/// Have the machine tell the phone from now on.
+pub async fn turn_on_phone_notifications(session: Session) -> Result<PhoneNotifications> {
+    Ok(serde_json::from_value(session.call(calls::tool("set_phone_notifications", json!({ "enabled": true }))).await?)?)
+}
+
 /// How a person's new thread of the chat of the project at `project` is made,
 /// as the project's plugin there proposes it; refused, saying why, when it
 /// can't be made now.

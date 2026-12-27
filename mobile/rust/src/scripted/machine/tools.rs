@@ -203,6 +203,10 @@ impl ScriptedMachine {
                 state.shells.retain(|shell| shell.id != id);
                 Ok(json!({ "closed": { "id": id } }))
             }
+            "get_phone_notifications" | "set_phone_notifications" => {
+                state.tells_phone = args["enabled"].as_bool().unwrap_or(state.tells_phone);
+                Ok(json!({ "enabled": state.tells_phone, "address": "https://ntfy.sh/scripted" }))
+            }
             _ => match state.server.tool(name, args) {
                 Some(answer) => answer,
                 None => Err(anyhow!("No tool {name} here")),

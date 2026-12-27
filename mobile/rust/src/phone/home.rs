@@ -3,7 +3,7 @@
 //! open a project there), its projects under it while expanded, each with the
 //! dots of its chat's threads, then the machines that machine added, as bands
 //! of their own; and in the header the dots of the active threads of them all, which
-//! open their drawer, and the + to add a machine. A long press on the band
+//! open their drawer, the bell with what waits for the user, and the + to add a machine. A long press on the band
 //! of a machine added on the phone edits or removes it. The same list of one machine
 //! alone, under its name and a way back, is what is below its Lead.
 
@@ -31,6 +31,7 @@ use loft_protocol::ThreadId;
 use super::agents::AgentWatch;
 use super::colors::Palette;
 use super::project::CHAT_REM_SIZE;
+use super::requests::Requests;
 use super::{Ask, PhoneScreen, ui};
 use crate::chats::ChatKey;
 use crate::fleet::Fleet;
@@ -96,6 +97,8 @@ pub(super) struct HomeScreen {
     visible: bool,
     /// How the threads stand on the machines connected, for the projects' dots.
     agents: Entity<AgentWatch>,
+    /// What waits for the user on the machines connected, for the bell to count.
+    requests: Entity<Requests>,
     /// How the active threads of all the machines stand, in the drawer's order.
     dots: Vec<DotState>,
     /// Whether machines have yet to say which threads they have, besides those that stay away.
@@ -149,14 +152,15 @@ impl PhoneScreen for HomeScreen {
 
 impl HomeScreen {
     /// The list of the machine `root` alone, or of all the machines of `fleet`.
-    pub(super) fn new(fleet: Entity<Fleet>, agents: Entity<AgentWatch>, root: Option<Entity<Machine>>, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(fleet: Entity<Fleet>, agents: Entity<AgentWatch>, requests: Entity<Requests>, root: Option<Entity<Machine>>, cx: &mut Context<Self>) -> Self {
         cx.observe(&fleet, |home, _, cx| {
             home.show_question(cx);
             cx.notify();
         })
         .detach();
         cx.observe(&agents, |_, _, cx| cx.notify()).detach();
-        Self { fleet, root, collapsed: HashSet::new(), error: None, connecting: None, visible: false, agents, dots: Vec::new(), dots_loading: false, scroll: ScrollHandle::new() }
+        cx.observe(&requests, |_, _, cx| cx.notify()).detach();
+        Self { fleet, root, collapsed: HashSet::new(), error: None, connecting: None, visible: false, agents, requests, dots: Vec::new(), dots_loading: false, scroll: ScrollHandle::new() }
     }
 
     /// Whether it lists `machine` alone.
@@ -299,6 +303,17 @@ impl HomeScreen {
             cx.emit(Ask::Browse(machine.clone()));
         }));
         open.into_any_element()
+    }
+
+    /// The bell that opens the list of what waits for the user, with how much that is.
+    fn inbox_button(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let count = self.requests.read(cx).open().count();
+        let bell = Icon::new(IconName::Bell).with_size(ui::ICON_SIZE);
+        let (bell, label) = match ui::count_badge("inbox-badge", count) {
+            Some(badge) => (badge.anchor(bell.text_color(p.foreground)).into_any_element(), format!("{count} waiting for you")),
+            None => (bell.text_color(p.muted_foreground).into_any_element(), "Nothing waits for you".to_owned()),
+        };
+        ui::drawn_action("inbox-button", bell, label, p, cx.listener(|_, _, _, cx| cx.emit(Ask::Inbox))).into_any_element()
     }
 
     /// The dots of the active threads of all the machines, which open their drawer; `None`
@@ -493,13 +508,13 @@ impl Render for HomeScreen {
             Some(root) => {
                 let machine = Listed::of(root.read(cx), self.fleet.read(cx), cx);
                 let open = machine.is_online().then(|| self.open_button(&machine.id, &p, cx));
-                let header = ui::header(Some(ui::back(cx)), machine.name.clone(), self.threads_button(cx).into_iter().chain(open), &p);
+                let header = ui::header(Some(ui::back(cx)), machine.name.clone(), self.threads_button(cx).into_iter().chain([self.inbox_button(&p, cx)]).chain(open), &p);
                 (header.into_any_element(), self.alone(machine, &p, cx))
             }
             None => {
                 let machines = Listed::all(self.fleet.read(cx), cx);
                 let add = ui::icon_action("add-machine", Symbol::ADD, ADD, &p, cx.listener(|_, _, _, cx| cx.emit(Ask::AddMachine)));
-                let header = ui::app_bar("projects-header", "Projects", self.threads_button(cx).into_iter().chain([add.into_any_element()]));
+                let header = ui::app_bar("projects-header", "Projects", self.threads_button(cx).into_iter().chain([self.inbox_button(&p, cx), add.into_any_element()]));
                 (header.into_any_element(), machines.into_iter().map(|machine| self.machine(machine, &p, cx)).collect())
             }
         };

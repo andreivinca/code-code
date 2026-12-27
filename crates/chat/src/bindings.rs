@@ -16,7 +16,7 @@ use code_code_core::plugin::view::{FormValues, PluginFuture};
 use code_code_core::plugin::{PreparedThread, Provisioning, Requester, ThreadChoices, ThreadSettings};
 use code_code_core::runtime::{LocalFuture, Model};
 use loft_client::Client;
-use loft_protocol::{BindingSettings, ChatRole, HarnessId, IdeBinding, Thread, ThreadId, ThreadWorkspace};
+use loft_protocol::{BindingSettings, ChatRole, ForkKind, HarnessId, IdeBinding, Thread, ThreadId, ThreadWorkspace};
 
 use crate::runtime;
 use crate::threads::connect;
@@ -33,6 +33,8 @@ pub struct ThreadRecord {
     /// The IDE workspace it is bound to; `None` for a thread bound to none, which works
     /// in its folder as every thread did before.
     pub binding: Option<ThreadBinding>,
+    /// The thread whose agent started it, if one of its host's did.
+    pub spawned_by: Option<String>,
 }
 
 /// The project a new thread is made for, as the engine lists it.
@@ -195,7 +197,12 @@ fn ide_binding(prepared: &PreparedThread, request: String) -> IdeBinding {
 
 /// What the host keeps of `thread`, in the engine's words.
 pub fn record_of(thread: &Thread) -> ThreadRecord {
-    ThreadRecord { thread: thread.id.to_string(), role: thread.role, cwd: PathBuf::from(&thread.cwd), binding: binding_of(thread) }
+    ThreadRecord { thread: thread.id.to_string(), role: thread.role, cwd: PathBuf::from(&thread.cwd), binding: binding_of(thread), spawned_by: spawned_by(thread) }
+}
+
+/// The thread whose agent started `thread`, if one did.
+fn spawned_by(thread: &Thread) -> Option<String> {
+    thread.parent.as_ref().filter(|parent| parent.kind == ForkKind::Spawned).map(|parent| parent.thread_id.to_string())
 }
 
 /// The binding of `thread`, when it has one: where it works, and whether that can be

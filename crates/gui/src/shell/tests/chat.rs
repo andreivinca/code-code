@@ -188,3 +188,41 @@ fn the_chat_header_shows_the_local_branch_once(cx: &mut TestAppContext) {
         assert!(window.try_find("thread-work").is_none());
     }).unwrap();
 }
+
+/// A thread the agent started in another project shows as a card that opens it there.
+#[gpui_kit::test]
+fn a_thread_started_in_another_project_opens_in_that_projects_chat(cx: &mut TestAppContext) {
+    use code_code_chat::threads::{self, Chat, DEFAULT_AGENT, Message, NewThread, Start, Thread};
+
+    let fixture = Fixture::start(cx);
+    let own = fixture.new_thread(cx);
+    fixture.until_both_show(&own, &fixture.app, cx);
+    let started = {
+        let notes = fixture.ide.read().index_of(&Fixture::owner(&fixture.notes)).unwrap();
+        let chat = Chat::of_project(&fixture.ide.read(), notes);
+        let preparing = code_code_chat::bindings::prepare(&fixture.ide, notes, code_code_core::plugin::Requester::Agent, None, Default::default()).unwrap();
+        let link = link_to(&fixture.host).unwrap();
+        code_code_core::runtime::block_on(async {
+            let new = NewThread::Project(Box::new(preparing.await.unwrap()));
+            let start = Start { agent: DEFAULT_AGENT.into(), new, permission_mode: None, started_by: Some(own.to_string()) };
+            let message = Message { text: "Tidy the notes".into(), attachments: Vec::new(), steer: false };
+            threads::send(link, chat, Thread::New(start), message, Default::default()).await.unwrap()
+        })
+    };
+    let started = ThreadId(started["thread_id"].as_str().unwrap().to_owned());
+    assert_eq!(fixture.thread(&started).parent.map(|parent| parent.thread_id), Some(own.clone()));
+
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    cx.update(|cx| store.update(cx, |store, cx| store.send_message(own.clone(), format!("{START_THREAD}{started}"), Vec::new(), cx)));
+    let mut card = None;
+    let state = cx.update(|cx| store.read(cx).selected_thread().unwrap());
+    fixture.until("the agent started the thread", cx, |_, cx| {
+        state.read(cx).model.as_ref().is_some_and(|model| model.items.iter().any(|item| matches!(&item.body, ItemBody::ToolCall { output: Some(_), .. })))
+    });
+    cx.update(|cx| {
+        let items = &state.read(cx).model.as_ref().unwrap().items;
+        card = items.iter().find(|item| matches!(item.body, ItemBody::ToolCall { .. })).map(|item| gpui_kit::SharedString::from(format!("spawned-{}", item.id)));
+    });
+    fixture.click(card.unwrap(), cx);
+    fixture.until("the other project shows with the thread", cx, |this, cx| this.chat_thread(&this.notes, cx).as_ref() == Some(&started) && this.shown_dir().as_ref() == Some(&this.notes));
+}

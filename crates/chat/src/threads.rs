@@ -9,9 +9,10 @@ use agent_chat_connect::{Stream, start_lead_thread, start_thread, thread_workspa
 use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
 use code_code_core::plugin::PreparedThread;
-use loft_client::Client;
-use loft_protocol::{Attachment, ClientKind, HarnessId, PermissionMode, ReadDetail, Request, Response, ThreadId, ThreadWorkspace};
+use loft_client::{Client, ClientEvent};
+use loft_protocol::{Attachment, ClientKind, HarnessId, PermissionMode, ReadDetail, Request, Response, TaskResult, ThreadId, ThreadStatus, ThreadWorkspace};
 use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::bindings::make;
 use crate::control::{Settings, apply};
@@ -83,6 +84,9 @@ pub struct Start {
     /// What its agent may do without asking, unless the message's settings say; the
     /// agent's default when `None`.
     pub permission_mode: Option<PermissionMode>,
+    /// The thread of the same host whose agent starts it, when one does: stopping that one
+    /// stops the new one too.
+    pub started_by: Option<String>,
 }
 
 impl Start {
@@ -144,21 +148,28 @@ pub struct Message {
 }
 
 /// Send `message` to `thread` of `chat`, queued after what its agent works on unless it
-/// steers, the thread first changed as `settings` say; answers the thread's id and where
-/// it works. A thread whose worktree cannot be made keeps the message unsent, and the
+/// steers, the thread first changed as `settings` say; answers the thread's id, where
+/// it works, whether it was `started` for the message, and the last turn it had before one
+/// for the message (`after_turn`; null when there was none, or the message went into it). A thread whose worktree cannot be made keeps the message unsent, and the
 /// error names the thread, to send it again.
 pub async fn send(link: ChatLink, chat: Chat, thread: Thread, message: Message, settings: Settings) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let (observed, settings) = match thread {
-            Thread::Id(id) => (of_chat(&client, &chat, ThreadId(id)).await?, settings),
+        let (observed, settings, started) = match thread {
+            Thread::Id(id) => (of_chat(&client, &chat, ThreadId(id)).await?, settings, false),
             Thread::Latest(starting) => match latest_of(&client, &chat).await? {
-                Some(latest) => (thread_workspace(&client, latest).await?, settings),
+                Some(latest) => (thread_workspace(&client, latest).await?, settings, false),
                 None => start(&client, &chat, starting, settings).await?,
             },
             Thread::New(starting) => start(&client, &chat, starting, settings).await?,
         };
         let thread_id = observed.id.clone();
+        let into_turn = message.steer && matches!(observed.status, ThreadStatus::Running | ThreadStatus::WaitingApproval);
+        let after_turn = if started || into_turn {
+            Value::Null
+        } else {
+            outcome_of(&client, &thread_id).await?["last_turn"]["turn_id"].take()
+        };
         apply(&client, &thread_id, settings).await?;
         let Message { text, attachments, steer } = message;
         let request = if observed.ide_binding.is_some() && !observed.is_started() {
@@ -172,15 +183,16 @@ pub async fn send(link: ChatLink, chat: Chat, thread: Thread, message: Message, 
             anyhow::bail!("{error:#}. The message was not sent to thread {thread_id}; send it there again");
         }
         let kept = thread_workspace(&client, thread_id.clone()).await?;
-        Ok(json!({ "thread_id": thread_id, "workspace": workspace_of(&kept) }))
+        Ok(json!({ "thread_id": thread_id, "workspace": workspace_of(&kept), "started": started, "after_turn": after_turn }))
     })
     .await
 }
 
-/// A new thread of `chat`, started as `starting` says, and what it is to run with, the
-/// message sent to it asking for `asked`.
-async fn start(client: &Client, chat: &Chat, starting: Start, asked: Settings) -> anyhow::Result<(loft_protocol::Thread, Settings)> {
+/// A new thread of `chat`, started as `starting` says, what it is to run with, the
+/// message sent to it asking for `asked`, and that it is new.
+async fn start(client: &Client, chat: &Chat, starting: Start, asked: Settings) -> anyhow::Result<(loft_protocol::Thread, Settings, bool)> {
     let settings = starting.settings(asked);
+    let started_by = starting.started_by.clone();
     let agent = HarnessId(starting.agent);
     let thread = match starting.new {
         NewThread::InFolder => {
@@ -193,7 +205,12 @@ async fn start(client: &Client, chat: &Chat, starting: Start, asked: Settings) -
             make(client, chat.dir.clone(), agent, &prepared, request).await?
         }
     };
-    Ok((thread, settings))
+    if let Some(parent) = started_by {
+        // The host of another machine does not know the thread, nor an older host the request:
+        // the new thread works the same without it.
+        let _ = client.request(Request::SetThreadParent { thread_id: thread.id.clone(), parent: ThreadId(parent) }).await;
+    }
+    Ok((thread, settings, true))
 }
 
 /// Where `thread` works, as an answer says: its workspace's kind, its folder, and the
@@ -222,13 +239,17 @@ pub fn workspace_of(thread: &loft_protocol::Thread) -> Value {
 }
 
 /// How `thread` of `chat` stands (whether its agent works, its latest reply, its turns),
-/// the one that changed last when it names none, with what was said in it when
+/// the one that changed last when it names none, with the threads its agent started and
+/// theirs (`spawned`; none from a host too old to keep them), and what was said in it when
 /// `transcript` asks: the messages, and the tools used for [`ReadDetail::Full`].
 pub async fn read(link: ChatLink, chat: Chat, thread: Option<String>, transcript: Option<ReadDetail>) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
         let thread_id = thread_or_latest(&client, &chat, thread).await?;
-        let mut outcome = json_of(client.request(Request::ThreadOutcome { thread_id: thread_id.clone(), from: None }).await?)?;
+        let mut outcome = outcome_of(&client, &thread_id).await?;
+        if let Ok(Response::Json { value }) = client.request(Request::ListSpawnedThreads { thread_id: thread_id.clone() }).await {
+            outcome["spawned"] = value;
+        }
         if let Some(detail) = transcript {
             let Response::Text { text } = client.request(Request::ReadThread { thread_id, detail, from: None }).await? else {
                 anyhow::bail!("The chat's host did not answer with the thread's text");
@@ -248,7 +269,7 @@ pub async fn wait(link: ChatLink, chat: Chat, thread: Option<String>, timeout: D
         let thread_id = thread_or_latest(&client, &chat, thread).await?;
         let deadline = Instant::now() + timeout;
         loop {
-            let outcome = json_of(client.request(Request::ThreadOutcome { thread_id: thread_id.clone(), from: None }).await?)?;
+            let outcome = outcome_of(&client, &thread_id).await?;
             let working = WORKING.contains(&outcome["status"].as_str().unwrap_or_default());
             if !working || Instant::now() >= deadline {
                 return Ok(());
@@ -257,6 +278,21 @@ pub async fn wait(link: ChatLink, chat: Chat, thread: Option<String>, timeout: D
         }
     })
     .await
+}
+
+/// Keep `result` as what the agent of `thread` says came of the turn it works on.
+pub async fn report(link: ChatLink, thread: String, result: TaskResult) -> anyhow::Result<()> {
+    runtime::run(async move {
+        let client = connect(link).await?;
+        client.request(Request::ReportResult { thread_id: ThreadId(thread), result }).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// How `thread` stands, as its host says.
+pub(crate) async fn outcome_of(client: &Client, thread: &ThreadId) -> anyhow::Result<Value> {
+    json_of(client.request(Request::ThreadOutcome { thread_id: thread.clone(), from: None }).await?)
 }
 
 /// Stop what the agent of `thread` of `chat` is doing, the thread that changed last
@@ -278,8 +314,14 @@ pub(crate) async fn connect(link: ChatLink) -> anyhow::Result<Client> {
 
 /// A client of the host at the other end of `stream`.
 pub(crate) async fn connect_over(stream: Stream) -> anyhow::Result<Client> {
-    let (client, _events) = Client::connect_over(stream, ClientKind::McpBridge, env!("CARGO_PKG_VERSION"), &[]).await?;
+    let (client, _events) = connect_hearing(stream).await?;
     Ok(client)
+}
+
+/// A client of the host at the other end of `stream`, and what the host says besides
+/// its answers.
+pub(crate) async fn connect_hearing(stream: Stream) -> anyhow::Result<(Client, UnboundedReceiver<ClientEvent>)> {
+    Client::connect_over(stream, ClientKind::McpBridge, env!("CARGO_PKG_VERSION"), &[]).await
 }
 
 /// `thread`, which is to be one of `chat`'s, else the thread of `chat` that changed last.
@@ -391,7 +433,7 @@ mod tests {
     #[test]
     fn a_new_thread_takes_the_permission_mode_it_is_started_with_unless_the_message_sets_one() {
         let mode_of = |started_with, asked| {
-            let starting = Start { agent: DEFAULT_AGENT.into(), new: NewThread::Lead, permission_mode: started_with };
+            let starting = Start { agent: DEFAULT_AGENT.into(), new: NewThread::Lead, permission_mode: started_with, started_by: None };
             starting.settings(Settings { permission_mode: asked, ..Settings::default() }).permission_mode
         };
         let auto = Some(PermissionMode::Auto);

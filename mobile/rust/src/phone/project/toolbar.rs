@@ -7,14 +7,12 @@ use gpui_kit::base::{Tab, Tabs};
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, Context, ElementId, IntoElement as _, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, Window, px, svg};
-use gpui_kit_material::components::{Badge, Ripple, TOOLBAR_MARGIN, TOOLBAR_SIZE, Toolbar};
+use gpui_kit_material::components::{Ripple, TOOLBAR_MARGIN, TOOLBAR_SIZE, Toolbar};
 use gpui_kit_material::tokens::typography::BASE_PX;
 
 use super::{Page, ProjectScreen};
 use crate::phone::colors::Palette;
-
-/// The most a badge counts; above it, it says "99+".
-const MOST_COUNTED: u32 = 99;
+use crate::phone::ui;
 
 /// The widest a tab gets, and how far apart the tabs stand.
 const TAB_WIDTH: f32 = 62.;
@@ -99,7 +97,7 @@ impl ProjectScreen {
                 18.
             };
             let icon = svg().path(icon.path()).size(px(size)).flex_shrink_0().text_color(color);
-            let icon = if destination == Page::Changes && let Some(badge) = self.git.as_ref().and_then(|git| count_badge(git.changed_files)) {
+            let icon = if destination == Page::Changes && let Some(badge) = self.git.as_ref().and_then(|git| ui::count_badge("changes-badge", git.changed_files)) {
                 badge.anchor(icon).into_any_element()
             } else {
                 icon.into_any_element()
@@ -137,11 +135,6 @@ impl ProjectScreen {
     }
 }
 
-/// What a badge says of `count` things: nothing for none, at most "99+".
-fn count_badge(count: usize) -> Option<Badge> {
-    (count > 0).then(|| Badge::large("changes-badge", count.to_string()).max_count(MOST_COUNTED))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,13 +146,5 @@ mod tests {
         assert!(Page::Explorer.shows_toolbar(px(280.)));
         assert!(Page::Query.shows_toolbar(px(0.)));
         assert!(!Page::Query.shows_toolbar(px(280.)));
-    }
-
-    #[test]
-    fn a_badge_counts_the_changes_up_to_99_and_none_shows_nothing() {
-        assert_eq!(count_badge(0).and_then(|badge| badge.text()), None);
-        assert_eq!(count_badge(5).and_then(|badge| badge.text()), Some("5".into()));
-        assert_eq!(count_badge(99).and_then(|badge| badge.text()), Some("99".into()));
-        assert_eq!(count_badge(100).and_then(|badge| badge.text()), Some("99+".into()));
     }
 }

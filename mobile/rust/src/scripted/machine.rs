@@ -90,6 +90,8 @@ struct State {
     machine_watchers: Vec<mpsc::UnboundedSender<Value>>,
     /// Whether the project runs.
     running: bool,
+    /// Whether it tells the phone of agents that wait.
+    tells_phone: bool,
     make_task: Option<String>,
     /// The connections' work; dropping it hangs them up.
     connections: JoinSet<()>,
@@ -153,6 +155,7 @@ impl ScriptedMachine {
             machines: Vec::new(),
             machine_watchers: Vec::new(),
             running: false,
+            tells_phone: false,
             make_task: None,
             connections: JoinSet::new(),
             password: None,

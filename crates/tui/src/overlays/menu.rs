@@ -289,6 +289,8 @@ impl MainMenu {
             Item::Separator,
             Item::choice("Copy MCP Server URL", Action::Copy(self.mcp_url.clone())),
             command("Open Agent Instructions", "MCP: Open Agent Instructions"),
+            command("Open Project Memory", "MCP: Open Project Memory"),
+            command("Phone Notifications", "Phone: Open Notification Settings"),
         ];
         openings.chain(rest).collect()
     }

@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/workbench.rs, and changed: only finding files (`FindFiles`), what the composer's `@` needs, and the agent-facing thread queries (`ListThreads`, `ThreadOutcome`, `ReadThread`), without agents' read limits; a thread's outcome also has its open approvals and questions, its queue, and its last turn's id; listed threads and outcomes say where the thread works, a list can keep to one IDE project's threads, and a thread whose worktree is not made yet has no files.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/workbench.rs, and changed: only finding files (`FindFiles`), what the composer's `@` needs, and the agent-facing thread queries (`ListThreads`, `ThreadOutcome`, `ReadThread`), without agents' read limits; a thread's outcome also has its open approvals and questions, its queue, and its last turn's id; listed threads and outcomes say where the thread works, a list can keep to one IDE project's threads, a thread whose worktree is not made yet has no files, and a thread's outcome has what its agent reported and the thread that started it, whose own are listed (`ListSpawnedThreads`).
 //! Workbench services on the core: scoped file access, diffs from
 //! checkpoints, and agent-facing thread queries (ADR-0013).
 
@@ -153,6 +153,7 @@ impl Core {
                     "harness": t.harness, "status": t.status, "updated_at_ms": t.updated_at_ms,
                     "workspace": project_threads::workspace_json(t),
                     "active": t.shared_activity(loft_store::now_ms()),
+                    "spawned_by": spawned_by(t),
                 })
             })
             .collect();
@@ -196,14 +197,6 @@ impl Core {
                 t
             }
         });
-        let status = match thread.status {
-            _ if thread.is_waiting() => "waiting_on_background_work",
-            loft_protocol::ThreadStatus::Running => "running",
-            loft_protocol::ThreadStatus::WaitingApproval => "waiting_for_approval",
-            loft_protocol::ThreadStatus::Error => "error",
-            loft_protocol::ThreadStatus::Archived => "archived",
-            _ => "idle",
-        };
         let last = turns.last();
         let now = loft_store::now_ms();
         let costs: Vec<f64> = turns
@@ -215,7 +208,7 @@ impl Core {
             "thread_id": thread.id,
             "title": thread.title,
             "project_id": thread.project_id,
-            "status": status,
+            "status": standing(&thread),
             "agent": thread.harness,
             "model": thread.model,
             "effort": thread.effort,
@@ -226,9 +219,9 @@ impl Core {
             "last_turn": last.map(|t| turn_stats(t, now)),
             "total_cost_usd": total_cost,
             "last_activity_s_ago": last_activity.map(|at| secs(now - at)),
-            "spawned_by": thread.parent.as_ref()
-                .filter(|p| p.kind == loft_protocol::ForkKind::Spawned)
-                .map(|p| p.thread_id.clone()),
+            "result": last.and_then(|t| t.result.as_ref()),
+            "limit": thread.limit,
+            "spawned_by": spawned_by(&thread),
             "waiting_on": thread.waiting_on,
             "open_requests": requests
                 .iter()
@@ -251,6 +244,14 @@ impl Core {
                 .collect::<Vec<_>>(),
             "latest_reply": reply,
         }))
+    }
+
+    /// The threads the agent of `id` started here, the one that changed last first, each
+    /// with those its own agent started (`spawned`). Only a thread with no message yet is
+    /// given the one that started it, so none is under itself.
+    pub(crate) fn spawned_threads(&self, id: &ThreadId) -> CoreResult<serde_json::Value> {
+        let threads = self.with_store(|s| s.threads())?;
+        Ok(spawned_of(&threads, id))
     }
 
     /// A readable transcript of a thread for another agent.
@@ -332,6 +333,41 @@ impl Core {
         }
         Ok(out)
     }
+}
+
+/// Whether `thread`'s agent works, and what it waits for, as the agents following it read it.
+fn standing(thread: &loft_protocol::Thread) -> &'static str {
+    match thread.status {
+        _ if thread.is_waiting() => "waiting_on_background_work",
+        loft_protocol::ThreadStatus::Running => "running",
+        loft_protocol::ThreadStatus::WaitingApproval => "waiting_for_approval",
+        loft_protocol::ThreadStatus::Error => "error",
+        loft_protocol::ThreadStatus::Archived => "archived",
+        _ => "idle",
+    }
+}
+
+/// The threads among `threads` that the agent of `id` started, with theirs.
+fn spawned_of(threads: &[loft_protocol::Thread], id: &ThreadId) -> serde_json::Value {
+    threads
+        .iter()
+        .filter(|thread| spawned_by(thread) == Some(id))
+        .map(|thread| {
+            serde_json::json!({
+                "thread_id": thread.id,
+                "title": thread.title,
+                "status": standing(thread),
+                "project_path": thread.ide_binding.as_ref().map(|binding| &binding.project_path),
+                "spawned": spawned_of(threads, &thread.id),
+            })
+        })
+        .collect()
+}
+
+/// The thread whose agent started `thread`, if one did.
+fn spawned_by(thread: &loft_protocol::Thread) -> Option<&ThreadId> {
+    let parent = thread.parent.as_ref()?;
+    (parent.kind == loft_protocol::ForkKind::Spawned).then_some(&parent.thread_id)
 }
 
 /// A turn's timing, tokens, cost and context, for `thread_status`.

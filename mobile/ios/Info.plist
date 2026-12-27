@@ -21,6 +21,18 @@
 	<string>0.0.25</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<!-- A notification of a machine's, shown by the ntfy app, opens its thread. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>dev.code-code.mobile</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>codecode</string>
+			</array>
+		</dict>
+	</array>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
 	<!-- SSH to machines on the local network (LAN or VPN). -->

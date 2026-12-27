@@ -15,10 +15,11 @@ use code_code_core::kept_chats::ChatOwner;
 use code_code_core::plugin::view::FormValues;
 use code_code_core::plugin::{Requester, thread_workspace};
 use code_code_core::runtime::Model;
-use loft_protocol::{AgentInfoKind, DecisionKind, HarnessId, PermissionMode, QuestionAnswer, ReadDetail, RequestReply, ThreadId};
+use loft_protocol::{AgentInfoKind, DecisionKind, HarnessId, PermissionMode, QuestionAnswer, ReadDetail, RequestReply, TaskCheck, TaskOutcome, TaskResult, ThreadId};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::following::STARTED_BY;
 use super::target::Target;
 use super::timeout;
 use crate::ToolArgs;
@@ -59,13 +60,14 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, target: &Target, args: &
     let message = Message { text, attachments, steer: args.boolean("steer", false)? };
     let settings = Settings { agent: None, ..settings(args)? };
     let permission_mode = args.text(NEW_THREAD_PERMISSION_MODE).map(|mode| named(mode, NEW_THREAD_PERMISSION_MODE)).transpose()?;
+    let started_by = args.text(STARTED_BY).map(str::to_string);
     if let Some(folder) = folder {
         anyhow::ensure!(new_thread && existing.is_none(), "`folder` is for a new thread: give new_thread=true and no thread");
         let new = match target {
             Target::Lead => NewThread::Lead,
             _ => NewThread::InFolder,
         };
-        let thread = Thread::New(Start { agent, new, permission_mode });
+        let thread = Thread::New(Start { agent, new, permission_mode, started_by });
         let sent = threads::send(open_here()?, Chat { dir: folder, owner: None, elsewhere: Vec::new() }, thread, message, settings).await?;
         let started = sent["thread_id"].as_str().ok_or_else(|| anyhow::anyhow!("The chat's host gave no thread_id"))?.to_string();
         ide.update(|ide| ide.add_chat_thread_elsewhere(None, &chat.dir, started));
@@ -75,7 +77,7 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, target: &Target, args: &
         Some(id) => Thread::Id(id),
         None => {
             let new = new_thread_of(ide, target, args, workspace.as_deref()).await?;
-            let starting = Start { agent, new, permission_mode };
+            let starting = Start { agent, new, permission_mode, started_by };
             if new_thread {
                 Thread::New(starting)
             } else {
@@ -143,7 +145,24 @@ pub(super) async fn get_chat_thread(ide: &Model<Ide>, target: &Target, args: &To
     if args.boolean("wait", false)? {
         threads::wait(open_here()?, chat.clone(), thread.clone(), timeout(args, defaults::CHAT_TIMEOUT)).await?;
     }
-    threads::read(open_here()?, chat, thread, transcript).await
+    let mut outcome = threads::read(open_here()?, chat, thread, transcript).await?;
+    let waits = outcome["thread_id"].as_str().is_some_and(|thread| ide.read().waits_for_its_threads(thread));
+    outcome["waits_for_spawned"] = json!(waits);
+    Ok(outcome)
+}
+
+/// Keep what the calling agent says came of the turn it works on, for the agent that sent
+/// it the work and for whoever reads its thread.
+pub(super) async fn report_result(args: &ToolArgs) -> anyhow::Result<Value> {
+    let thread = args.text("thread").ok_or_else(|| anyhow::anyhow!("Only the agent of a chat's thread has a turn to report on"))?.to_string();
+    let outcome: TaskOutcome = named(args.required_text("outcome")?, "outcome")?;
+    let checks: Vec<TaskCheck> = match args.value("checks") {
+        Some(checks) => serde_json::from_value(checks.clone()).map_err(|error| anyhow::anyhow!("`checks` must be an array of {{ name, passed, detail }}: {error}"))?,
+        None => Vec::new(),
+    };
+    let result = TaskResult { outcome, summary: args.required_text("summary")?.to_string(), commits: strings(args, "commits")?, checks, open: strings(args, "open")? };
+    threads::report(open_here()?, thread.clone(), result).await?;
+    Ok(json!({ "thread_id": thread, "reported": true }))
 }
 
 pub(super) async fn stop_chat(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {

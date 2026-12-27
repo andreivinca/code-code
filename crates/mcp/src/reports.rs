@@ -613,6 +613,14 @@ pub fn editor_context_json(workspace: &Workspace) -> Value {
     })
 }
 
+const THREAD_FINISHED: &str = "thread_finished";
+const THREAD_FAILED: &str = "thread_failed";
+const THREAD_NEEDS_ANSWER: &str = "thread_needs_answer";
+
+/// The happenings of the chat's threads, by the names agents ask for them with: they are
+/// told to those that ask only, as nobody hears of them until someone does.
+pub const THREAD_HAPPENINGS: [&str; 3] = [THREAD_FINISHED, THREAD_FAILED, THREAD_NEEDS_ANSWER];
+
 /// The name agents filter happenings by, as `happening_json` reports it.
 pub fn happening_name(what: &What) -> &'static str {
     match what {
@@ -629,6 +637,9 @@ pub fn happening_name(what: &What) -> &'static str {
         What::BranchSwitched { .. } => "branch_switched",
         What::DiagnosticsChanged { .. } => "diagnostics_changed",
         What::Error { .. } => "error",
+        What::ThreadFinished { .. } => THREAD_FINISHED,
+        What::ThreadFailed { .. } => THREAD_FAILED,
+        What::ThreadNeedsAnswer { .. } => THREAD_NEEDS_ANSWER,
     }
 }
 
@@ -655,6 +666,9 @@ pub fn happening_json(happening: &Happening) -> Value {
         What::BranchSwitched { branch } => json!({ "branch": branch }),
         What::DiagnosticsChanged { errors, warnings } => json!({ "errors": errors, "warnings": warnings }),
         What::Error { title, message } => json!({ "title": title, "message": message }),
+        What::ThreadFinished { thread, outcome, stopped } => json!({ "thread_id": thread.id, "title": thread.title, "spawned_by": thread.spawned_by, "outcome": outcome, "stopped": stopped }),
+        What::ThreadFailed { thread, error } => json!({ "thread_id": thread.id, "title": thread.title, "spawned_by": thread.spawned_by, "error": error }),
+        What::ThreadNeedsAnswer { thread, requests } => json!({ "thread_id": thread.id, "title": thread.title, "spawned_by": thread.spawned_by, "requests": requests }),
     };
     report["seq"] = json!(happening.seq);
     report["event"] = json!(happening_name(&happening.what));

@@ -52,7 +52,7 @@ impl Ide {
     }
 
     /// Change what is kept of the chats as `change` does, and save it.
-    fn save_chats(&mut self, change: impl FnOnce(&mut AppState)) {
+    pub(super) fn save_chats(&mut self, change: impl FnOnce(&mut AppState)) {
         let mut state = self.state.borrow_mut();
         change(&mut state);
         state.save_or_report(&self.events);

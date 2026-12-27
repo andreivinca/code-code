@@ -5,15 +5,19 @@
 //! [`control`]). [`bindings`] reads where a thread's agent works, as its host keeps
 //! it, and makes a project's threads bound to the workspace its plugin offered;
 //! [`branches`] switches the branch of the folder a thread works in, and [`closing`] closes
-//! a thread with everything it started. [`kept`] is what the engine
+//! a thread with everything it started. [`follow`] tells an agent that sent work to
+//! another thread what came of it, as [`standing`] reads it. [`kept`] is what the engine
 //! remembers of a chat, and [`shown`] where the thread one shows works.
 
 pub mod bindings;
 pub mod branches;
 pub mod closing;
 pub mod control;
+pub mod follow;
 pub mod kept;
 pub mod link;
 pub mod runtime;
 pub mod shown;
+pub mod standing;
 pub mod threads;
+mod waiting;

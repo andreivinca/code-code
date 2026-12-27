@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use code_code_mobile::app;
+use code_code_mobile::app::{self, FromPlatform};
 use code_code_mobile::assets::Assets;
 use code_code_mobile::chats::Chats;
 use code_code_mobile::phone::Setup;
@@ -37,7 +37,7 @@ fn main() -> anyhow::Result<()> {
     gpui_kit::application().with_assets(gpui_kit_material::icons::Assets::with(Assets)).run(move |cx| {
         let bounds = Bounds::centered(None, size(px(SCREEN.0), px(SCREEN.1)), cx);
         let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..WindowOptions::default() };
-        app::install(setup, options, None, cx);
+        app::install(setup, options, FromPlatform::default(), cx);
     });
     Ok(())
 }

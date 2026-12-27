@@ -179,7 +179,10 @@ Open a nested folder separately to use its own Makefile.
   that card's **Open diff** shows the project's Changes tab with the turn's first file
   selected and its diff open. A subagent's row opens it in a tab of the terminal panel: its prompt,
   the tools it ran, its messages and its report, live while it works; closing the tab
-  leaves it running. A queued message's pencil puts it back in the composer to edit. Drag
+  leaves it running. A thread the agent started in code-code shows as a card with its status;
+  clicking it opens that thread, in its own project's chat. The agent goes on by itself when that
+  thread is done, after a message that starts with `[code-code, not the user]`; stopping an agent
+  while it works stops the threads it started too. A queued message's pencil puts it back in the composer to edit. Drag
   its right edge to resize.
 - **Images in chat** appear as thumbnails below the tools that read them, even when
   you collapse the step or turn. Click one to open the gallery. Use the arrow keys
@@ -704,10 +707,35 @@ copied may not reach the clipboard from the older console window.
   chats, each in a layout of its own ([Starting](#starting)). Ctrl+Q leaves the terminal UI
   only.
 
+## Phone inbox
+
+The phone lists what the agents of all your machines ask behind the bell on its first screen, for
+as long as it waits: approve what they want to run there, and tap a question to answer it in its
+chat. It hears of them while code-code is open on the phone.
+
+To hear of them while code-code is closed too, on an Android phone:
+
+1. Open the bell. Under the list, **Install ntfy** opens the free [ntfy](https://ntfy.sh) app in
+   Google Play.
+2. Back in code-code, tap **Turn on** beside each machine whose agents you want to hear of. The
+   ntfy app opens, listening to that machine.
+
+On an iPhone, install ntfy, ask an agent to turn on phone notifications and subscribe in ntfy to
+the address it gives you.
+
+A message comes when an agent has waited 30 seconds for you, so none comes for what you answer at
+the computer. It says only that an agent waits; tap it to open the thread. code-code has to run on
+the machine. If messages come late, turn on **Instant delivery** for the machine in the ntfy app: it
+then stays connected, with a notification of its own. **☰ > File > Phone Notifications** opens the machine's settings: set `enabled` to
+`false` to turn them off, or put your own ntfy server's `address` there, with its access `token` if
+it asks for one. Keep the address to yourself: who knows it can read the messages and send others.
+
 ## ☰ menu
 
 - **File:** Open .net Solution, Add Remote code-code Machine, Open File, Save, Save All, Close
-  Solution, Copy MCP Server URL.
+  Solution, Copy MCP Server URL, Open Agent Instructions, Open Project Memory (the notes the
+  project's agents share: read, change or delete them there), Phone Notifications
+  ([above](#phone-inbox)).
 - **View:** Terminal, New Terminal, Lead, Projects, Right Panel, Sync with Active
   Document.
 - **Build:** Build Solution, Rebuild Solution, Build Startup Projects.

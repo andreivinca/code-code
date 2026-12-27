@@ -4,11 +4,12 @@
 use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::panel::agent::AgentView;
 use code_code_core::plugin::remote::RemoteProjectInfo;
-use gpui_kit::{AnyElement, AnyView, App, AppContext as _, Context, Entity, EventEmitter, IntoElement as _, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div};
+use gpui_kit::{AnyElement, AnyView, App, AppContext as _, Context, Entity, EventEmitter, IntoElement as _, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div};
 use gpui_kit_material::motion::page_enter;
 use loft_protocol::ThreadId;
 
 use super::home::HomeScreen;
+use super::inbox::InboxScreen;
 use super::project::ProjectScreen;
 use super::{Phone, browse, create, file, machine, machine_form, subagent, terminal, thread_form};
 use crate::machine::Machine;
@@ -52,6 +53,10 @@ pub enum Ask {
     /// Where a person's new thread of a project works, asked of them as the
     /// project's plugin on `machine` offers it.
     NewThread { machine: String, thread: thread_form::NewThread },
+    /// What waits for the user on all the machines.
+    Inbox,
+    /// The thread of the request of this key, one of the inbox.
+    Request(SharedString),
     /// Dismiss the workspace form and wait for its thread to open.
     ThreadConfigured,
     /// Return to the draft that was waiting for this workspace, if any.
@@ -146,6 +151,11 @@ impl Phone {
                 self.cancel_project_switch(cx);
             }
             Ask::ThreadConfigured => self.pop(cx),
+            Ask::Inbox => {
+                let (fleet, requests, agents) = (self.fleet.clone(), self.requests.clone(), self.agents.clone());
+                self.push(cx.new(|cx| InboxScreen::new(fleet, requests, agents, window, cx)), None, window, cx);
+            }
+            Ask::Request(key) => self.open_request(&key, window, cx),
             Ask::AddMachine => {
                 let fleet = self.fleet.clone();
                 self.push(cx.new(|cx| machine_form::MachineFormScreen::add(fleet, window, cx)), None, window, cx);
@@ -243,8 +253,8 @@ impl Phone {
         if self.shown_home().is_some_and(|home| home.read(cx).is_of(machine)) {
             return;
         }
-        let (fleet, agents, root) = (self.fleet.clone(), self.agents.clone(), Some(machine.clone()));
-        self.push(cx.new(|cx| HomeScreen::new(fleet, agents, root, cx)), None, window, cx);
+        let (fleet, agents, requests, root) = (self.fleet.clone(), self.agents.clone(), self.requests.clone(), Some(machine.clone()));
+        self.push(cx.new(|cx| HomeScreen::new(fleet, agents, requests, root, cx)), None, window, cx);
     }
 
     /// Machine `id`, connecting to it the first time.
@@ -367,6 +377,11 @@ impl Phone {
         self.screens.last()?.view.clone().downcast().ok()
     }
 
+    /// Whether the user is on the list of what waits for them.
+    pub(super) fn shows_inbox(&self) -> bool {
+        self.screens.last().is_some_and(|screen| screen.view.clone().downcast::<InboxScreen>().is_ok())
+    }
+
     /// The project or Lead the user is on, and where that is; `None` on another screen.
     pub(super) fn shown_project(&self) -> Option<(&Place, Entity<ProjectScreen>)> {
         self.screens.last()?.project()
@@ -378,8 +393,10 @@ impl Phone {
         Some((place, project.read(cx).chat_view()?.clone()))
     }
 
-    /// The screen shown changed: kept for next time, told the user sees it, and drawn.
+    /// The screen shown changed: kept for next time, told the user sees it, and drawn. The
+    /// user went elsewhere than to the thread a link is still to open.
     fn visited(&mut self, cx: &mut Context<Self>) {
+        self.linked = None;
         let place = self.place();
         self.fleet.update(cx, |fleet, _| fleet.visit(place));
         self.refresh_thread_switch(cx);

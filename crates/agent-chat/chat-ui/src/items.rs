@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-ui/src/items.rs, and changed: no agent views or in-place video, a spawned thread opens in the same window, and a row finds the store of its thread, among the chats of its window, and code-code's artifacts show as cards (`crate::artifacts`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-ui/src/items.rs, and changed: no agent views or in-place video, a spawned thread (one started with code-code's `send_chat_message` too) opens in the same window, in its own project's chat, and a row finds the store of its thread, among the chats of its window, and code-code's artifacts show as cards (`crate::artifacts`).
 //! Timeline rows: user bubbles, assistant prose, collapsible reasoning,
 //! grouped tool activity with first-class approval prompts, turn footers.
 
@@ -15,7 +15,7 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
 use loft_client::model::ThreadModel;
@@ -2357,9 +2357,10 @@ fn agents_group(
                 ItemBody::ToolCall {
                     tool,
                     title,
+                    input,
                     output,
                     ..
-                } if crate::store::is_spawn_thread(tool, title) => output
+                } if crate::store::starts_thread(tool, title, input) => output
                     .as_deref()
                     .and_then(crate::store::spawned_thread_id)
                     .and_then(|id| {
@@ -2391,8 +2392,8 @@ fn agents_group(
     let failed = looks.iter().filter(|l| !l.1 && l.2).count();
     let done = looks.len() - running - failed;
     let all_threads = items.iter().all(|i| {
-        matches!(&i.body, ItemBody::ToolCall { tool, title, .. }
-            if crate::store::is_spawn_thread(tool, title))
+        matches!(&i.body, ItemBody::ToolCall { tool, title, input, .. }
+            if crate::store::starts_thread(tool, title, input))
     });
     let noun = if all_threads { "threads" } else { "agents" };
     let summary = [(running, "running"), (done, "done"), (failed, "failed")]
@@ -2536,7 +2537,7 @@ pub(crate) fn tool_line(
         return crate::artifacts::card(store, &model.thread.id, item, published, actions.open_artifact, p);
     }
     // An agent this one started in its own thread (orchestration).
-    if crate::store::is_spawn_thread(tool, title) && !*is_error && item.status != ItemStatus::Failed
+    if crate::store::starts_thread(tool, title, input) && !*is_error && item.status != ItemStatus::Failed
     {
         return spawned_card(store, model, item, input, output.as_deref(), p, cx);
     }
@@ -2991,7 +2992,7 @@ fn agent_card(
         .into_any_element()
 }
 
-/// A thread another agent started (`spawn_thread`): its agent, title and
+/// A thread another agent started ([`crate::store::starts_thread`]): its agent, title and
 /// live status; click to open it (⌘-click: beside this one).
 fn spawned_card(
     store: &Entity<AppStore>,
@@ -3055,14 +3056,18 @@ fn spawned_card(
                 .to_owned(),
             asked("title")
                 .map(str::to_owned)
-                .or_else(|| asked("prompt").and_then(first_line))
+                .or_else(|| asked("prompt").or_else(|| asked("text")).and_then(first_line))
                 .unwrap_or_else(|| "New agent".into()),
-            "Starting agent…".into(),
+            match (item.status, asked("machine")) {
+                (ItemStatus::InProgress, _) => "Starting agent…".into(),
+                (_, Some(machine)) => format!("On {machine}"),
+                (_, None) => "On another machine".into(),
+            },
             p.accent,
             item.status == ItemStatus::InProgress,
         ),
     };
-    let target = child.map(|t| t.id);
+    let target = child.filter(|t| store.read(cx).opens_thread(t)).map(|t| t.id);
     let store = store.clone();
     h_flex()
         .id(SharedString::from(format!("spawned-{}", item.id)))
@@ -3111,9 +3116,10 @@ fn spawned_card(
         .when_some(target, |d, id| {
             d.on_click(move |_, _, cx| {
                 let id = id.clone();
-                store.update(cx, |s, cx| s.select_thread(id, cx));
+                store.update(cx, |s, cx| s.open_thread(id, cx));
             })
         })
+        .test_support()
         .into_any_element()
 }
 
@@ -3945,9 +3951,20 @@ mod tests {
     }
 
     #[test]
-    fn agentloft_mcp_op_matches_canonical_and_legacy_acp_names() {
-        use crate::store::{agentloft_mcp_op, is_spawn_thread};
+    fn a_message_for_a_new_thread_starts_one_and_another_does_not() {
+        use crate::store::starts_thread;
 
+        let sends = |input| starts_thread("mcp__code-code__send_chat_message", "", &input);
+        assert!(sends(serde_json::json!({ "text": "go", "new_thread": true })));
+        assert!(!sends(serde_json::json!({ "text": "go", "thread": "t1" })));
+        assert!(!starts_thread("mcp__code-code__build", "", &serde_json::json!({ "new_thread": true })));
+    }
+
+    #[test]
+    fn agentloft_mcp_op_matches_canonical_and_legacy_acp_names() {
+        use crate::store::{agentloft_mcp_op, starts_thread};
+
+        let is_spawn_thread = |tool, title| starts_thread(tool, title, &serde_json::Value::Null);
         assert!(is_spawn_thread(
             "mcp__agentloft__spawn_thread",
             "mcp__agentloft__spawn_thread"

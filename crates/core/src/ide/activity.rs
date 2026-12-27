@@ -2,7 +2,8 @@
 //! builds that started and finished, apps that started and ended, the debugger
 //! pausing, shells closing, files getting unsaved changes or saved, branches
 //! switched, apps ready in the browser, errors shown to the user, the language
-//! server finding more or fewer problems in the code.
+//! server finding more or fewer problems in the code; and in the chat's threads
+//! while they are watched: work finished, failed or needing an answer.
 //!
 //! The engine only says that a workspace changed. The activity log reads the
 //! workspace then, compares it with what it read before and logs the difference.
@@ -60,6 +61,22 @@ pub enum What {
     DiagnosticsChanged { errors: usize, warnings: usize },
     /// Something failed, and the user was shown it.
     Error { title: String, message: String },
+    /// The agent of a chat's thread ended its turn: done, or `stopped`. `outcome` is what
+    /// it reported of its work (`done`, `partial`...), when it did.
+    ThreadFinished { thread: HappenedThread, outcome: Option<String>, stopped: bool },
+    /// The turn of a chat's thread failed.
+    ThreadFailed { thread: HappenedThread, error: String },
+    /// The agent of a chat's thread waits for approvals or answers: these.
+    ThreadNeedsAnswer { thread: HappenedThread, requests: Vec<String> },
+}
+
+/// The chat's thread something happened in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HappenedThread {
+    pub id: String,
+    pub title: String,
+    /// The thread whose agent started it, if one did.
+    pub spawned_by: Option<String>,
 }
 
 /// The log of what happened, the newest last.
@@ -91,7 +108,8 @@ impl Activity {
         self.seen.insert(workspace.id(), Snapshot::of(workspace));
     }
 
-    fn log(&mut self, workspace: Option<WorkspaceId>, project: Option<PathBuf>, what: What) {
+    /// Log that `what` happened in `project`, in `workspace` when it happened in one.
+    pub fn log(&mut self, workspace: Option<WorkspaceId>, project: Option<PathBuf>, what: What) {
         if self.kept.len() == KEPT {
             self.kept.pop_front();
         }

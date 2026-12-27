@@ -5,6 +5,7 @@ mod chat;
 mod data;
 mod drawer;
 mod files;
+mod inbox;
 mod machines;
 mod new_threads;
 mod notifications;

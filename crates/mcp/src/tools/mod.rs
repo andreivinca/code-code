@@ -109,10 +109,17 @@ pub enum Tool {
     GetEditorContext,
     GetAgentInstructions,
     OpenAgentInstructions,
+    GetProjectMemory,
+    SaveProjectMemory,
+    DeleteProjectMemory,
+    OpenProjectMemory,
+    GetPhoneNotifications,
+    SetPhoneNotifications,
     ListChatThreads,
     ListThreadWorkspaces,
     SendChatMessage,
     GetChatThread,
+    ReportResult,
     StopChat,
     CloseChatThread,
     SetChatThread,
@@ -166,15 +173,16 @@ impl Tool {
         match self {
             Tool::ListProjects | Tool::OpenProject | Tool::ListMachines | Tool::RemoveMachine | Tool::GetAgentInstructions
             | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::PublishArtifact | Tool::ListArtifacts
-            | Tool::GetArtifact | Tool::CopyToClipboard => Class::GLOBAL,
+            | Tool::GetArtifact | Tool::CopyToClipboard | Tool::ReportResult | Tool::GetPhoneNotifications | Tool::SetPhoneNotifications => Class::GLOBAL,
             Tool::OpenAgentInstructions => Class::GLOBAL.ui(),
             Tool::CloseProject => Class::ENTRY,
             Tool::MoveProject => Class::ENTRY.ui(),
             Tool::ListChatThreads | Tool::ListThreadWorkspaces | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat
             | Tool::CloseChatThread | Tool::SetChatThread | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
-            | Tool::GetChatAgentInfo | Tool::EditProject => Class::PROJECT,
+            | Tool::GetChatAgentInfo | Tool::EditProject | Tool::GetProjectMemory | Tool::SaveProjectMemory | Tool::DeleteProjectMemory => Class::PROJECT,
             Tool::ListWorktrees | Tool::SwitchWorktree => Class::CHECKOUTS,
             Tool::GetStatus | Tool::SaveFile | Tool::SaveAll | Tool::CloseFile | Tool::WaitForEvents | Tool::GetEditorContext => Class::WORKSPACE,
+            Tool::OpenProjectMemory => Class::WORKSPACE.ui(),
             Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete | Tool::GoToDefinition
             | Tool::GoToImplementation | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols
             | Tool::GetSymbol | Tool::EditSymbol | Tool::RenameSymbol | Tool::GetCodeActions | Tool::ApplyCodeAction | Tool::GetDiagnostics
@@ -222,7 +230,7 @@ impl Tool {
     /// Whether the tool's `thread`, when the call gives none, is the chat thread of the
     /// agent calling it.
     pub fn defaults_to_callers_thread(self) -> bool {
-        matches!(self, Tool::PublishArtifact | Tool::ListArtifacts)
+        matches!(self, Tool::PublishArtifact | Tool::ListArtifacts | Tool::ReportResult)
     }
 
     /// What `tools/list` says of the tool: its definition, with the `machine` argument
@@ -304,8 +312,8 @@ mod tests {
             "write_file", "save_file", "save_all", "close_file", "reload_file", "move_file_tab", "set_file_view", "search_files", "list_files",
             "run_explorer_action", "get_git_changes", "revert_git_changes", "list_branches", "switch_branch", "close_project",
             "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
-            "get_agent_instructions", "open_agent_instructions", "list_chat_threads", "list_thread_workspaces", "send_chat_message",
-            "get_chat_thread", "stop_chat", "close_chat_thread", "set_chat_thread", "list_chat_models", "answer_chat_request",
+            "get_agent_instructions", "open_agent_instructions", "get_project_memory", "save_project_memory", "delete_project_memory", "open_project_memory", "get_phone_notifications", "set_phone_notifications", "list_chat_threads", "list_thread_workspaces", "send_chat_message",
+            "get_chat_thread", "report_result", "stop_chat", "close_chat_thread", "set_chat_thread", "list_chat_models", "answer_chat_request",
             "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info", "list_project_forms", "test_project_form",
             "create_project", "get_tree", "refresh_tree", "run_tree_action", "open_query", "run_query", "cancel_query",
             "list_query_contexts", "set_query_context", "get_query", "set_query_text", "close_query", "get_query_completions",

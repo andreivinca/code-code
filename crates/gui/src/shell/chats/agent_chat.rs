@@ -202,6 +202,12 @@ impl AgentChat {
                     let _ = shell.update(cx, |shell, cx| shell.open_chat_artifact(machine.as_deref(), &thread, &title, cx));
                 });
             }
+            (StoreEvent::OpenThread { thread_id, project_path }, _) => {
+                let (thread, project) = (thread_id.to_string(), ProjectRef { path: project_path.into(), machine });
+                window.defer(cx, move |_, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&project, thread, cx));
+                });
+            }
             (event, project) => {
                 let Some((thread, action)) = ChatAction::asked(event, store, cx) else {
                     return;

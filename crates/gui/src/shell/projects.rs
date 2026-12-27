@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use code_code_core::Ide;
 use code_code_core::ide::{ProjectRef, ProjectReview};
 use code_code_core::plugin::remote::{Opening, ReviewedClose};
+use code_code_core::runtime::LocalFuture;
 use gpui_kit::*;
 
 use super::Shell;
@@ -72,6 +73,32 @@ impl Shell {
                     this.report_open_error(&path, &error, cx);
                 }
                 this.sync(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Show the memory of the project at `ix` in `view`, one of its workspaces, once the
+    /// project's machine says where it is.
+    pub(super) fn open_project_memory(&mut self, ix: usize, view: Entity<WorkspaceView>, window: &mut Window, cx: &mut Context<Self>) {
+        let locating = self.ide.read().project_memory_file(ix);
+        self.open_located(locating, "Could not open the project's memory", view, window, cx);
+    }
+
+    /// Show the settings of the notifications the user's phone gets from this machine in `view`.
+    pub(super) fn open_phone_notifications(&mut self, view: Entity<WorkspaceView>, window: &mut Window, cx: &mut Context<Self>) {
+        let locating = self.ide.read().phone_notifications_file();
+        self.open_located(locating, "Could not open the phone's notification settings", view, window, cx);
+    }
+
+    /// Open in `view` the file `locating` finds; `failure` heads what the user is told when
+    /// it finds none.
+    fn open_located(&mut self, locating: LocalFuture<anyhow::Result<PathBuf>>, failure: &'static str, view: Entity<WorkspaceView>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let located = locating.await;
+            let _ = this.update_in(cx, |this, window, cx| match located {
+                Ok(path) => view.update(cx, |view, cx| view.open_file(path, window, cx)),
+                Err(error) => this.show_error(failure, &format!("{error:#}"), cx),
             });
         })
         .detach();

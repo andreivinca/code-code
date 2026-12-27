@@ -87,6 +87,8 @@ impl MainMenu {
                 cx.write_to_clipboard(ClipboardItem::new_string(mcp_url.clone()));
             }))
             .menu("Open Agent Instructions", Box::new(OpenAgentInstructions))
+            .menu("Open Project Memory", Box::new(OpenProjectMemory))
+            .menu("Phone Notifications", Box::new(OpenPhoneNotifications))
     }
 
     /// The entry of a plugin's open command, the one at `ix`. The first one has the key

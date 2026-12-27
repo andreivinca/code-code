@@ -6,11 +6,15 @@
 #[cfg(target_os = "android")]
 mod android {
     use std::panic::AssertUnwindSafe;
+    use std::rc::Rc;
 
-    use code_code_mobile::app::MAX_PASTED_BYTES;
+    use code_code_mobile::app::{FromPlatform, Links, MAX_PASTED_BYTES};
+    use code_code_mobile::phone::CanOpen;
     use code_code_mobile::secrets::FileSecrets;
     use gpui_mobile::android::jni;
+    use gpui_mobile::packages::deeplink;
     use gpui_mobile::packages::device_info::get_device_info;
+    use gpui_mobile::packages::url_launcher::can_launch_url;
 
     /// The tag of the app's lines in logcat.
     const LOG_TAG: &str = "code-code";
@@ -56,7 +60,35 @@ mod android {
                 }
             }
         });
-        code_code_mobile::app::run(gpui_kit::Application::with_platform(platform.into_rc()), &dir, &secrets, &this_phone()?, Some(keyboard))
+        let from_platform = FromPlatform { keyboard: Some(keyboard), links: Some(links()), can_open: Some(CanOpen(Rc::new(can_open))) };
+        code_code_mobile::app::run(gpui_kit::Application::with_platform(platform.into_rc()), &dir, &secrets, &this_phone()?, from_platform)
+    }
+
+    /// Whether an app on the phone opens `link`, whose scheme the manifest says code-code
+    /// asks about.
+    fn can_open(link: &str) -> bool {
+        can_launch_url(link).unwrap_or_else(|error| {
+            log::warn!("which app opens a link couldn't be asked: {error}");
+            false
+        })
+    }
+
+    /// The links to code-code the user opens: the one the app started for, then those that
+    /// come while it runs.
+    fn links() -> Links {
+        let (sender, links) = futures::channel::mpsc::unbounded();
+        let opened = sender.clone();
+        deeplink::set_deep_link_handler(move |link| {
+            let _ = opened.unbounded_send(link.to_owned());
+        });
+        match deeplink::get_initial_link() {
+            Ok(Some(link)) => {
+                let _ = sender.unbounded_send(link);
+            }
+            Ok(None) => {}
+            Err(error) => log::warn!("the link the app started for couldn't be read: {error}"),
+        }
+        links
     }
 
     /// This phone, for people: its maker and model (`samsung SM-S911B`).

@@ -4,13 +4,16 @@ use code_code_touch_kit::{TOUCH_TARGET, with_rem_size};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{StyledExt as _, h_flex};
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px};
-use gpui_kit_material::components::{ButtonSize, ButtonVariant, IconButton, MaterialButton, MaterialTooltip, TOP_APP_BAR_HEIGHT, TopAppBar, TopAppBarVariant};
+use gpui_kit_material::components::{Badge, ButtonSize, ButtonVariant, IconButton, MaterialButton, MaterialTooltip, TOP_APP_BAR_HEIGHT, TopAppBar, TopAppBarVariant};
 use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_kit_material::tokens::typography::BASE_PX;
 
 use super::{LG, MD, SM};
 use crate::phone::Ask;
 use crate::phone::colors::Palette;
+
+/// The most a badge counts; above it, it says "99+".
+const MOST_COUNTED: u32 = 99;
 
 /// The size of a header's title (Sabra2's `titleLarge`).
 const TITLE_SIZE: Pixels = px(18.);
@@ -76,6 +79,11 @@ pub(in crate::phone) fn drawn_action(
     MaterialTooltip::plain((id, "tip"), label).trigger(button)
 }
 
+/// The badge `id` saying how many things there are: nothing for none, at most "99+".
+pub(in crate::phone) fn count_badge(id: &'static str, count: usize) -> Option<Badge> {
+    (count > 0).then(|| Badge::large(id, count.to_string()).max_count(MOST_COUNTED))
+}
+
 /// The top row, as Sabra2's: the way back (`back`) and what the screen does
 /// (`end`) as round buttons, the screen's `title` between them.
 pub(in crate::phone) fn header(back: Option<IconButton>, title: impl Into<SharedString>, end: impl IntoIterator<Item = AnyElement>, p: &Palette) -> Div {
@@ -133,6 +141,14 @@ mod tests {
                 round_button(state.name(), Symbol::ADD, "Add", rgb(0x292b31).into()).size(TOUCH_TARGET).preview_state(state)
             }))
         }
+    }
+
+    #[test]
+    fn a_badge_counts_the_changes_up_to_99_and_none_shows_nothing() {
+        assert_eq!(count_badge("badge", 0).and_then(|badge| badge.text()), None);
+        assert_eq!(count_badge("badge", 5).and_then(|badge| badge.text()), Some("5".into()));
+        assert_eq!(count_badge("badge", 99).and_then(|badge| badge.text()), Some("99".into()));
+        assert_eq!(count_badge("badge", 100).and_then(|badge| badge.text()), Some("99+".into()));
     }
 
     #[gpui_kit::test]

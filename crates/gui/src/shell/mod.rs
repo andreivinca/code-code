@@ -294,6 +294,12 @@ impl Shell {
                     self.close_project_at(ix, window, cx);
                 }
             }
+            WorkspaceEvent::OpenProjectMemory => {
+                if let Some(ix) = self.project_of(view, cx) {
+                    self.open_project_memory(ix, view.clone(), window, cx);
+                }
+            }
+            WorkspaceEvent::OpenPhoneNotifications => self.open_phone_notifications(view.clone(), window, cx),
             WorkspaceEvent::StartRemoteFlow(kind) => self.start_remote_flow(kind, window, cx),
             WorkspaceEvent::SetChangesLayout(layout) => {
                 self.ide.update(|ide| ide.change_window(|window| window.set_changes_layout(*layout)));

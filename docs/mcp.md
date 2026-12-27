@@ -65,12 +65,16 @@ The handshake's `instructions` are made for the caller, who is one of three:
   advice on how to work;
 - **a project's agent** (a thread a project's chat started): the same, with the workspace its
   thread works in (its folder, and for a worktree its branch and the commit it started from). It
-  carries out its task there;
+  carries out its task there, and reports what came of it with `report_result`;
 - **the Lead's agent** (a thread the Lead's chat started): the same facts, then how to hand a
-  project's work to that project's agent and follow it (`send_chat_message` with `new_thread`,
-  `get_chat_thread` with `wait`, follow-ups to the same `thread_id`). A thread it starts, of a
+  project's work to that project's agent (`send_chat_message` with `new_thread`, follow-ups to the
+  same `thread_id`) and end its turn until it is woken ([Working together](#working-together)). A thread it starts, of a
   project or of another machine's Lead, runs in `auto` unless its call gives a
   `permission_mode`, so it doesn't wait for approvals the user, who talks to the Lead, does not see.
+
+Both kinds of agents of a chat are told how sending work to another thread wakes them, and any
+caller working in a project hears of the project's memory, with its notes in a line each
+([Project memory](#project-memory)).
 
 The chat's host says who a thread's agent is. When an explicit thread cannot be resolved,
 discovery returns error `-32002` so clients don't cache another project's tools.
@@ -194,14 +198,21 @@ work on workpc. Every tool that acts on a project takes it.
 | `switch_branch` | `branch` (required), `project` | `git switch`, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message. Returns the `branch` now checked out. |
 | `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as Remove Project on its row does: its terminals and apps end, with the workspaces its threads work in. With unsaved changes, in the project or in its threads' workspaces, only when `discard`; the error lists the unsaved files. A remote project closes on its machine, which checks what is unsaved there, and leaves the list once it has; with `discard` its machine discards only what it found unsaved when asked (a machine whose code-code is too old to be asked refuses). Returns the projects left. |
 | `move_project` | `to` (required: a zero-based index in the list), `project` | Moves the project to that place in code-code's list, as dragging its row in the Projects panel does; the shown project stays shown. Remembered. Returns the projects in their new order. |
-| `wait_for_events` | `project`, `events` (names to wait for; default all), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time), `missed_some` and `closed`. A thread's agent hears only what happens in the workspace its thread works in; `closed` is true, and the wait ends, once that workspace is closed. See [Events](#events). |
+| `wait_for_events` | `project`, `events` (names to wait for; default all but the `thread_` ones), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time), `missed_some` and `closed`. A thread's agent hears only what happens in the workspace its thread works in; `closed` is true, and the wait ends, once that workspace is closed. See [Events](#events). |
 | `get_editor_context` | `project` | What the user has in front of them: `active_file` with the caret (`line`, `column`) and `selection` (`start`, `end`, `text`), `unsaved_files`, `branch`, `status`, `run` (state and last build counts), `debugger` (state, and where it `paused`), and `next_event`, the seq to wait from. |
 | `get_agent_instructions` | none | The user's suggestions for agents, as the handshake's instructions end with them: `path` (the file) and `text`. For clients that do not show server instructions. |
 | `open_agent_instructions` | none | Shows the suggestions file in an editor tab of the project shown, as **MCP: Open Agent Instructions** does, writing the default suggestions first when there is no file. Returns `opened`, its path. |
+| `get_project_memory` | `project` | The notes the project's agents keep for each other: `path` (the file) and `notes` (`title`, `text`). See [Project memory](#project-memory). |
+| `save_project_memory` | `title` (required), `text` (required), `project` | Keeps a note there, in place of the one with the same title. Returns `path`, `title` and `created`. |
+| `delete_project_memory` | `title` (required), `project` | Forgets a note. Returns `path` and `deleted`. |
+| `open_project_memory` | `project` | Shows the file in an editor tab, as **MCP: Open Project Memory** does, writing it first when there is none. Returns `opened`, its path. |
+| `get_phone_notifications` | none | Whether and where this machine tells the user's phone that an agent waits: `enabled`, `address`, `has_token` and `path` (the settings file, written first when there is none). See [Phone notifications](#phone-notifications). |
+| `set_phone_notifications` | `enabled`, `address` | Turns that on or off, or moves it to another ntfy topic. Turned on, it sends a first message, and changes nothing when the server does not take it. Returns what `get_phone_notifications` does. |
 | `list_chat_threads` | `project` | The project's chat threads with coding agents, as its Chat panel shows them (those it started in other folders too), the one that changed last first: `thread_id`, `title`, `harness` (the agent), `status`, `updated_at_ms`, `changed_files` (how many files are changed where the thread works, untracked ones too; left out outside Git) and `active` (one of the threads the user works with, a dot by the panel's **Threads** button until closed: `close_chat_thread`). See [Chat](#chat). |
-| `send_chat_message` | `text` (required), `thread`, `new_thread` (default false), `agent` (default `claude`), `folder`, `model`, `effort`, `permission_mode`, `attachments`, `steer` (default false), `project` | Sends a coding agent a message, as typing it in the Chat panel does; queued while the agent works on an earlier one, or with `steer` taken into the running turn. `attachments` are files on the project's machine (pictures as images). `model`, `effort` and `permission_mode` set the thread first. It goes to `thread`, else the thread that changed last, else (or with `new_thread`) a new thread of `agent` (`claude`, `codex`, `opencode`, `antigravity`, `kiro`) in the project's folder, or with `folder` (and `new_thread`) in that folder of the project's machine: the chat lists such a thread with its own, as when the user clicks the folder over a new thread in the Chat panel and picks another. Returns `thread_id`. |
-| `get_chat_thread` | `thread`, `transcript` (`none`, `summary` or `full`; default `none`), `wait` (default false), `timeout_seconds` (default 600), `project` | How a thread stands: `status` (`idle`, `running`, `waiting_for_approval`, `error`...), `agent`, `model`, `turns`, `last_turn` (timing, tokens, context) and `latest_reply`, `open_requests` (approvals and questions it waits on) and `queued` (messages waiting); with `transcript`, what was said (`full` adds the tools the agent used). With `wait`, first waits until the agent stops working. The thread that changed last when `thread` is not given. |
-| `stop_chat` | `thread`, `project` | Stops what the thread's agent is doing, as the Chat panel's stop button does. |
+| `send_chat_message` | `text` (required), `thread`, `new_thread` (default false), `agent` (default `claude`), `folder`, `model`, `effort`, `permission_mode`, `attachments`, `steer` (default false), `wake_when_done` (default true), `project` | Sends a coding agent a message, as typing it in the Chat panel does; queued while the agent works on an earlier one, or with `steer` taken into the running turn. `attachments` are files on the project's machine (pictures as images). `model`, `effort` and `permission_mode` set the thread first. It goes to `thread`, else the thread that changed last, else (or with `new_thread`) a new thread of `agent` (`claude`, `codex`, `opencode`, `antigravity`, `kiro`) in the project's folder, or with `folder` (and `new_thread`) in that folder of the project's machine: the chat lists such a thread with its own, as when the user clicks the folder over a new thread in the Chat panel and picks another. Returns `thread_id`. |
+| `get_chat_thread` | `thread`, `transcript` (`none`, `summary` or `full`; default `none`), `wait` (default false), `timeout_seconds` (default 600), `project` | How a thread stands: `status` (`idle`, `running`, `waiting_for_approval`, `error`...), `agent`, `model`, `turns`, `last_turn` (timing, tokens, context) and `latest_reply`, `open_requests` (approvals and questions it waits on) and `queued` (messages waiting), `result` (what its agent reported of the last turn), `spawned_by`, `spawned` (the threads its agent started, with theirs) and `waits_for_spawned`; with `transcript`, what was said (`full` adds the tools the agent used). With `wait`, first waits until the agent stops working. The thread that changed last when `thread` is not given. |
+| `report_result` | `outcome` (required: `done`, `partial`, `blocked`, `failed`), `summary` (required), `commits`, `checks` (`name`, `passed`, `detail`), `open` | What came of the task the calling agent was given, said at the end of its turn: `get_chat_thread` gives it as `result`, and the agent that sent the work is told it. Only for the agent of a chat's thread. |
+| `stop_chat` | `thread`, `project` | Stops what the thread's agent is doing, as the Chat panel's stop button does, and what the threads its agent started are doing. |
 | `close_chat_thread` | `thread` (required), `stop` (default false), `project` | Closes a thread with everything it started, as its × in the menu of active threads does: its agent ends, with what it left running in the background, and so does the workspace of its own it works in (a worktree's), with its apps, terminals and language server, unless another open thread works there. Its conversation and its files stay; opening it or sending it a message starts it again. While something of it still runs, or a file of its workspace is unsaved, it stays open: `closed` is false and `running` says what. Call again with `stop` once the user agreed to end that. What runs in the project's original checkout stays, being shared. A thread idle for a day closes by itself. Returns `thread_id`, `closed` and `running`. |
 | `set_chat_thread` | `thread`, `agent`, `model`, `effort`, `permission_mode`, `title`, `resume_at_reset`, `workspace`, `worktree_path`, `branch`, `project` | Changes what a thread runs with, as the Chat panel's pickers do: its agent (switched between turns), model, reasoning effort, permission mode (`read-only`, `ask-all`, `accept-edits`, `auto`, `full-access`), title, and whether it carries on when its agent's usage limit resets; and where a thread the user started with **+** in a Git project works until its first message (`workspace`: `local` or `worktree`, made at once, or with `worktree_path` a worktree of the repository made before, as `list_worktrees` gives it, on the branch it has), and, while it does not work, the branch it works on (`branch`: its folder switches to it as `git switch` does, forcing nothing; a worktree not made yet is made on it), as the menu in the thread's top row sets them. What is not given stays; `default` goes back to the default. `send_chat_message` takes `model`, `effort` and `permission_mode` too. |
 | `list_chat_models` | `agent` (default `claude`), `project` | The models an agent offers on the project's machine, with the reasoning efforts each accepts, as the model picker lists them. |
@@ -248,7 +259,7 @@ agents to use them only to show the user something.
 What a project shows is the engine's, so every window of the project follows it, on any machine:
 `open_file`, `navigate_back` / `navigate_forward`, `reveal_in_explorer`, `select_terminal`,
 `move_terminal`, `select_terminal_text`, `set_bottom_panel_visibility`, `move_file_tab`, `set_file_view`,
-`move_project`, `open_agent_instructions` and `select_view`.
+`move_project`, `open_agent_instructions`, `open_project_memory` and `select_view`.
 
 How a window lays itself out is the window's own. These tools act on the window of this machine,
 the desktop or the terminal UI, that the user used last, whatever project a call names, and fail
@@ -282,7 +293,26 @@ same threads. A call for a project of another machine runs there, like every pro
 ```
 
 An approval or a question the agent waits for (`status: "waiting_for_approval"`) is answered
-by the person in the Chat panel.
+by the person in the Chat panel, or by an agent they gave that authority to (`answer_chat_request`).
+
+#### Working together
+
+An agent of a chat's thread that sends work to another thread, on any machine, ends its turn: a
+message in its own thread wakes it when that agent ended its turn, failed, was stopped or needs an
+answer. The message starts with `[code-code, not the user]`, and has the thread's `report_result`,
+else its last reply, or the open requests with their ids. `wakes_you` in the answer of
+`send_chat_message` says it will come. It does not when the call says `wake_when_done: false`, or
+the message goes to the thread that started the sender's own.
+
+- What the agent reads itself with `get_chat_thread` it is not told again.
+- A thread whose agent rests while a thread it started still works is not finished: its
+  sender is told once it is. Of a thread on another machine, only its own turn counts.
+- An agent whose thread the user stopped, closed or archived is not woken.
+- What is followed is remembered when code-code restarts.
+
+A thread an agent starts is under its own: `get_chat_thread` lists it in `spawned`, the chat shows
+it as a card with its live status that opens it, and stopping the agent stops it, on other machines
+too. A thread on another machine is not in `spawned`, since that machine's host keeps it.
 
 A project's new thread works where `workspace` says, among what `list_thread_workspaces` lists
 for the project. For a Git project that is `local` (the project's checkout, on its branch with
@@ -300,6 +330,32 @@ to a worktree before its first message.
 ```json
 { "name": "send_chat_message", "arguments": { "project": "Shop", "new_thread": true, "workspace": "worktree", "text": "Implement the search filter." } }
 ```
+
+#### Project memory
+
+Each project has notes its agents share, in whichever thread, worktree or harness they work:
+decisions and why, constraints, traps that the code, its history and its docs do not say. They are
+a Markdown file per project on the project's machine, in `project-memory` of code-code's config
+folder: each `## title` starts a note. An agent is given the titles, with the start of each note, at
+the handshake (the newest 40), and reads the rest with `get_project_memory`. The user reads and
+edits the file with ☰ > File > Open Project Memory (**MCP: Open Project Memory** in the palette).
+It is not part of the repository.
+
+#### Phone notifications
+
+A machine can tell the user's phone that an agent waits for them while code-code is not open there.
+When a thread of one of its chats has waited 30 seconds for an approval or an answer, it posts a
+message to a topic of an [ntfy](https://ntfy.sh) server, ntfy.sh or the user's own, which the ntfy
+app on the phone shows. The message says that an agent waits, and nothing of what it asks. Its link,
+`codecode://thread/<id>`, opens the thread in code-code on the phone. It has
+ntfy's default priority: a high one vibrates long. Android may hold it back for a while on ntfy.sh,
+unless the topic has **Instant delivery** on in the ntfy app.
+
+It is off until the user turns it on, on each machine: with `set_phone_notifications`, or in
+`phone-notifications.json` of code-code's config folder (☰ > File > Phone Notifications): `enabled`,
+`address` (the topic; the one it starts with cannot be guessed, and who knows it can read the
+messages) and `token`, for a server that asks for one. On an Android phone, the inbox behind the bell
+turns it on with a tap once the ntfy app is installed, and has the app listen to the address.
 
 ### Terminal examples
 
@@ -426,6 +482,9 @@ for it instead of polling: start the app, then `wait_for_events` with `events: [
 | `file_edited` / `file_saved` | `path`: a file got unsaved changes (in a window or by an agent) / was saved |
 | `branch_switched` | `branch` |
 | `diagnostics_changed` | `errors`, `warnings`: the language server finds another number of them in the code than before; `get_diagnostics` lists them |
+| `thread_finished` | `thread_id`, `title`, `spawned_by`, `outcome` (what its agent reported, if it did), `stopped`: the agent of a thread of the project's chat ended its turn |
+| `thread_failed` | `thread_id`, `title`, `spawned_by`, `error`: its turn failed |
+| `thread_needs_answer` | `thread_id`, `title`, `spawned_by`, `requests`: it waits for these approvals or answers |
 | `error` | `title`, `message`: something failed that the window shows the user (a file that cannot be saved, a branch git refuses, a remote project that cannot open) |
 
 Without `since`, only what happens after the call counts. Passing each answer's `next` as the
@@ -433,6 +492,10 @@ following call's `since` misses nothing in between; the log keeps the last 1000 
 (`missed_some` says older ones were dropped). The log compares a project's state each time it
 changes (after 150 ms of quiet), so a terminal that opens and ends within that is not seen.
 A remote project's events come from its machine.
+
+The `thread_` events come only to a wait that names them, and are logged from the first such wait
+(or the first message an agent sends to another thread) on. A project's wait hears of the threads
+of that project; one with `project: "@lead"` of every thread of the machine.
 
 ### Context for hooks
 

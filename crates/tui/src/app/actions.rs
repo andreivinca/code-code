@@ -10,6 +10,7 @@ use code_code_core::git::Change;
 use code_code_core::ide::{ProjectRef, ProjectsView, saved_all};
 use code_code_core::plugin::BuildScope;
 use code_code_core::plugin::remote::ReviewedClose;
+use code_code_core::runtime::LocalFuture;
 use code_code_core::state::{ChangesLayout, RightPanelTab, Side};
 use code_code_core::workspace::{Command, Document, Reply, SaveError, Step, Unsaved};
 use loft_protocol::ThreadId;
@@ -135,6 +136,8 @@ pub enum Action {
     ShowWhere(Places),
     AddWatch,
     OpenAgentInstructions,
+    OpenProjectMemory,
+    OpenPhoneNotifications,
     /// Pass this on to the workspace shown.
     Send(Box<Command>),
     /// Do something only what offered it knows of.
@@ -230,6 +233,8 @@ impl Action {
             ("View: Toggle Editor Area", "", Action::Toggle(Panel::Editor)),
             ("View: Toggle Right Panel", "", Action::Toggle(Panel::Right)),
             ("MCP: Open Agent Instructions", "", Action::OpenAgentInstructions),
+            ("MCP: Open Project Memory", "", Action::OpenProjectMemory),
+            ("Phone: Open Notification Settings", "", Action::OpenPhoneNotifications),
             ("Quit", "Ctrl+Q", Action::Quit),
         ]
     }
@@ -443,9 +448,35 @@ impl App {
                 Ok(path) => self.send(Command::OpenFile { path, focus: true }),
                 Err(error) => self.toasts.show("Could not open the agent instructions", format!("{error:#}")),
             },
+            Action::OpenProjectMemory => self.open_project_memory(),
+            Action::OpenPhoneNotifications => self.open_phone_notifications(),
             Action::Send(command) => self.send(*command),
             Action::Do(what) => what(self),
         }
+    }
+
+    /// Show the notes the agents of the project shown share, once its machine says where
+    /// they are.
+    fn open_project_memory(&mut self) {
+        let Some(ix) = self.ide.read().active() else {
+            return;
+        };
+        let locating = self.ide.read().project_memory_file(ix);
+        self.open_located(locating, "Could not open the project's memory");
+    }
+
+    /// Show the settings of the notifications the user's phone gets from this machine.
+    fn open_phone_notifications(&mut self) {
+        let locating = self.ide.read().phone_notifications_file();
+        self.open_located(locating, "Could not open the phone's notification settings");
+    }
+
+    /// Open the file `locating` finds; `failure` heads what the user is told when it finds none.
+    fn open_located(&mut self, locating: LocalFuture<anyhow::Result<PathBuf>>, failure: &'static str) {
+        self.after(locating, move |app, located| match located {
+            Ok(path) => app.send(Command::OpenFile { path, focus: true }),
+            Err(error) => app.toasts.show(failure, format!("{error:#}")),
+        });
     }
 
     fn project_shown(&self) -> Option<ProjectRef> {

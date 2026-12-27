@@ -2,7 +2,8 @@
 //! everything it started.
 
 use std::ffi::OsStr;
-use std::process::{Command, Stdio};
+use std::io::Write as _;
+use std::process::{Command, Output, Stdio};
 
 use anyhow::{Context as _, bail};
 
@@ -40,6 +41,22 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 pub fn output_of(mut command: Command) -> anyhow::Result<String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let output = command.stdout(Stdio::piped()).stderr(Stdio::piped()).output().with_context(|| format!("Could not run {program}"))?;
+    printed(&program, output)
+}
+
+/// What `command` printed to stdout, as [`output_of`] gives it, `input` being all it reads.
+pub fn output_given(mut command: Command, input: &str) -> anyhow::Result<String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| format!("Could not run {program}"))?;
+    let written = child.stdin.take().map_or(Ok(()), |mut stdin| stdin.write_all(input.as_bytes()));
+    let output = child.wait_with_output().with_context(|| format!("Could not run {program}"))?;
+    let printed = printed(&program, output)?;
+    written.with_context(|| format!("{program} did not read its input"))?;
+    Ok(printed)
+}
+
+/// What `program` printed to stdout, when its `output` says that it succeeded.
+fn printed(program: &str, output: Output) -> anyhow::Result<String> {
     if !output.status.success() {
         bail!("{program} failed: {}", String::from_utf8_lossy(&output.stderr).trim());
     }

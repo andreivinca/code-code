@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-ui/src/store.rs, and changed: one selected thread from agent-chat-host, the threads of the window's folder only, new threads bound to a project's workspace when the program showing the chat says so (`project_threads.rs`), without panes, sidebar, terminals, browser, devices, cards and views, and with code-code's artifacts opened in the browser (`StoreEvent::OpenArtifact`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-ui/src/store.rs, and changed: one selected thread from agent-chat-host, the threads of the window's folder only, new threads bound to a project's workspace when the program showing the chat says so (`project_threads.rs`), without panes, sidebar, terminals, browser, devices, cards and views, and with code-code's artifacts opened in the browser (`StoreEvent::OpenArtifact`) and the threads of other projects in their own chats (`StoreEvent::OpenThread`).
 //! UI-side state: the daemon connection, the mirrored workspace, and one
 //! [`ThreadState`] entity per open thread (ADR-0010: client I/O on tokio,
 //! state applied on the GPUI main thread).
@@ -25,7 +25,7 @@ mod workspace_events;
 
 pub use timeline::{CardState, InfoCard, Row, ThreadState, WorkStats, is_steer};
 pub(crate) use timeline::{
-    agent_running, agentloft_mcp_op, is_agent, is_spawn_thread, push_runs, spawned_thread_id,
+    agent_running, agentloft_mcp_op, is_agent, push_runs, spawned_thread_id, starts_thread,
 };
 
 pub(crate) use agent_chat_model::items::is_noise;
@@ -73,6 +73,12 @@ pub enum StoreEvent {
     OpenArtifact {
         thread_id: ThreadId,
         title: String,
+    },
+    /// Show `thread_id`, a thread of the IDE project at `project_path` on this chat's
+    /// machine, in that project's chat.
+    OpenThread {
+        thread_id: ThreadId,
+        project_path: String,
     },
     /// Show what one turn changed in the Changes panel (at `path`, if set).
     OpenTurnDiff {
@@ -296,6 +302,8 @@ pub struct HostActions {
     pub open_agent: bool,
     /// A published artifact ([`StoreEvent::OpenArtifact`]).
     pub open_artifact: bool,
+    /// A thread of another project, in that project's chat ([`StoreEvent::OpenThread`]).
+    pub open_thread: bool,
     /// The pages of the project a thread works in ([`StoreEvent::ShowPage`]), and its
     /// changes even while it has none. The phone opens these pages from the
     /// bottom toolbar and includes search in Explorer.
@@ -304,7 +312,7 @@ pub struct HostActions {
 
 impl Default for HostActions {
     fn default() -> Self {
-        Self { open_agent: true, open_artifact: true, pages: false }
+        Self { open_agent: true, open_artifact: true, open_thread: true, pages: false }
     }
 }
 
@@ -1026,6 +1034,24 @@ impl AppStore {
         } else {
             self.selection = Selection::Thread(id);
             self.refresh_selection(cx);
+        }
+    }
+
+    /// Whether [`Self::open_thread`] shows `thread`: one this chat lists, or one of another
+    /// project when the program showing the chat opens those.
+    pub(crate) fn opens_thread(&self, thread: &loft_protocol::Thread) -> bool {
+        self.lists(thread) || (self.host_actions.open_thread && thread.ide_binding.is_some())
+    }
+
+    /// Show the thread `id`: here when this chat lists it, else in its own project's chat.
+    pub(crate) fn open_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        let Some(thread) = self.workspace.threads.iter().find(|thread| thread.id == id) else {
+            return;
+        };
+        if self.lists(thread) {
+            self.select_thread(id, cx);
+        } else if let Some(binding) = &thread.ide_binding {
+            cx.emit(StoreEvent::OpenThread { thread_id: id, project_path: binding.project_path.clone() });
         }
     }
 
