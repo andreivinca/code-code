@@ -251,8 +251,7 @@ impl App {
         let Some(chat) = self.chats.chat(of).filter(|chat| is_shown && chat.store.selected().is_none()) else {
             return;
         };
-        let next = chat.store.active_threads().first().map(|(active, _)| active.id.clone());
-        if let Some(next) = next {
+        if let Some(next) = chat.store.used_last(closed) {
             return chat.store.select_thread(next);
         }
         if matches!(of, ChatOf::Lead(_)) {

@@ -30,6 +30,26 @@ pub trait ActiveThreads {
     fn set(&self, threads: Vec<ActiveThread>);
 }
 
+/// The threads a chat showed since it opened, the latest left last: which of the active
+/// ones was used last, whatever the agents of the others did since.
+#[derive(Default)]
+pub struct ShownBefore(Vec<ThreadId>);
+
+impl ShownBefore {
+    /// The chat showed `thread` until now.
+    pub fn left(&mut self, thread: &ThreadId) {
+        self.0.retain(|shown| shown != thread);
+        self.0.push(thread.clone());
+    }
+
+    /// The one of `active` used last besides `closed`: the one shown last, or, when none of
+    /// them was shown, the one touched last.
+    pub fn used_last(&self, active: impl IntoIterator<Item = ActiveThread>, closed: &ThreadId) -> Option<ThreadId> {
+        let others = active.into_iter().filter(|entry| entry.id != *closed);
+        others.max_by_key(|entry| (self.0.iter().position(|shown| *shown == entry.id), entry.touched_at_ms)).map(|entry| entry.id)
+    }
+}
+
 /// The most dots shown for the active threads; the others are counted after them.
 const MOST_DOTS: usize = 6;
 
@@ -348,6 +368,20 @@ mod tests {
             let ids: Vec<_> = matching_threads(&workspace, &chat, |_| false, &elsewhere).map(|thread| thread.id.0.as_str()).collect();
             assert_eq!(ids, [expected]);
         }
+    }
+
+    #[test]
+    fn the_thread_shown_last_was_used_last_whatever_worked_since() {
+        let list = || vec![active("new", false, 9), active("child", true, 8), active("parent", false, 5), active("older", false, 1)];
+        let id = |id: &str| ThreadId(id.into());
+        let mut before = ShownBefore::default();
+        assert_eq!(before.used_last(list(), &id("new")), Some(id("child")));
+        for left in ["parent", "older", "parent", "new"] {
+            before.left(&id(left));
+        }
+        assert_eq!(before.used_last(list(), &id("new")), Some(id("parent")));
+        assert_eq!(before.used_last(list().into_iter().skip(3), &id("parent")), Some(id("older")));
+        assert_eq!(before.used_last(vec![active("new", false, 9)], &id("new")), None);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_chat_connect::Where;
-use agent_chat_model::active::{ActiveThread, dots_of, history_of};
+use agent_chat_model::active::{ActiveThread, ShownBefore, dots_of, history_of};
 use agent_chat_model::closing::{Closed, Closes};
 use agent_chat_model::scope::{ChatScope, CreationState, NewThreadRequest, PendingCreation};
 use agent_chat_model::{active, choice, turns};
@@ -165,6 +165,8 @@ pub struct Store {
     unmoved: HashMap<ThreadId, String>,
     /// The closes asked of the host that have not come back yet, in the order asked.
     closes: Closes,
+    /// The threads shown before the one shown now.
+    shown_before: ShownBefore,
     unsent: HashMap<ThreadId, Vec<Outgoing>>,
     models: HashMap<HarnessId, Result<Vec<ModelInfo>, String>>,
     /// The agents whose models were asked for on this connection.
@@ -227,6 +229,7 @@ impl Store {
             moving: HashSet::new(),
             unmoved: HashMap::new(),
             closes: Closes::default(),
+            shown_before: ShownBefore::default(),
             unsent: HashMap::new(),
             models: HashMap::new(),
             models_asked: HashSet::new(),

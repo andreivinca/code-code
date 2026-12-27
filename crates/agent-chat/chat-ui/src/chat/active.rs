@@ -664,7 +664,7 @@ impl ThreadSwitch for ChatView {
 
 impl ChatView {
     /// Close the active thread `id` with everything it started, asking first when something
-    /// of it still runs; when it is the one shown, the next active thread shows if there is
+    /// of it still runs; when it is the one shown, the active thread used last shows if there is
     /// one, else the list of threads ([`Self::show_threads`]).
     pub fn close_active(&mut self, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         let close = ThreadClose::of_chat(self.store.clone(), id.clone(), cx);

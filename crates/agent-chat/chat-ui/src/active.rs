@@ -140,6 +140,7 @@ impl AppStore {
         let now = now_ms();
         let mut active = self.active.list();
         if let Some(left) = left.filter(|left| Some(left) != self.selected.as_ref()) {
+            self.shown_before.left(&left);
             let empty = self.workspace.threads.iter().find(|thread| thread.id == left).is_some_and(|thread| !thread.is_started() && thread.draft_text().is_none());
             match empty {
                 true => {

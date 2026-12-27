@@ -164,7 +164,7 @@ Open a nested folder separately to use its own Makefile.
   terminals and language server of its own worktree; the conversation and the files stay, and
   opening the thread starts them again. If something still runs, or a file there is unsaved,
   code-code says what and asks first. Closing the selected thread
-  shows the next active thread in the same project, or, after the project's last one, the
+  shows the active thread you used last in the same project, or, after the project's last one, the
   first in the menu, with its project. Closing the last active thread of all hides Chat. **Close idle** removes idle threads across
   projects and keeps the selected thread, agents that are working or waiting for you, and
   threads something still runs in.

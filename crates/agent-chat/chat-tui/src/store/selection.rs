@@ -180,6 +180,11 @@ impl Store {
         with_records(self.kept.active.list(), &self.workspace.threads).filter(|(_, thread)| self.lists(thread)).collect()
     }
 
+    /// The active thread the chat lists used last, besides `closed`.
+    pub fn used_last(&self, closed: &ThreadId) -> Option<ThreadId> {
+        self.shown_before.used_last(self.active_threads().into_iter().map(|(active, _)| active), closed)
+    }
+
     fn publish_active(&mut self, id: &ThreadId, activity: ThreadActivity) {
         if self.client.is_none() {
             return;
@@ -213,6 +218,7 @@ impl Store {
         let now = now_ms();
         let mut active = self.kept.active.list();
         if let Some(left) = left {
+            self.shown_before.left(&left);
             let empty = self.workspace.thread(&left).is_some_and(is_empty);
             if empty && active.iter().any(|entry| entry.id == left) {
                 active.retain(|entry| entry.id != left);

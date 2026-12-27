@@ -4,6 +4,7 @@
 //! state applied on the GPUI main thread).
 
 use agent_chat_connect::Where;
+use agent_chat_model::active::ShownBefore;
 use agent_chat_model::closing::Closes;
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity, Window};
 use loft_client::model::WorkspaceModel;
@@ -220,6 +221,8 @@ pub struct AppStore {
     pub(crate) moving: HashSet<ThreadId>,
     /// The closes asked of the host that have not come back yet, in the order asked.
     pub(crate) closes: Closes,
+    /// The threads shown before the one shown now.
+    pub(crate) shown_before: ShownBefore,
     /// Commands an agent offers in a folder, asked without a session
     /// (Codex's skills), by (harness, folder); `None` while asking.
     pub commands: HashMap<(String, String), Option<Vec<loft_protocol::SlashCommandInfo>>>,
@@ -377,6 +380,7 @@ impl AppStore {
             selection: Selection::Immediate,
             moving: Default::default(),
             closes: Closes::default(),
+            shown_before: ShownBefore::default(),
             commands: HashMap::new(),
             unsent: HashMap::new(),
             forking: false,
@@ -860,13 +864,13 @@ impl AppStore {
     }
 
     /// Only a close for this thread can dismiss it. Other updates can arrive while a reopen is in flight.
-    /// The next active thread shows in its place when `shows_next`, if there is one.
+    /// The active thread used last shows in its place when `shows_next`, if there is one.
     pub(crate) fn follow_close(&mut self, shows_next: bool, cx: &mut Context<Self>) {
         let Some(thread_id) = self.selected.clone() else {
             return;
         };
-        let next = self.active_threads().into_iter().map(|(active, _)| active.id).find(|id| shows_next && *id != thread_id);
-        if let Some(next) = next {
+        let next = self.shown_before.used_last(self.active_threads().into_iter().map(|(active, _)| active), &thread_id);
+        if let Some(next) = next.filter(|_| shows_next) {
             self.select_thread(next, cx);
             return;
         }

@@ -885,6 +885,34 @@ fn a_thread_an_agent_started_is_on_a_branch_under_the_one_that_did(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn closing_a_new_thread_goes_back_to_the_one_used_last_and_not_to_its_child(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    let dir = project.dir.to_string_lossy().into_owned();
+    let machine = fixture.profile.id.clone();
+    let chat = ChatKey::project(&machine, &project);
+    let shown = |cx: &mut TestAppContext| fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().borrow().shown(&chat));
+    let parent = fixture.runtime.block_on(Watcher::of(fixture.machine.host())).thread_id().clone();
+    fixture.open_with_the_scripted_agent(project, cx);
+    fixture.tap(SharedString::from(format!("thread-{parent}")), cx);
+    fixture.wait("model-picker", false, cx);
+    assert!(fixture.back(cx));
+    fixture.tap("new-thread", cx);
+    fixture.wait("input-state", false, cx);
+    let new = shown(cx).unwrap();
+    assert_ne!(new, parent);
+    let child = started_by(&fixture, &parent, dir, None, "Child");
+
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait(active_row(&machine, &child), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.tap(ElementId::NamedChild(ElementId::from("drawer-close-thread").into(), format!("{machine}/{new}").into()), cx);
+    fixture.wait(active_row(&machine, &new), true, cx);
+    fixture.settle(cx);
+    assert_eq!(shown(cx), Some(parent));
+}
+
+#[gpui_kit::test]
 fn artifacts_lists_the_threads_the_agent_started_and_opens_a_closed_one(cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);
     let project = fixture.the_project_named(PROJECT);
