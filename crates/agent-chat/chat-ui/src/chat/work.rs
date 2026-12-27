@@ -5,7 +5,8 @@
 //! opens in the program showing the chat, an artifact in the browser, an image large. When something
 //! comes the user has not seen (after they last opened its menu, or after the thread
 //! first showed), the button flashes twice as it fills while hovered, then a dot
-//! pulses on it until they open its menu, where what is new is marked until it closes.
+//! pulses on it (on a phone, its count does) until they open its menu, where what is new is
+//! marked until it closes.
 
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -154,40 +155,23 @@ impl ChatView {
         // The flash and the dot are the button's siblings, never around it: the
         // menu keeps its state by the button's place, which must not change as
         // they come and go, or the click that opens it would close it again.
-        let (flashing, dot) = match unseen {
-            true => news_marks(flash, p, cx),
-            false => (None, None),
-        };
+        let flashing = unseen.then(|| flashing(&flash, p, cx)).flatten();
         let shown = div().relative().flex_none();
-        // A phone's flash is strong: below the button, it leaves the icon clear.
-        let mut shown = match p.phone {
-            true => shown.children(flashing).child(button),
-            false => shown.child(button).children(flashing),
-        }
-        .children(dot);
         if !p.phone {
-            return Some(shown.into_any_element());
+            let dot = unseen.then(|| news_dot(flash, p, cx));
+            return Some(shown.child(button).children(flashing).children(dot).into_any_element());
         }
-        if listed > 0 {
-            let count = Badge::large("artifacts-count", listed.to_string()).max_count(99).color(BadgeColor::Primary);
-            shown = shown.child(div().absolute().top(-px(3.)).right_0().child(count));
-        }
+        // A phone's flash is strong: below the button, it leaves the icon clear.
+        let count = (listed > 0).then(|| count_mark(listed, unseen, cx));
+        let shown = shown.children(flashing).child(button).children(count);
         Some(with_rem_size(px(BASE_PX), shown).into_any_element())
     }
 }
 
-/// What marks the button while there is something new: its flash, named `flash`, unless
-/// motion is reduced, and the dot that pulses on it after.
-fn news_marks(flash: ElementId, p: &Palette, cx: &gpui_kit::App) -> (Option<AnyElement>, Option<AnyElement>) {
-    let dot = div().absolute().right(px(2.))
-        .map(|dot| if p.phone {
-            dot.bottom(px(3.))
-        } else {
-            dot.top(px(2.))
-        })
-        .child(crate::items::pulsing_dot(7., p));
+/// The button's flash for something new, named `flash`; `None` when motion is reduced.
+fn flashing(flash: &ElementId, p: &Palette, cx: &gpui_kit::App) -> Option<AnyElement> {
     if cx.reduce_motion() {
-        return (None, Some(dot.into_any_element()));
+        return None;
     }
     let fill = p.accent;
     let (radius, opacity) = match p.phone {
@@ -199,14 +183,35 @@ fn news_marks(flash: ElementId, p: &Palette, cx: &gpui_kit::App) -> (Option<AnyE
         Animation::new(FLASH),
         move |layer, at| layer.bg(fill.opacity(opacity * flashed(at))),
     );
-    let dot = dot.with_animation(ElementId::NamedChild(flash.into(), "dot".into()), Animation::new(FLASH), |dot, at| {
+    Some(flashing.into_any_element())
+}
+
+/// The dot that pulses on a desktop's button while there is something new, once its flash,
+/// named `flash`, is over.
+fn news_dot(flash: ElementId, p: &Palette, cx: &gpui_kit::App) -> AnyElement {
+    let dot = div().absolute().right(px(2.)).top(px(2.)).child(crate::items::pulsing_dot(7., p));
+    if cx.reduce_motion() {
+        return dot.into_any_element();
+    }
+    dot.with_animation(ElementId::NamedChild(flash.into(), "dot".into()), Animation::new(FLASH), |dot, at| {
         dot.opacity(if at < 1. {
             0.
         } else {
             1.
         })
-    });
-    (Some(flashing.into_any_element()), Some(dot.into_any_element()))
+    })
+    .into_any_element()
+}
+
+/// How many things a phone's menu lists, on its button's corner; it pulses while some are
+/// new (`unseen`), unless motion is reduced.
+fn count_mark(listed: usize, unseen: bool, cx: &gpui_kit::App) -> AnyElement {
+    let count = Badge::large("artifacts-count", listed.to_string()).max_count(99).color(BadgeColor::Primary);
+    let mark = div().absolute().top(-px(3.)).right_0();
+    if !unseen || cx.reduce_motion() {
+        return mark.child(count).into_any_element();
+    }
+    mark.child(crate::items::pulsing(move |opacity| div().opacity(opacity).child(count).into_any_element())).into_any_element()
 }
 
 /// The subagents of `model`'s thread, in the order it started them.
