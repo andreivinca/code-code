@@ -7,8 +7,12 @@
 mod phone;
 
 use super::{ChatTitle, ChatView};
-pub(crate) use agent_chat_model::threads::{in_history, row_title};
-use crate::store::{ConnState, request_in};
+pub(crate) use agent_chat_model::threads::row_title;
+use agent_chat_model::threads::in_tree;
+pub(crate) use agent_chat_model::threads::started_by;
+pub use agent_chat_model::threads::{Family, families, in_family_order};
+use crate::active::{ActiveDot, ActiveThread, DotState};
+use crate::store::{AppStore, ConnState, request_in};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
@@ -92,8 +96,8 @@ fn short_duration(ms: i64) -> String {
 struct Listing<'a> {
     on_top: Vec<&'a Thread>,
     rest: Vec<&'a Thread>,
-    selected: Option<&'a ThreadId>,
-    active: HashMap<&'a ThreadId, usize>,
+    /// Where each active thread comes among them, and how it is kept.
+    active: HashMap<&'a ThreadId, (usize, &'a ActiveThread)>,
     searching: bool,
 }
 
@@ -101,8 +105,7 @@ impl<'a> Listing<'a> {
     fn new(
         threads: Vec<&'a Thread>,
         projects: &[Project],
-        selected: Option<&'a ThreadId>,
-        active: impl Iterator<Item = &'a ThreadId>,
+        active: &'a [ActiveThread],
         query: &str,
     ) -> Self {
         let query = query.trim().to_lowercase();
@@ -111,24 +114,22 @@ impl<'a> Listing<'a> {
             .filter(|project| searching && project.name.to_lowercase().contains(&query))
             .map(|project| &project.id)
             .collect();
-        let active: HashMap<_, _> = active.enumerate().map(|(index, id)| (id, index)).collect();
+        let active: HashMap<_, _> = active.iter().enumerate().map(|(index, entry)| (&entry.id, (index, entry))).collect();
         let (mut on_top, mut rest): (Vec<_>, Vec<_>) = threads.into_iter()
             .filter(|t| {
                 !searching || matching_projects.contains(&t.project_id) || t.title.to_lowercase().contains(&query)
                     || (t.title == "New thread" && row_title(t).to_lowercase().contains(&query))
             })
             .partition(|t| !searching && active.contains_key(&t.id));
-        on_top.sort_by_key(|t| active[&t.id]);
+        on_top.sort_by_key(|t| active[&t.id].0);
         rest.sort_by_key(|t| std::cmp::Reverse(t.updated_at_ms));
-        Self { on_top, rest, selected, active, searching }
+        Self { on_top, rest, active, searching }
     }
 
-    fn is_selected(&self, thread: &Thread) -> bool {
-        self.selected == Some(&thread.id)
-    }
-
-    fn is_active(&self, thread: &Thread) -> bool {
-        self.active.contains_key(&thread.id)
+    /// How the dot of `thread` stands; `None` when it is active no longer.
+    fn dot(&self, thread: &Thread) -> Option<DotState> {
+        let (_, entry) = self.active.get(&thread.id)?;
+        Some(ActiveDot::of(entry, thread, None).state)
     }
 
     /// Whether a search found no thread.
@@ -166,6 +167,12 @@ fn connection_trouble(
             .child(status)
             .into_any_element(),
     )
+}
+
+/// The threads of the chat of `store` that its list shows.
+fn paged_threads(store: &AppStore) -> Vec<&Thread> {
+    let active: HashSet<_> = store.active.list().into_iter().map(|entry| entry.id).collect();
+    store.listed_threads().filter(|thread| in_tree(thread, active.contains(&thread.id))).collect()
 }
 
 fn now_ms() -> i64 {
@@ -272,12 +279,27 @@ impl ChatView {
         self.screen == Screen::Threads
     }
 
-    /// Show the list of threads. A chat whose switch is in the title bar has none: the
-    /// program showing it shows another chat instead, or hides it.
+    /// Whether the window shows the chat of a new thread with nothing in it: no message
+    /// sent, and none being written.
+    pub fn shows_unused(&self, cx: &gpui_kit::App) -> bool {
+        let Some(shown) = self.shown_thread(cx) else {
+            return false;
+        };
+        let written = self.composers.get(&shown).is_some_and(|composer| self.has_draft(&shown, composer, cx));
+        let unused = |thread: &Thread| !thread.is_started() && thread.draft_text().is_none();
+        !written && self.store.read(cx).listed_threads().any(|thread| thread.id == shown && unused(thread))
+    }
+
+    /// Show the list of threads, closing the thread left when nothing is in it. A chat
+    /// whose switch is in the title bar has none: the program showing it shows another
+    /// chat instead, or hides it.
     pub fn show_threads(&mut self, cx: &mut Context<Self>) {
         if self.switch_in_title_bar {
             cx.notify();
             return;
+        }
+        if self.shows_unused(cx) {
+            self.store.update(cx, |store, cx| store.clear_selection(cx));
         }
         self.screen = Screen::Threads;
         self.listed_changes.entries.clear();
@@ -317,7 +339,7 @@ impl ChatView {
         if !shown || store.conn != ConnState::Connected || self.listed_changes.counting {
             return;
         }
-        let thread_ids = self.listed_changes.begin(store.listed_threads().filter(|thread| in_history(thread)));
+        let thread_ids = self.listed_changes.begin(paged_threads(store).into_iter());
         if thread_ids.is_empty() {
             return;
         }
@@ -364,10 +386,10 @@ impl ChatView {
         let search = self.search.clone();
         let query = search.read(cx).value().to_string();
         let store = self.store.read(cx);
-        let threads: Vec<_> = store.listed_threads().filter(|thread| in_history(thread)).collect();
+        let threads = paged_threads(store);
         let changed = self.listed_changes.needs_refresh(&threads);
         let active = store.active.list();
-        let listing = Listing::new(threads, &store.workspace.projects, store.selected.as_ref(), active.iter().map(|entry| &entry.id), &query);
+        let listing = Listing::new(threads, &store.workspace.projects, &active, &query);
         let list = self.phone_list(&listing, p, cx);
         let connection = connection_trouble(&store.conn, store.remote(), p);
         self.drawn_with(changed, cx);
@@ -474,16 +496,16 @@ mod tests {
         let mut draft = thread("New thread", 3);
         draft.native_session_id = None;
         draft.draft = Some("  Older plan\nDetails".into());
-        assert!(in_history(&draft));
-        let list = |query| Listing::new(vec![&newer, &draft, &older], &[], Some(&newer.id), [&older.id, &newer.id].into_iter(), query);
+        assert!(in_tree(&draft, false));
+        let active = [&older, &newer].map(|thread| ActiveThread { id: thread.id.clone(), unread: false, touched_at_ms: 0 });
+        let list = |query| Listing::new(vec![&newer, &draft, &older], &[], &active, query);
         let all = list("");
         assert_eq!(all.on_top.iter().map(|t| row_title(t)).collect::<Vec<_>>(), ["older", "newer"]);
-        assert!(all.is_selected(&newer));
         assert_eq!(row_title(all.rest[0]), "Older plan");
         let filtered = list(" OLDER ");
         assert!(filtered.on_top.is_empty());
         assert_eq!(filtered.rest.iter().map(|t| row_title(t)).collect::<Vec<_>>(), ["Older plan", "older"]);
-        assert!(filtered.is_active(&older));
+        assert!(filtered.dot(&older).is_some() && filtered.dot(&draft).is_none());
         assert!(list("unrelated").none_match());
     }
 

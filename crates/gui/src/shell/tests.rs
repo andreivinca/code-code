@@ -475,6 +475,32 @@ impl Fixture {
         });
     }
 
+    /// Have the host say that the agent of `parent` started `child`, a thread not started yet, as code-code does when
+    /// one agent sends work to another.
+    fn put_under(&self, child: &ThreadId, parent: &ThreadId) {
+        let (host, request) = (self.host.clone(), loft_protocol::Request::SetThreadParent { thread_id: child.clone(), parent: parent.clone() });
+        chat_runtime::handle().block_on(async move {
+            let (ours, theirs) = tokio::io::duplex(BUFFER);
+            host.serve(theirs);
+            let (client, _events) = Client::connect_over(Box::new(ours), ClientKind::LocalUi, "test", &[]).await.unwrap();
+            client.request(request).await.unwrap();
+        });
+    }
+
+    /// Wait until the row `child` stands under `parent`, set in from it.
+    fn until_on_branch(&self, parent: &str, child: &str, cx: &mut TestAppContext) {
+        self.until(&format!("{child} on a branch under {parent}"), cx, |this, cx| {
+            cx.update_window(this.window, |_, window, cx| {
+                window.render_frame(cx);
+                let (Some(parent), Some(child)) = (window.try_find(parent.to_owned()), window.try_find(child.to_owned())) else {
+                    return false;
+                };
+                let (parent, child) = (parent.bounds(), child.bounds());
+                child.top() >= parent.bottom() && child.left() > parent.left() && child.right() <= parent.right()
+            }).unwrap()
+        });
+    }
+
     /// Two threads of `app` its agent answered: the first working in a worktree of its
     /// own, the second, shown, in the project; and that worktree.
     fn two_threads(&self, cx: &mut TestAppContext) -> (ThreadId, PathBuf, ThreadId) {

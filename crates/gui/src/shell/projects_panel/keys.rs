@@ -2,6 +2,7 @@
 //! a row, Enter shows it, and Left and Right on a machine or a project with threads fold
 //! what is under it.
 
+use agent_chat_ui::chat::in_family_order;
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
@@ -26,7 +27,8 @@ impl Level<'_> {
         for row in &self.own {
             choices.push(Choice::Project(row.ix));
             if !row.collapsed {
-                choices.extend(row.threads.iter().map(|thread| Choice::Thread(row.ix, thread.id.clone())));
+                let threads = in_family_order(row.threads.iter().collect(), |thread| (&thread.id, thread.started_by.as_ref()));
+                choices.extend(threads.into_iter().map(|thread| Choice::Thread(row.ix, thread.id.clone())));
             }
         }
         for (machine, level) in &self.added {

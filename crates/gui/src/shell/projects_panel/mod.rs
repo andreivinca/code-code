@@ -219,8 +219,7 @@ impl Render for ProjectsPanel {
         let shown = self.rows(&view, lead.as_deref(), cx);
         let muted = cx.theme().muted_foreground;
         let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), threads: &self.threads, numbered: self.numbered.as_ref(), chosen: self.choice_shown(window, cx) };
-        let mut items = Vec::new();
-        tree.add_level(tree.level(lead.as_deref(), shown), &mut items, cx);
+        let items = tree.root(tree.level(lead.as_deref(), shown), cx);
         let nothing = (!view.search.trim().is_empty() && items.is_empty()).then(|| div().px_3().py_2().text_sm().text_color(muted).child("No projects match"));
 
         v_flex()

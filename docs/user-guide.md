@@ -108,15 +108,16 @@ Open a nested folder separately to use its own Makefile.
   **Projects** heading and search box, then each machine it added. A project's row shows
   its kind's icon, its name, and **Running** or **Building** while its program runs or
   builds; below it, a row for each active thread of its chat, with its dot and title,
-  highlighted while the project shows it. The chevron at the end of the project's row folds
+  highlighted while the project shows it, and one that another thread's agent started on a
+  branch under that thread. The chevron at the end of the project's row folds
   those rows into dots under its name, and unfolds them; with the pointer over the row,
   **+** starts a new thread there. With Chat visible, clicking the project name resumes
   its last thread and workspace, even if the thread was closed. If there is no saved
   selection, Chat opens the most recently used thread or starts one if there is no history.
   A machine's row is a band with a
   computer icon, its name, whether it is online and the address it is reached at (and
-  through which machine); its projects and the machines it added hang below it, further in, with a line
-  down from its icon. A machine starts collapsed; click it to expand it, which connects to it
+  through which machine); its projects and the machines it added hang below it, further in, on the
+  branches of a line down from its icon. A machine starts collapsed; click it to expand it, which connects to it
   and shows its projects (or says that none is open), then the machines it added, as deep as
   they go; click it again to collapse it; **Reconnect**
   shows on a machine gone offline. **+** (on the heading for the Lead's machine, on its row
@@ -135,12 +136,13 @@ Open a nested folder separately to use its own Makefile.
   and where it works (the project folder or its own worktree).
   The dots in the title bar cover all open projects, even when the Projects panel is hidden
   or filtered, and the Leads of this machine and of those connected. The thread used last comes first,
-  followed by the others in order of most recent activity. A Lead's thread has a golden border
+  followed by the others in order of most recent activity; in the list, a thread another one's agent started
+  is on a branch under that one. A Lead's thread has a golden border
   around its dot and a golden title; choosing it shows it in the Lead panel.
   Click the dots or choose **View: Switch Threads...** in the command palette to search
   by title, project or machine. Below the active threads, **Load more** shows six more
   closed threads at a time. Select one to reopen it.
-  Hold **Ctrl** and press **Tab** to cycle through active threads, or **Shift+Tab** to go
+  Hold **Ctrl** and press **Tab** to cycle through active threads, in the order you last used them, or **Shift+Tab** to go
   backwards. Release **Ctrl** to open the highlighted thread or press **Escape** to cancel.
   Choose a thread to switch to its project and workspace. If Chat is hidden, it stays hidden.
   Press **Ctrl+N** or click **+** to the right of the dots to show Chat and start a thread

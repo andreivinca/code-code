@@ -8,6 +8,7 @@ mod sheet_style;
 mod split;
 mod surface;
 mod swipe;
+mod tree;
 
 pub use buttons::{TOUCH_TARGET, button_group, grouped_button, icon_segments};
 pub use gpui_kit_material::tokens::shape::RADIUS_EXTRA_LARGE as SHEET_RADIUS;
@@ -18,3 +19,4 @@ pub use sheet_style::{SheetHeader, sheet_body, sheet_detail, sheet_group, sheet_
 pub use split::{Split, split};
 pub use surface::{GROUP_RADIUS, card, floating};
 pub use swipe::swipe_up_to_dismiss;
+pub use tree::{BRANCH_LINE, Branch, tree, tree_part};

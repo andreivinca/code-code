@@ -181,7 +181,7 @@ impl Render for AgentView {
         let header = h_flex()
             .gap_3()
             .items_center()
-            .child(
+            .children(crate::brand::agent_logo(model.thread.harness.as_str(), px(17.), &p).map(|logo| {
                 div()
                     .flex_none()
                     .size(px(32.))
@@ -192,12 +192,8 @@ impl Render for AgentView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(crate::brand::agent_logo(
-                        model.thread.harness.as_str(),
-                        px(17.),
-                        &p,
-                    )),
-            )
+                    .child(logo)
+            }))
             .child(
                 v_flex()
                     .flex_1()

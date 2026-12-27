@@ -1,9 +1,10 @@
 //! The list of threads as a phone shows it, as Sabra2's "Action required"
 //! (its `ActionGroup` and `ActionRow`): rounded groups of rows under a
-//! heading, each row with its agent in a circle tinted by the thread's
-//! state, its title, how many files it changed and its state in that tint.
+//! heading, each row with the thread's dot, its agent's logo, its title, how
+//! many files it changed and its state in that state's color.
 
-use super::{Listing, no_match, now_ms, row_title, short_duration};
+use super::{Family, Listing, families, no_match, now_ms, row_title, short_duration, started_by};
+use crate::active::{DOT_SIZE, dot};
 use crate::brand::agent_logo;
 use crate::press::ClaimsPress as _;
 use crate::spinner::Spinner;
@@ -13,8 +14,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
+    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, px,
 };
+use code_code_touch_kit::{BRANCH_LINE, Branch, tree};
 use loft_protocol::{Thread, ThreadStatus};
 
 /// Sabra2's spacing steps that the list uses.
@@ -27,15 +29,30 @@ const XL: Pixels = px(24.);
 /// The least height of a row.
 const ROW_HEIGHT: Pixels = px(56.);
 
-/// The tinted circle a row starts with, and the agent's logo in it.
+/// The width of what a thread's row starts with: its dot, or the clock of a closed one.
+const MARK_WIDTH: Pixels = px(16.);
+
+/// The agent's logo before a thread's title.
+const LOGO_SIZE: Pixels = px(16.);
+
+/// The tinted circle of the row that starts a thread, and the icon in it.
 const ICON_CIRCLE: Pixels = px(36.);
 const ICON_SIZE: Pixels = px(18.);
 
-/// How much of its state's color fills a row's circle (Sabra2's alpha 0x1F).
+/// How much of its color fills that circle (Sabra2's alpha 0x1F).
 const ICON_TINT: f32 = 0.12;
 
-/// Where the line between two rows starts: under the titles, clear of the circles.
-const HAIRLINE_INSET: Pixels = px(60.);
+/// Where the line between two rows starts: under the logos, clear of the dots.
+const HAIRLINE_INSET: Pixels = px(40.);
+
+/// Where the line above a row on a branch starts in it: under the logo of the row above.
+const BRANCH_HAIRLINE_INSET: Pixels = px(5.);
+
+/// How thick that line is.
+const HAIRLINE: Pixels = px(1.);
+
+/// The space between a thread's dot and the line to the threads it started.
+const DOT_CLEARANCE: Pixels = px(4.);
 
 /// The sizes of a heading, of a row's title and state, and of what is under the title.
 const HEADING_SIZE: Pixels = px(18.);
@@ -48,7 +65,8 @@ const CLOSE_BUTTON: Pixels = px(32.);
 impl ChatView {
     /// The list as a phone shows it: a group with the row that starts a new
     /// thread, then the active threads and the closed ones, each in a group
-    /// under its heading when any is active.
+    /// under its heading when any is active. An active thread another one
+    /// started is on a branch under it.
     pub(super) fn phone_list(&self, listing: &Listing, p: &Palette, cx: &Context<Self>) -> AnyElement {
         let mut page = v_flex().px(LG).pt(LG).pb(XL).gap(SM);
         if !listing.searching {
@@ -71,11 +89,31 @@ impl ChatView {
 
     /// The rows of `threads`, in one group.
     fn phone_group(&self, threads: &[&Thread], listing: &Listing, p: &Palette, cx: &Context<Self>) -> AnyElement {
-        let rows = threads.iter().enumerate().map(|(ix, thread)| self.phone_row(thread, (ix, threads.len()), listing, p, cx)).collect::<Vec<_>>();
+        let families = families(threads.to_vec(), |thread| (&thread.id, started_by(thread)));
+        let rows = families.iter().enumerate().map(|(ix, family)| self.phone_family(family, (ix, families.len()), listing, p, cx)).collect();
         group(rows, p)
     }
 
-    /// The row of `thread`: its agent in a circle tinted by its state, its
+    /// The row of a thread over those of the threads it started, on branches with a line above
+    /// each; `(ix, count)`: where they are in their group.
+    fn phone_family(&self, family: &Family<&Thread>, (ix, count): (usize, usize), listing: &Listing, p: &Palette, cx: &Context<Self>) -> AnyElement {
+        if family.children.is_empty() {
+            return self.phone_row(family.row, (ix, count), listing, p, cx);
+        }
+        // Its branches come between its row and the group's end.
+        let row = self.phone_row(family.row, (ix, count + 1), listing, p, cx);
+        let branches = family.children.iter().map(|child| {
+            let hairline = div().ml(BRANCH_HAIRLINE_INSET).h(HAIRLINE).bg(p.border);
+            let content = v_flex().child(hairline).child(self.phone_family(child, (0, 1), listing, p, cx)).into_any_element();
+            // The branch goes to the middle of the row, below the hairline.
+            Branch { content, row_height: ROW_HEIGHT + 2. * HAIRLINE }
+        }).collect();
+        let line_inset = MD + (MARK_WIDTH - BRANCH_LINE) / 2.;
+        let rise = (ROW_HEIGHT - px(DOT_SIZE)) / 2. - DOT_CLEARANCE;
+        v_flex().child(row).child(tree(branches, rise, p.background, p.muted_foreground).ml(line_inset)).into_any_element()
+    }
+
+    /// The row of `thread`: its dot, or a clock when it is closed, its agent's logo, its
     /// title, how many files it changed, its state, and a
     /// button that closes it when it is active; `(ix, count)`: where it is in
     /// its group.
@@ -84,16 +122,22 @@ impl ChatView {
         let tone = tone(thread, p);
         let title = div().truncate().text_size(TITLE_SIZE).font_weight(FontWeight::MEDIUM).text_color(p.foreground).child(row_title(thread).to_owned());
         let changes = self.changes_mark(thread, p).map(|mark| mark.text_size(DETAIL_SIZE).test_support());
-        let close = listing.is_active(thread).then(|| self.close_button(thread, p, cx));
+        let state_dot = listing.dot(thread);
+        let close = state_dot.map(|_| self.close_button(thread, p, cx));
+        let mark = match state_dot {
+            Some(state) => dot(state, p),
+            None => Icon::new(IconName::Clock).with_size(MARK_WIDTH).text_color(p.muted_foreground).into_any_element(),
+        };
         let content = h_flex()
             .pl(MD)
             .pr(SM)
             .py(SM)
             .gap(MD)
             .items_center()
-            .when(listing.is_selected(thread), |d| d.bg(p.selected))
-            .child(circle(tone).child(agent_logo(thread.harness.as_str(), ICON_SIZE, p)))
-            .child(v_flex().flex_1().min_w_0().child(title))
+            .child(h_flex().flex_none().w(MARK_WIDTH).justify_center().child(mark))
+            .child(h_flex().flex_1().min_w_0().gap(SM)
+                .children(agent_logo(thread.harness.as_str(), LOGO_SIZE, p))
+                .child(div().flex_1().min_w_0().child(title)))
             .children(changes)
             .child(div().flex_none().child(state(thread, tone, p)))
             .children(close)
@@ -176,7 +220,7 @@ fn state(thread: &Thread, tone: Hsla, p: &Palette) -> AnyElement {
     }
 }
 
-/// A row's round icon, its background tinted with `tone`.
+/// A round icon, its background tinted with `tone`.
 fn circle(tone: Hsla) -> Div {
     div().size(ICON_CIRCLE).flex_none().flex().items_center().justify_center().rounded_full().bg(tone.opacity(ICON_TINT))
 }

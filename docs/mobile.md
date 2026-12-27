@@ -77,7 +77,8 @@ composer. On the list of threads it floats, as on the other pages. It hides whil
 keyboard is open and returns when the
 keyboard closes, even if the composer retains focus. The Changes badge
 counts modified files. Artifacts in the header lists published items, the
-images of the agent's replies and subagents, with their combined count on its badge. Explorer's search bar
+images of the agent's replies, its subagents and the threads it started, closed ones too, with
+their combined count on its badge. Tap a thread to open it, in its own project's chat when it is of another. Explorer's search bar
 finds text across the thread's workspace. Select a match to open its file.
 From the list of threads the pages act on the project's own folder, on the branch it
 is on, and Chat starts a new thread.
@@ -155,7 +156,9 @@ as +N. While the conversation's machine is being reached, directly or through an
 the button stays, with a spinner in place of that machine's dots, and the drawer starts with a loading row
 for each machine being reached. The button of Projects does so for all the machines, except
 one that was not reached when tried again. Tap the dots to open the drawer. In the flat list the first rows
-match the dots from left to right, followed by the threads counted in +N.
+match the dots from left to right, followed by the threads counted in +N. A thread an agent
+started is on a branch under the thread that started it instead, as a project is under its machine; so it is
+on the list of threads of its project. It stands alone when that thread is not in the same list.
 The + button starts a conversation in the current project or Lead chat.
 Both stand at the right end of the header, with Artifacts. At its left end is the name of
 the project, or of the machine behind the Lead's crown, cut short when there is no room.

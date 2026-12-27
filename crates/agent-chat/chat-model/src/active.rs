@@ -9,7 +9,7 @@ use loft_client::model::WorkspaceModel;
 use loft_protocol::{IDLE_CLOSE_MS, Project, Thread, ThreadId, ThreadStatus};
 
 use crate::scope::ChatScope;
-use crate::threads::{in_history, row_title};
+use crate::threads::{in_history, row_title, started_by};
 
 /// A thread the chat holds active.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,6 +93,8 @@ pub struct ActiveDot {
     pub harness: String,
     pub title: String,
     pub state: DotState,
+    /// The thread whose agent started it.
+    pub started_by: Option<ThreadId>,
 }
 
 impl ActiveDot {
@@ -117,6 +119,7 @@ impl ActiveDot {
             harness: thread.harness.as_str().to_string(),
             title: row_title(thread).to_owned(),
             state: DotState { shown: false, status: ThreadStatus::Idle, lead: false, unread: false },
+            started_by: started_by(thread).cloned(),
         }
     }
 

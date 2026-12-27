@@ -357,7 +357,7 @@ impl ModelPicker {
                                 gpui_kit::component::tooltip::Tooltip::new(reason).build(window, cx)
                             })
                     })
-                    .child(crate::brand::agent_logo(id, px(13.), p))
+                    .children(crate::brand::agent_logo(id, px(13.), p))
                     .child(name.clone())
                     .when(!locked, |d| {
                         d.on_click(cx.listener(move |this, _, _, cx| {
@@ -479,7 +479,7 @@ impl ModelPicker {
                 .text_sm()
                 .when(active, |d| d.bg(p.selected))
                 .when(!active, |d| d.hover(|d| d.bg(p.hover)))
-                .child(crate::brand::agent_logo(snap.harness.as_str(), px(14.), p))
+                .children(crate::brand::agent_logo(snap.harness.as_str(), px(14.), p))
                 .child(
                     div()
                         .flex_none()

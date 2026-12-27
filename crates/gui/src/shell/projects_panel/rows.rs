@@ -2,12 +2,14 @@
 //! its git branch and the dots of its chat's threads (as the chat's header shows them),
 //! and at its end what it is doing (running, building) and whether it has unsaved files.
 //! Unless folded, a row of each of its chat's threads at work follows it, in place of the
-//! dots, which shows the project with that thread.
+//! dots, which shows the project with that thread; one another of them started is on a
+//! branch under it.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use agent_chat_ui::active::{ActiveDot, dot as thread_dot, shown_dots};
+use agent_chat_ui::active::{ActiveDot, DOT_SIZE, dot as thread_dot, shown_dots};
+use agent_chat_ui::chat::{Family, families};
 use agent_chat_ui::store::request_in;
 use agent_chat_ui::theme::Palette;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -24,17 +26,20 @@ use super::tree::Tree;
 use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::workspace::RunState;
+use code_code_touch_kit::{BRANCH_LINE, Branch, tree as branches_of};
 use loft_protocol::{Request, Response, ThreadId};
 
 use crate::theme;
 use crate::ui::{buttons, icons, menus, sliding};
 
 /// The height of a project's row.
-const HEIGHT: Pixels = px(40.);
+pub(super) const HEIGHT: Pixels = px(40.);
 /// The height of the row of a thread at work under its project's row.
 const THREAD_HEIGHT: Pixels = px(26.);
 /// Space between thread rows and around the expanded list.
 const THREAD_GAP: Pixels = px(3.);
+/// The space between a thread's dot and the line to the threads it started.
+const DOT_CLEARANCE: Pixels = px(4.);
 /// The group of a project's row, whose buttons show while the pointer is over it.
 const ROW_GROUP: &str = "project-row";
 const THREAD_GROUP: &str = "project-thread-row";
@@ -47,6 +52,18 @@ pub(super) const TILE_ICON_SIZE: Pixels = px(14.);
 pub(super) const INSET: Pixels = px(10.);
 /// The space between a row's tile and its name.
 pub(super) const GAP: Pixels = px(10.);
+/// The room for a thread's dot and around it: in line with the projects' tiles, or close to
+/// the branch it is on.
+#[derive(Clone, Copy)]
+struct DotRoom {
+    before: Pixels,
+    width: Pixels,
+    after: Pixels,
+}
+
+const UNDER_TILE: DotRoom = DotRoom { before: INSET, width: TILE_SIZE, after: GAP };
+const ON_BRANCH: DotRoom = DotRoom { before: px(4.), width: px(DOT_SIZE), after: px(8.) };
+
 /// The line height of a project's name and the line under it, a little tighter than the text's.
 const NAME_LINES_HEIGHT: f32 = 1.5;
 
@@ -202,10 +219,25 @@ fn branch_label(ix: usize, branch: SharedString, cx: &App) -> impl IntoElement {
         .test_support()
 }
 
+/// The row of a thread, as [`thread_row`] draws it, over those of the threads its agent
+/// started, on branches under its dot.
+fn thread_family(ix: usize, owner: &ProjectRef, family: Family<ActiveDot>, room: DotRoom, selected: Option<&ThreadId>, tree: &Tree<'_>, cx: &App) -> AnyElement {
+    let Family { row, children } = family;
+    let is_selected = selected == Some(&row.id);
+    let row = thread_row(ix, owner, row, room, is_selected, tree, cx);
+    if children.is_empty() {
+        return row;
+    }
+    let branches = children.into_iter().map(|child| Branch { content: thread_family(ix, owner, child, ON_BRANCH, selected, tree, cx), row_height: THREAD_HEIGHT }).collect();
+    let rise = (THREAD_HEIGHT - px(DOT_SIZE)) / 2. - DOT_CLEARANCE;
+    let under = branches_of(branches, rise, cx.theme().sidebar, cx.theme().muted_foreground);
+    v_flex().child(row).child(under.ml(room.before + (room.width - BRANCH_LINE) / 2.)).into_any_element()
+}
+
 /// The row of `thread`, one of the threads at work of the project `owner` at `ix`, under the
-/// project's row: its dot and its title, highlighted while the project shows it.
+/// project's row: its dot, in its `room`, and its title, highlighted while the project shows it.
 /// Clicking the row opens the thread. Its close button appears on hover.
-fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, selected: bool, tree: &Tree<'_>, cx: &App) -> AnyElement {
+fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, room: DotRoom, selected: bool, tree: &Tree<'_>, cx: &App) -> AnyElement {
     let palette = Palette::of(cx);
     let theme = cx.theme();
     let (hover, active_bg) = (theme.list_hover, theme.list_active);
@@ -227,7 +259,7 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, selected: bool, 
         .tooltip(tooltip)
         .h(THREAD_HEIGHT)
         .flex_none()
-        .pl(INSET)
+        .pl(room.before)
         .pr_1()
         .rounded(px(6.))
         .cursor_pointer()
@@ -237,7 +269,7 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, selected: bool, 
             (false, true) => el.bg(hover),
             (false, false) => el.hover(|s| s.bg(hover)),
         })
-        .child(h_flex().w(TILE_SIZE).mr(GAP).flex_none().justify_center().child(thread_dot(thread.state, &palette)))
+        .child(h_flex().w(room.width).mr(room.after).flex_none().justify_center().child(thread_dot(thread.state, &palette)))
         .child(div().flex_1().min_w_0().mr_1().truncate().child(thread.title))
         .child(div().flex_none().invisible().group_hover(THREAD_GROUP, |s| s.visible()).child(close))
         .on_click(move |_, _, cx| {
@@ -335,10 +367,10 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
     let dots = (!dotted.is_empty()).then(|| thread_dots(ix, &row.owner, dotted, tree, cx).flex_none());
     let branch = (!row.branch.is_empty()).then(|| branch_label(ix, row.branch.clone(), cx));
     let under_name = (branch.is_some() || dots.is_some()).then(|| h_flex().min_w_0().gap_2().children(branch).children(dots));
-    let thread_rows: Vec<AnyElement> = listed.into_iter().map(|thread| {
-        let selected = row.selected.as_ref() == Some(&thread.id);
-        thread_row(ix, &row.owner, thread, selected, tree, cx)
-    }).collect();
+    let thread_rows: Vec<AnyElement> = families(listed, |thread| (&thread.id, thread.started_by.as_ref()))
+        .into_iter()
+        .map(|family| thread_family(ix, &row.owner, family, UNDER_TILE, row.selected.as_ref(), tree, cx))
+        .collect();
     let row_element = h_flex()
         .id(("project", ix))
         .group(ROW_GROUP)

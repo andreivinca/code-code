@@ -836,3 +836,84 @@ fn the_drawer_follows_a_remote_approval_without_opening_a_chat(cx: &mut TestAppC
     assert!(fixture.back(cx));
     assert!(!fixture.drawer_open(cx));
 }
+
+/// A thread of the folder `dir` that the agent of `parent` started, active, its draft `text`.
+fn started_by(fixture: &Fixture, parent: &ThreadId, dir: String, binding: Option<IdeBinding>, text: &str) -> ThreadId {
+    let host = fixture.machine.host();
+    let id = fixture.runtime.block_on(host.draft_thread(dir, binding, text)).unwrap();
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    let parent = loft_protocol::Request::SetThreadParent { thread_id: id.clone(), parent: parent.clone() };
+    fixture.runtime.block_on(desktop.request(parent)).unwrap();
+    let open = loft_protocol::Request::SetThreadActive { thread_id: id.clone(), activity: loft_protocol::ThreadActivity::Open, stop: false };
+    fixture.runtime.block_on(desktop.request(open)).unwrap();
+    id
+}
+
+/// Where the row `child` stands: under `parent` and set in from it.
+fn check_branch(fixture: &Fixture, parent: impl Into<ElementId>, child: impl Into<ElementId>, cx: &mut TestAppContext) {
+    let (parent, child) = (parent.into(), child.into());
+    fixture.wait(child.clone(), false, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let (parent, child) = (window.find(parent).bounds(), window.find(child).bounds());
+        assert!(child.top() >= parent.bottom() && child.left() > parent.left(), "{child:?} is not on a branch under {parent:?}");
+        assert!(child.right() <= window.viewport_size().width);
+    }).unwrap();
+}
+
+#[gpui_kit::test]
+fn a_thread_an_agent_started_is_on_a_branch_under_the_one_that_did(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    let dir = project.dir.to_string_lossy().into_owned();
+    let parent = fixture.runtime.block_on(Watcher::of(fixture.machine.host())).thread_id().clone();
+    let child = started_by(&fixture, &parent, dir.clone(), None, "Child");
+    let grandchild = started_by(&fixture, &child, dir, None, "Grandchild");
+    let machine = fixture.profile.id.clone();
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    check_branch(&fixture, active_row(&machine, &parent), active_row(&machine, &child), cx);
+    check_branch(&fixture, active_row(&machine, &child), active_row(&machine, &grandchild), cx);
+    assert!(fixture.back(cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+
+    fixture.ask(Ask::Project { machine, project }, cx);
+    let row = |thread: &ThreadId| SharedString::from(format!("thread-{thread}"));
+    check_branch(&fixture, row(&parent), row(&child), cx);
+    check_branch(&fixture, row(&child), row(&grandchild), cx);
+    fixture.tap(row(&grandchild), cx);
+    fixture.wait("model-picker", false, cx);
+}
+
+#[gpui_kit::test]
+fn artifacts_lists_the_threads_the_agent_started_and_opens_a_closed_one(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    let chat = ChatKey::project(&fixture.profile.id, &project);
+    let parent = fixture.runtime.block_on(Watcher::of(fixture.machine.host())).thread_id().clone();
+    let child = started_by(&fixture, &parent, project.dir.to_string_lossy().into_owned(), None, "Child");
+    fixture.runtime.block_on(fixture.machine.host().close(child.0.clone(), false)).unwrap();
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.tap(SharedString::from(format!("thread-{parent}")), cx);
+    fixture.tap("thread-work", cx);
+    fixture.tap(SharedString::from(format!("work-thread-{child}")), cx);
+    let shown = |cx: &mut TestAppContext| fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().borrow().shown(&chat));
+    until("the child shows", cx, |cx| shown(cx).as_ref() == Some(&child));
+}
+
+#[gpui_kit::test]
+fn a_lead_s_artifacts_open_a_thread_it_started_in_a_project(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    let home = fixture.machine.home().to_string_lossy().into_owned();
+    let lead = fixture.runtime.block_on(fixture.machine.host().draft_thread(home.clone(), None, "Plan")).unwrap();
+    let bound = fixture.draft_in(&project, "Bound");
+    let binding = fixture.threads_in(&project.dir.to_string_lossy()).into_iter().find(|thread| thread.id == bound).unwrap().ide_binding.map(|binding| IdeBinding { request_id: "child".into(), ..binding });
+    let child = started_by(&fixture, &lead, project.dir.to_string_lossy().into_owned(), binding, "Child");
+    fixture.ask(Ask::Lead { machine: fixture.profile.id.clone(), home }, cx);
+    fixture.tap(SharedString::from(format!("thread-{lead}")), cx);
+    fixture.tap("thread-work", cx);
+    fixture.tap(SharedString::from(format!("work-thread-{child}")), cx);
+    until("the project's chat shows", cx, |cx| matches!(fixture.last(cx), Some(Place::Project { project: shown, .. }) if shown.path == project.path));
+    let chat = ChatKey::project(&fixture.profile.id, &project);
+    until("the child shows", cx, |cx| fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().borrow().shown(&chat)).as_ref() == Some(&child));
+}

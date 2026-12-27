@@ -1,6 +1,7 @@
 //! The chat of a project's screen: made on the thread it showed last, and what it asks
 //! of the phone while it is open.
 
+use std::path::Path;
 use std::rc::Rc;
 
 use agent_chat_ui::chat::ChatView;
@@ -27,6 +28,7 @@ use crate::phone::colors::Palette;
 use crate::phone::project_picker::Draft;
 use crate::phone::thread_form::{self, NewThread};
 use crate::phone::{Ask, ui};
+use crate::profiles::Place;
 use crate::{page_server, tools};
 
 /// The chat of a project or of the Lead, once it showed.
@@ -67,6 +69,19 @@ impl ProjectScreen {
         }));
     }
 
+    /// Close the thread the chat shows when it is a new one with nothing in it, for the
+    /// list of threads.
+    pub(in crate::phone) fn leave_unused_thread(&self, cx: &mut Context<Self>) {
+        let Some(chat) = &self.chat else {
+            return;
+        };
+        chat.view.update(cx, |view, cx| {
+            if view.shows_unused(cx) {
+                view.show_threads(cx);
+            }
+        });
+    }
+
     /// The chat, made the first time: on the thread it showed last, as the
     /// kept chats say, keeping the thread it shows from then on.
     pub(super) fn open_chat(&mut self, draft: Option<Draft>, window: &mut Window, cx: &mut Context<Self>) {
@@ -88,7 +103,7 @@ impl ProjectScreen {
             store.set_thread_closer(Rc::new(closer));
         });
         if let Some(project) = &self.project {
-            store.update(cx, |store, cx| store.set_host_actions(HostActions { pages: true, open_thread: false, ..HostActions::default() }, cx));
+            store.update(cx, |store, cx| store.set_host_actions(HostActions { pages: true, ..HostActions::default() }, cx));
             let branches = ProjectBranches::new(self.machine.downgrade(), project.path.clone());
             store.update(cx, |store, _| store.set_thread_branches(Rc::new(branches)));
             propose_new_threads(&self.machine, project, &store, cx);
@@ -110,7 +125,7 @@ impl ProjectScreen {
 
     /// Do what the chat's `event` asks of the phone: show a file of the
     /// machine, a turn's changes, the project's, another of its pages, a
-    /// subagent, an artifact, or a link the user tapped.
+    /// subagent, a thread of another project, an artifact, or a link the user tapped.
     fn follow(&mut self, store: &Entity<AppStore>, event: &StoreEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             StoreEvent::OpenFile { thread_id, rel_path } | StoreEvent::OpenTurnDiff { thread_id, path: Some(rel_path), .. } => {
@@ -131,6 +146,14 @@ impl ProjectScreen {
             StoreEvent::OpenAgent { thread_id, item_id } => {
                 let subagent = cx.new(|cx| AgentView::new(store.clone(), thread_id.clone(), item_id.clone(), cx));
                 cx.emit(Ask::Subagent(subagent));
+            }
+            StoreEvent::OpenThread { thread_id, project_path } => {
+                let machine = self.machine.read(cx);
+                let project = machine.connection().projects().iter().find(|project| project.path == Path::new(project_path)).cloned();
+                match project {
+                    Some(project) => cx.emit(Ask::Thread { place: Place::Project { machine: machine.id().to_owned(), project }, thread: thread_id.clone() }),
+                    None => store.update(cx, |store, cx| store.toast_error(format!("Open the thread's project first: {project_path}"), cx)),
+                }
             }
             StoreEvent::OpenArtifact { thread_id, title } => self.open_artifact(store, thread_id.to_string(), title, cx),
             StoreEvent::ConfigureThread { request } => self.configure_thread(store, request.clone(), cx),

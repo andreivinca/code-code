@@ -296,3 +296,57 @@ fn a_new_thread_moves_between_checkouts_until_its_first_message(cx: &mut TestApp
     let moved = fixture.runtime.block_on(fixture.machine.host().move_thread(thread.id, thread.workspace_revision, WorkIn::NewWorktree { branch: None }));
     assert!(moved.is_err(), "a thread that started moved");
 }
+
+/// Open a new thread of [`PROJECT`] on the phone: which it is.
+fn open_new_thread(fixture: &Fixture, cx: &mut TestAppContext) -> ThreadId {
+    let project = fixture.the_project_named(PROJECT);
+    let chat = ChatKey::project(&fixture.profile.id, &project);
+    fixture.open_with_the_scripted_agent(project, cx);
+    fixture.tap("new-thread", cx);
+    fixture.wait("input-state", false, cx);
+    fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().borrow().shown(&chat)).unwrap()
+}
+
+/// Whether the machine's host has `thread` of [`PROJECT`] active.
+fn is_active(fixture: &Fixture, thread: &ThreadId) -> bool {
+    let dir = fixture.the_project_named(PROJECT).dir;
+    fixture.threads_in(&dir.to_string_lossy()).iter().any(|entry| &entry.id == thread && entry.active_at_ms.is_some_and(|at| at > 0))
+}
+
+#[gpui_kit::test]
+fn back_from_a_new_thread_with_nothing_in_it_closes_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let thread = open_new_thread(&fixture, cx);
+    fixture.wait_until("the new thread is active", || is_active(&fixture, &thread), cx);
+    assert!(fixture.back(cx));
+    fixture.wait("new-thread", false, cx);
+    fixture.wait_until("the new thread closed", || !is_active(&fixture, &thread), cx);
+}
+
+#[gpui_kit::test]
+fn back_from_a_new_thread_keeps_what_was_just_typed(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let thread = open_new_thread(&fixture, cx);
+    fixture.wait_until("the new thread is active", || is_active(&fixture, &thread), cx);
+    fixture.tap("input-state", cx);
+    fixture.type_text("Look around", cx);
+    assert!(fixture.back(cx));
+    fixture.wait("new-thread", false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait(SharedString::from(format!("thread-{thread}")), false, cx);
+    assert!(is_active(&fixture, &thread));
+}
+
+#[gpui_kit::test]
+fn going_to_another_chat_closes_a_new_thread_with_nothing_in_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let home = fixture.machine.home().to_string_lossy().into_owned();
+    let lead = fixture.runtime.block_on(fixture.machine.host().draft_thread(home.clone(), None, "Plan")).unwrap();
+    let thread = open_new_thread(&fixture, cx);
+    fixture.wait_until("the new thread is active", || is_active(&fixture, &thread), cx);
+    let place = Place::Lead { machine: fixture.profile.id.clone(), home };
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.phone.update(cx, |phone, cx| phone.show_thread(place, lead, window, cx));
+    }).unwrap();
+    fixture.wait_until("the new thread closed", || !is_active(&fixture, &thread), cx);
+}

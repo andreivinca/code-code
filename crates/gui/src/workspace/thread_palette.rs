@@ -89,7 +89,7 @@ impl ThreadPalette {
                     None if step < 0 => count - 1,
                     None => 0,
                 };
-                self.highlight(index, count, cx);
+                self.highlight(index, cx);
             }
             return;
         }
@@ -101,7 +101,7 @@ impl ThreadPalette {
         let count = active.len() + closed.len();
         if count > 0 {
             let index = (self.cursor() as isize + step).rem_euclid(count as isize);
-            self.highlight(index as usize, active.len(), cx);
+            self.highlight(index as usize, cx);
         }
     }
 
@@ -138,6 +138,11 @@ impl ThreadSwitch for ThreadPalette {
         rows.retain(|row| order.contains_key(&row.key));
         rows.sort_by_key(|row| order[&row.key]);
         rows
+    }
+
+    /// Cycling goes by last use, to be back at the thread before with one Ctrl+Tab.
+    fn is_tree(&self) -> bool {
+        self.order.is_none()
     }
 
     fn select(&mut self, owner: &ThreadOwner, id: ThreadId, cx: &mut Context<Self>) {

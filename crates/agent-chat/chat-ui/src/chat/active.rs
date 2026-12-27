@@ -12,13 +12,14 @@ use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, ScrollHandle, Subscription, Window, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, ScrollHandle, Subscription, Window, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, canvas, div, point, prelude::FluentBuilder as _, px,
 };
+use code_code_touch_kit::{BRANCH_LINE, Branch, tree};
 use loft_protocol::{ThreadId, ThreadStatus};
 
-use super::ChatView;
-use crate::active::{ActiveDot, DotState, ThreadSet, dot, shown_dots};
+use super::{ChatView, Family, families, in_family_order};
+use crate::active::{ActiveDot, DOT_SIZE, DotState, ThreadSet, dot, shown_dots};
 use crate::brand::agent_logo;
 use crate::closing::{ThreadClose, close_idle};
 use crate::press::ClaimsPress as _;
@@ -107,6 +108,8 @@ pub struct ThreadSearch {
     limit: usize,
     scroll: ScrollHandle,
     cursor: Option<usize>,
+    /// Whether the row the cursor went to is still to be scrolled into view.
+    reveals: bool,
 }
 
 impl ThreadSearch {
@@ -120,7 +123,7 @@ impl ThreadSearch {
                 cx.notify();
             }
         });
-        Self { input, _changed: changed, limit: HISTORY_PAGE, scroll: ScrollHandle::new(), cursor: None }
+        Self { input, _changed: changed, limit: HISTORY_PAGE, scroll: ScrollHandle::new(), cursor: None, reveals: false }
     }
 
     pub fn input(&self) -> Input {
@@ -182,6 +185,58 @@ pub struct SwitchRow<T> {
     pub owner: T,
     pub project: Option<String>,
     pub key: String,
+}
+
+impl<T> SwitchRow<T> {
+    fn height(&self) -> gpui_kit::Pixels {
+        match self.project {
+            Some(_) => NAMED_ROW_HEIGHT,
+            None => ROW_HEIGHT,
+        }
+    }
+}
+
+/// The height of a row of the list, with its project's name under its title and without.
+const NAMED_ROW_HEIGHT: gpui_kit::Pixels = px(44.);
+const ROW_HEIGHT: gpui_kit::Pixels = px(32.);
+
+/// The space before a row's dot, and between it and the line to the threads its thread started.
+const ROW_INSET: gpui_kit::Pixels = px(8.);
+const DOT_CLEARANCE: gpui_kit::Pixels = px(4.);
+
+/// A row of the list as it is drawn, with what says where it goes among the others.
+struct DrawnRow {
+    id: ThreadId,
+    /// The thread it goes under, if that one is listed.
+    under: Option<ThreadId>,
+    height: gpui_kit::Pixels,
+    content: AnyElement,
+}
+
+/// The row of a thread over those of the threads its agent started, on branches on `surface`.
+fn drawn_family(family: Family<DrawnRow>, surface: gpui_kit::Hsla, muted: gpui_kit::Hsla) -> AnyElement {
+    let Family { row, children } = family;
+    if children.is_empty() {
+        return row.content;
+    }
+    let rise = (row.height - px(DOT_SIZE)) / 2. - DOT_CLEARANCE;
+    let branches = children.into_iter().map(|child| Branch { row_height: child.row.height, content: drawn_family(child, surface, muted) }).collect();
+    let under = tree(branches, rise, surface, muted).ml(ROW_INSET + (px(DOT_SIZE) - BRANCH_LINE) / 2.);
+    v_flex().flex_none().child(row.content).child(under).into_any_element()
+}
+
+/// What scrolls the row it is laid over into the view of `scroll`, as little as that takes.
+fn revealing(scroll: ScrollHandle) -> impl IntoElement {
+    let reveal = move |row: Bounds<gpui_kit::Pixels>, window: &mut Window, cx: &mut App| {
+        let view = scroll.bounds();
+        let past = (view.top() - row.top()).max(px(0.)) + (view.bottom() - row.bottom()).min(px(0.));
+        if past != px(0.) {
+            let offset = scroll.offset();
+            scroll.set_offset(point(offset.x, offset.y + past));
+            window.defer(cx, |window, _| window.refresh());
+        }
+    };
+    canvas(reveal, |_, _, _, _| {}).absolute().inset_0()
 }
 
 /// The phone's button of the active threads, whose `dots` it shows, more of them `loading`,
@@ -348,6 +403,11 @@ pub trait ThreadSwitch: Sized + 'static {
     fn select(&mut self, owner: &Self::Owner, id: ThreadId, cx: &mut Context<Self>);
     fn close(&mut self, owner: &Self::Owner, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>);
     fn close_idle(&mut self, cx: &mut Context<Self>);
+    /// Whether a thread another one started is on a branch under it, rather than where the
+    /// order of [`rows`](Self::rows) puts it.
+    fn is_tree(&self) -> bool {
+        true
+    }
     fn hover_list(&mut self, _: bool, _: &mut Context<Self>) {
     }
     fn pin_list(&mut self, _: &mut Context<Self>) {
@@ -373,15 +433,18 @@ pub trait ThreadSwitch: Sized + 'static {
         history.retain(|row| !active.contains(row.key.as_str()) && matches(row));
         history.sort_by(|a, b| b.dot.touched_at_ms.cmp(&a.dot.touched_at_ms).then_with(|| b.key.cmp(&a.key)));
         dots.retain(matches);
+        if self.is_tree() {
+            dots = in_family_order(dots, |row| (&row.dot.id, row.dot.started_by.as_ref()));
+        }
         let more = history.len() > limit;
         history.truncate(limit);
         (dots, history, more)
     }
 
-    fn highlight(&mut self, index: usize, active: usize, cx: &mut Context<Self>) {
+    fn highlight(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(search) = &mut self.list_mut().search {
             search.cursor = Some(index);
-            search.scroll.scroll_to_item(index + 1 + usize::from(active > 0 && index >= active));
+            search.reveals = true;
             cx.notify();
         }
     }
@@ -396,6 +459,7 @@ pub trait ThreadSwitch: Sized + 'static {
         let cursor = search.cursor;
         let scroll = search.scroll().clone();
         let scrollbar = search.scrollbar();
+        let reveals = std::mem::take(&mut search.reveals);
         let field = div().id("thread-search").test_support().flex_none();
         let input = match cursor {
             // Match gpui-kit's Command query box, including its divider.
@@ -411,6 +475,14 @@ pub trait ThreadSwitch: Sized + 'static {
         let cursor = cursor.map(|ix| ix.min((active + history.len()).saturating_sub(1)));
         let empty = dots.is_empty() && history.is_empty();
         let muted = cx.theme().muted_foreground;
+        let (surface, aside) = (cx.theme().popover, match cursor {
+            Some(_) => px(4.),
+            None => px(6.),
+        });
+        let revealed = |ix: usize, row: AnyElement| {
+            let reveal = (reveals && cursor == Some(ix)).then(|| revealing(scroll.clone()));
+            div().relative().flex_none().child(row).children(reveal).into_any_element()
+        };
         let heading = || {
             let row = h_flex().flex_none().items_center().px_3().text_xs();
             match cursor {
@@ -432,6 +504,16 @@ pub trait ThreadSwitch: Sized + 'static {
                     }))
                     .child("Close idle"),
             ));
+        let is_tree = self.is_tree();
+        let open: Vec<_> = dots.into_iter().enumerate().map(|(ix, row)| {
+            let selected = cursor.map_or(row.dot.state.shown, |at| at == ix);
+            DrawnRow {
+                id: row.dot.id.clone(),
+                under: row.dot.started_by.clone().filter(|_| is_tree),
+                height: row.height(),
+                content: revealed(ix, self.render_switch_row(row, false, selected, p, cx)),
+            }
+        }).collect();
         v_flex()
             .id("active-threads-list")
             .relative()
@@ -443,13 +525,15 @@ pub trait ThreadSwitch: Sized + 'static {
             }))
             .child(input.on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, cx| this.pin_list(cx))))
             .child(v_flex().id("active-threads-scroll").max_h(height - px(44.)).overflow_y_scroll().track_scroll(&scroll)
-                .when(!dots.is_empty(), |list| list.child(header))
-                .children(dots.into_iter().enumerate().map(|(ix, row)| {
-                    let selected = cursor.map_or(row.dot.state.shown, |at| at == ix);
-                    self.render_switch_row(row, false, selected, p, cx)
+                .when(active > 0, |list| list.child(header))
+                .children(families(open, |row| (&row.id, row.under.as_ref())).into_iter().map(|family| {
+                    div().flex_none().mx(aside).child(drawn_family(family, surface, p.muted_foreground))
                 }))
                 .when(!history.is_empty(), |list| list.child(heading().child("CLOSED THREADS")))
-                .children(history.into_iter().enumerate().map(|(ix, row)| self.render_switch_row(row, true, cursor == Some(active + ix), p, cx)))
+                .children(history.into_iter().enumerate().map(|(ix, row)| {
+                    let ix = active + ix;
+                    div().flex_none().mx(aside).child(revealed(ix, self.render_switch_row(row, true, cursor == Some(ix), p, cx)))
+                }))
                 .when(more, |list| list.child(div().id("load-more-threads").test_support()
                     .flex_none().mx_1p5().py_2().rounded(px(7.)).text_center().text_sm().text_color(p.accent)
                     .cursor_pointer().hover(|d| d.bg(p.hover)).claims_press()
@@ -465,6 +549,7 @@ pub trait ThreadSwitch: Sized + 'static {
     }
 
     fn render_switch_row(&self, row: SwitchRow<Self::Owner>, closed: bool, selected: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let height = row.height();
         let SwitchRow { dot: dot_of, owner, project, key } = row;
         let close_owner = owner.clone();
         let (open_id, close_id) = (dot_of.id.clone(), dot_of.id.clone());
@@ -498,15 +583,15 @@ pub trait ThreadSwitch: Sized + 'static {
         };
         let palette = self.list().search.as_ref().is_some_and(|search| search.cursor.is_some());
         let content = h_flex().id(id).role(gpui_kit::Role::ListBoxOption).aria_label(dot_of.title.clone()).aria_selected(selected)
-            .flex_none().px_2().py_1p5().gap_2()
+            .flex_none().h(height).px(ROW_INSET).gap_2()
             .items_center()
             .cursor_pointer()
-            .when(palette, |row| row.mx_1().rounded(cx.theme().radius)
+            .when(palette, |row| row.rounded(cx.theme().radius)
                 .when(selected, |row| row.bg(cx.theme().accent).text_color(cx.theme().accent_foreground)))
-            .when(!palette, |row| row.mx_1p5().rounded(px(7.)).when(selected, |row| row.bg(p.selected)))
+            .when(!palette, |row| row.rounded(px(7.)).when(selected, |row| row.bg(p.selected)))
             .when(!selected, |row| row.hover(|d| d.bg(p.hover)))
             .when(!closed, |row| row.child(dot(dot_of.state, p)))
-            .child(div().flex_none().child(agent_logo(&dot_of.harness, px(16.), p)))
+            .children(agent_logo(&dot_of.harness, px(16.), p))
             .child(v_flex().flex_1().min_w_0()
                 .child(div().truncate()
                     .text_sm()

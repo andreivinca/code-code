@@ -1,6 +1,7 @@
 //! The threads under a project's row in the Projects panel.
 
 use super::*;
+use gpui_kit::test::TestEventExt as _;
 
 #[gpui_kit::test]
 fn project_rows_resume_the_last_thread_and_its_worktree(cx: &mut TestAppContext) {
@@ -100,4 +101,42 @@ fn a_project_row_follows_its_branch(cx: &mut TestAppContext) {
     fixture.until("the row names the branch", cx, |this, cx| shows(this, "main", cx));
     git(&fixture.app, &["switch", "-c", "row-test"]);
     fixture.until("the row names the new branch", cx, |this, cx| shows(this, "row-test", cx));
+}
+
+#[gpui_kit::test]
+fn a_thread_an_agent_started_is_on_a_branch_under_the_one_that_did(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let parent = fixture.new_thread(cx);
+    fixture.send(&parent, cx);
+    let child = fixture.new_thread(cx);
+    fixture.put_under(&child, &parent);
+    fixture.send(&child, cx);
+    let grandchild = fixture.new_thread(cx);
+    fixture.put_under(&grandchild, &child);
+    let ix = fixture.ide.read().active().unwrap();
+    let row = |id: &ThreadId| format!("thread-row-{ix}-{id}");
+    fixture.until_on_branch(&row(&parent), &row(&child), cx);
+    fixture.until_on_branch(&row(&child), &row(&grandchild), cx);
+    fixture.click(row(&child), cx);
+    fixture.until_both_show(&child, &fixture.app, cx);
+}
+
+#[gpui_kit::test]
+fn the_thread_list_goes_through_a_tree_of_threads_from_the_top_down(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let parent = fixture.new_thread(cx);
+    fixture.send(&parent, cx);
+    let other = fixture.new_thread(cx);
+    fixture.send(&other, cx);
+    let child = fixture.new_thread(cx);
+    fixture.put_under(&child, &parent);
+    fixture.show_active_threads(cx);
+    let row = |id: &ThreadId| format!("active-{id}");
+    fixture.until_on_branch(&row(&parent), &row(&child), cx);
+    // The thread used before the child comes after its whole family.
+    for key in ["down", "down", "enter"] {
+        cx.update_window(fixture.window, |_, window, cx| window.key_down(key, false, cx)).unwrap();
+        cx.run_until_parked();
+    }
+    fixture.until_both_show(&other, &fixture.app, cx);
 }

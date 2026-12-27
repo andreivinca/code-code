@@ -1,22 +1,38 @@
-//! The threads of the drawer, active then closed, as the search narrows them.
+//! The threads of the drawer, active then closed, as the search narrows them. An active
+//! thread another one started is on a branch under it.
 
-use agent_chat_ui::active::dot;
-use agent_chat_ui::chat::ThreadSearch;
+use std::collections::HashMap;
+
+use agent_chat_ui::active::{DOT_SIZE, dot};
+use agent_chat_ui::brand::agent_logo;
+use agent_chat_ui::chat::{Family, ThreadSearch, families};
 use agent_chat_ui::spinner::Spinner;
 use agent_chat_ui::theme::Palette;
-use code_code_touch_kit::TOUCH_TARGET;
+use code_code_touch_kit::{BRANCH_LINE, Branch, TOUCH_TARGET, tree};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px,
 };
+use gpui_kit_material::color::ColorRole;
 use gpui_kit_material::components::{ButtonSize, IconButton, TileScale};
+use gpui_kit_material::theme::color;
 use gpui_material_symbols::Symbol;
 
 use super::Row;
 use super::git::GitWatch;
 use crate::phone::{Phone, colors, ui};
+
+/// The height of a thread's row, and the space before its dot.
+const ROW_HEIGHT: Pixels = px(60.);
+const ROW_INSET: Pixels = px(12.);
+
+/// The space between a thread's dot and the line to the threads it started.
+const DOT_CLEARANCE: Pixels = px(4.);
+
+/// The agent's logo before a thread's title.
+const LOGO_SIZE: Pixels = px(16.);
 
 /// The list stays mounted during a drag and its settling animation.
 #[derive(IntoElement)]
@@ -36,7 +52,8 @@ impl RenderOnce for ThreadList {
                 continue;
             }
             items.extend(section.heading.clone().map(|title| heading(ix, title, &p)));
-            items.extend(rows.into_iter().map(|row| self.active_row(row, drawer.git.get(row.machine()), &p, cx)));
+            let families = families(rows, |row| (&row.thread.id, row.thread.started_by.as_ref()));
+            items.extend(families.iter().map(|family| self.family(family, &drawer.git, &p, cx)));
         }
         let closed: Vec<_> = drawer.closed.iter().filter(found).collect();
         if !closed.is_empty() {
@@ -71,6 +88,18 @@ impl ThreadList {
         }
     }
 
+    /// The row of an active thread, with those of the threads it started on branches under it.
+    fn family(&self, family: &Family<&Row>, git: &HashMap<String, GitWatch>, p: &Palette, cx: &App) -> AnyElement {
+        let row = self.active_row(family.row, git.get(family.row.machine()), p, cx);
+        if family.children.is_empty() {
+            return row;
+        }
+        let branches = family.children.iter().map(|child| Branch { content: self.family(child, git, p, cx), row_height: ROW_HEIGHT }).collect();
+        let line_inset = ROW_INSET + (px(DOT_SIZE) - BRANCH_LINE) / 2.;
+        let rise = (ROW_HEIGHT - px(DOT_SIZE)) / 2. - DOT_CLEARANCE;
+        v_flex().flex_none().child(row).child(tree(branches, rise, color(ColorRole::SURFACE_CONTAINER_LOW).into(), p.muted_foreground).ml(line_inset)).into_any_element()
+    }
+
     /// The row of an active thread: how it stands, its branch and how many files it
     /// changed, as `git` read them, and the button that closes it.
     fn active_row(&self, row: &Row, git: Option<&GitWatch>, p: &Palette, cx: &App) -> AnyElement {
@@ -94,11 +123,12 @@ impl ThreadList {
             .accessibility_label(title.clone())
             .aria_description(description)
             .aria_selected(state.shown)
-            .min_h(px(60.)).h(px(60.)).flex_1().min_w_0()
-            .py_0().pl(px(12.)).pr(px(4.)).gap(px(12.))
+            .min_h(ROW_HEIGHT).h(ROW_HEIGHT).flex_1().min_w_0()
+            .py_0().pl(ROW_INSET).pr(px(4.)).gap(px(12.))
             .rounded_full()
             .bg(gpui_kit::transparent_black())
             .child(dot(state, p))
+            .children(agent_logo(&row.thread.harness, LOGO_SIZE, p))
             .child(v_flex().min_w_0().flex_1().gap(px(2.))
                 .child(div().id(part(row, "drawer-title")).test_support().truncate().text_size(px(14.)).when(row.thread.state.lead, |title| title.text_color(p.lead)).child(title.clone()))
                 .child(h_flex().gap(px(8.)).text_size(px(12.)).text_color(p.muted_foreground)
@@ -123,9 +153,10 @@ impl ThreadList {
         let (title, chat, key) = (SharedString::from(&row.thread.title), SharedString::from(&row.chat.title), row.key.clone());
         TileScale::Compact.button(part(row, "closed-threads"), [true; 4])
             .accessibility_label(title.clone()).aria_description(chat.clone())
-            .h(px(60.)).flex_none().py_0().px(px(12.)).gap(px(12.)).rounded_full()
+            .h(ROW_HEIGHT).flex_none().py_0().px(ROW_INSET).gap(px(12.)).rounded_full()
             .bg(gpui_kit::transparent_black())
             .child(Icon::new(IconName::Clock).small().text_color(p.muted_foreground))
+            .children(agent_logo(&row.thread.harness, LOGO_SIZE, p))
             .child(v_flex().min_w_0().flex_1().gap(px(2.))
                 .child(div().truncate().text_size(px(14.)).when(row.thread.state.lead, |title| title.text_color(p.lead)).child(title))
                 .child(div().truncate().text_size(px(12.)).text_color(p.muted_foreground).child(chat)))

@@ -57,6 +57,8 @@ pub enum Ask {
     Inbox,
     /// The thread of the request of this key, one of the inbox.
     Request(SharedString),
+    /// A thread of the chat of `place`, from another chat.
+    Thread { place: Place, thread: ThreadId },
     /// Dismiss the workspace form and wait for its thread to open.
     ThreadConfigured,
     /// Return to the draft that was waiting for this workspace, if any.
@@ -155,6 +157,7 @@ impl Phone {
                 let (fleet, requests, agents) = (self.fleet.clone(), self.requests.clone(), self.agents.clone());
                 self.push(cx.new(|cx| InboxScreen::new(fleet, requests, agents, window, cx)), None, window, cx);
             }
+            Ask::Thread { place, thread } => self.show_thread(place, thread, window, cx),
             Ask::Request(key) => self.open_request(&key, window, cx),
             Ask::AddMachine => {
                 let fleet = self.fleet.clone();
@@ -294,14 +297,16 @@ impl Phone {
         screen.update(cx, |project, cx| project.open_thread(thread, window, cx));
     }
 
-    /// Leave the screens above the machines, keeping the chats among them.
+    /// Leave the screens above the machines, keeping the chats among them, each on its
+    /// list when it shows a new thread with nothing in it.
     fn leave_chats(&mut self, cx: &mut Context<Self>) {
         for mut screen in self.screens.split_off(1) {
             if screen.visible {
                 screen.visible = false;
                 (screen.tell_visible)(false, cx);
             }
-            if screen.project().is_some() {
+            if let Some((_, project)) = screen.project() {
+                project.update(cx, |project, cx| project.leave_unused_thread(cx));
                 self.left.push(screen);
             }
         }

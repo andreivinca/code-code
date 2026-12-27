@@ -1,8 +1,8 @@
 //! What a thread's work leaves besides its conversation: the artifacts it published,
-//! the images its agent's replies show and its subagents, which the Artifacts button at the
+//! the images its agent's replies show, its subagents and the threads it started, which the Artifacts button at the
 //! end of its header lists, each as a category of its menu, and where the program showing the chat has no
 //! other place for them, the pages of the project the thread works in. A subagent
-//! opens in the program showing the chat, an artifact in the browser, an image large. When something
+//! opens in the program showing the chat, an artifact in the browser, an image large, a thread in its chat. When something
 //! comes the user has not seen (after they last opened its menu, or after the thread
 //! first showed), the button flashes twice as it fills while hovered, then a dot
 //! pulses on it (on a phone, its count does) until they open its menu, where what is new is
@@ -17,7 +17,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Styled as _, TestSupportExt as _, div,
+    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _, px,
 };
 use code_code_touch_kit::{MenuSection, SheetHeader, sheet_detail, with_rem_size};
@@ -25,9 +25,10 @@ use gpui_kit_material::components::{Badge, BadgeColor, IconButton};
 use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_kit_material::tokens::typography::BASE_PX;
 use loft_client::model::ThreadModel;
-use loft_protocol::{ItemBody, ItemId, ThreadId, ToolKind};
+use loft_protocol::{ItemBody, ItemId, ThreadId, ThreadStatus, ToolKind};
 
 use super::ChatView;
+use super::threads::{row_title, started_by};
 use crate::artifacts::{Published, ReplyImage};
 use crate::image_preview::{Pic, open_gallery};
 use crate::items::subagent_status;
@@ -44,7 +45,7 @@ const FLASHES: f32 = 2.;
 const PHONE_FLASH_OPACITY: f32 = 0.8;
 
 /// What of a thread's work the user has seen: its subagents, its artifacts each at
-/// one version, and the images of its agent's replies.
+/// one version, the images of its agent's replies and the threads it started.
 pub(super) type Seen = HashSet<String>;
 
 /// A subagent of a thread, as its menu lists it.
@@ -57,17 +58,37 @@ struct Subagent {
     elapsed: Option<String>,
 }
 
+/// A thread this one's agent started, as its menu lists it, closed or not.
+#[derive(Clone)]
+struct StartedThread {
+    id: ThreadId,
+    title: String,
+    status: ThreadStatus,
+}
+
+impl StartedThread {
+    /// What the menu says of it, unless it rests.
+    fn word(&self) -> Option<&'static str> {
+        match self.status {
+            ThreadStatus::WaitingApproval => Some("Approve"),
+            ThreadStatus::Error => Some("error"),
+            _ => None,
+        }
+    }
+}
+
 impl ChatView {
     /// Take what the thread shown has done so far as seen, the first time it shows.
     pub(super) fn see_work_first_shown(&mut self, cx: &mut Context<Self>) {
-        let Some(thread) = self.store.read(cx).selected_thread() else {
+        let store = self.store.read(cx);
+        let Some(thread) = store.selected_thread() else {
             return;
         };
         let Some(model) = thread.read(cx).model.as_ref() else {
             return;
         };
         if !self.work_seen.contains_key(&model.thread.id) {
-            let seen = work_of(&subagents(model), &crate::artifacts::of_thread(model), &crate::artifacts::reply_images(model));
+            let seen = work_of(&subagents(model), &crate::artifacts::of_thread(model), &crate::artifacts::reply_images(model), &started_threads(store, &model.thread.id));
             self.work_seen.insert(model.thread.id.clone(), seen);
         }
     }
@@ -90,12 +111,13 @@ impl ChatView {
             Vec::new()
         };
         let images = crate::artifacts::reply_images(model);
+        let threads = started_threads(store, &model.thread.id);
         let changed = store.git().map(|git| git.changed_files).filter(|count| *count > 0);
-        if subagents.is_empty() && artifacts.is_empty() && images.is_empty() && changed.is_none() && !actions.pages {
+        if subagents.is_empty() && artifacts.is_empty() && images.is_empty() && threads.is_empty() && changed.is_none() && !actions.pages {
             return None;
         }
-        let listed = artifacts.len() + images.len() + subagents.len() + usize::from(!(p.phone && actions.pages) && changed.is_some());
-        let work = work_of(&subagents, &artifacts, &images);
+        let listed = artifacts.len() + images.len() + subagents.len() + threads.len() + usize::from(!(p.phone && actions.pages) && changed.is_some());
+        let work = work_of(&subagents, &artifacts, &images, &threads);
         let pics: Vec<Pic> = images.iter().filter_map(|image| pic_of(image, model)).collect();
         let seen = self.work_seen.get(&model.thread.id).cloned().unwrap_or_default();
         let unseen = !work.is_subset(&seen);
@@ -103,7 +125,7 @@ impl ChatView {
         let (view, seen_thread) = (cx.entity().downgrade(), thread_id.clone());
         let flash = flash_id(&work);
         let choices = move || {
-            let shown = Shown { changed, pages: actions.pages, subagents: &subagents, artifacts: &artifacts, images: &images, pics: &pics, seen: &seen };
+            let shown = Shown { changed, pages: actions.pages, subagents: &subagents, artifacts: &artifacts, images: &images, pics: &pics, threads: &threads, seen: &seen };
             work_menu(&store, &thread_id, &shown, &palette)
         };
         let changed = move |open: bool, cx: &mut gpui_kit::App| {
@@ -128,6 +150,7 @@ impl ChatView {
                         "Published" => MenuSection::of(IconName::LayoutDashboard),
                         "Images" => MenuSection::of(IconName::Image).without_arrows().staying_open(),
                         "Subagents" => MenuSection::of(IconName::Bot),
+                        "Threads" => MenuSection::of(IconName::MessageSquare),
                         _ => MenuSection::default(),
                     },
                     choices(), move |cx| changed(false, cx), window, cx,
@@ -229,13 +252,22 @@ fn subagents(model: &ThreadModel) -> Vec<Subagent> {
         .collect()
 }
 
-/// What `subagents`, `artifacts` and `images` are, for telling what the user has not seen:
-/// each subagent, each artifact at its version, and each image in the reply that showed it
-/// last.
-fn work_of(subagents: &[Subagent], artifacts: &[Published], images: &[ReplyImage]) -> Seen {
+/// The threads the agent of `thread` started that the chat of `store` opens, in the order
+/// it started them.
+fn started_threads(store: &AppStore, thread: &ThreadId) -> Vec<StartedThread> {
+    let threads = store.workspace.threads.iter();
+    let mut started: Vec<_> = threads.filter(|started| started.status != ThreadStatus::Archived && started_by(started) == Some(thread) && store.opens_thread(started)).collect();
+    started.sort_by_key(|started| started.created_at_ms);
+    started.into_iter().map(|started| StartedThread { id: started.id.clone(), title: row_title(started).to_owned(), status: started.status }).collect()
+}
+
+/// What `subagents`, `artifacts`, `images` and `threads` are, for telling what the user has
+/// not seen: each subagent, each artifact at its version, each image in the reply that
+/// showed it last, and each thread.
+fn work_of(subagents: &[Subagent], artifacts: &[Published], images: &[ReplyImage], threads: &[StartedThread]) -> Seen {
     let subagents = subagents.iter().map(subagent_key);
     let artifacts = artifacts.iter().map(artifact_key);
-    subagents.chain(artifacts).chain(images.iter().map(image_key)).collect()
+    subagents.chain(artifacts).chain(images.iter().map(image_key)).chain(threads.iter().map(thread_key)).collect()
 }
 
 /// How the user's [`Seen`] names `subagent`.
@@ -251,6 +283,11 @@ fn artifact_key(artifact: &Published) -> String {
 /// How the user's [`Seen`] names `image`: shown again by a later reply, it is new.
 fn image_key(image: &ReplyImage) -> String {
     format!("image {} {}", image.item, image.path)
+}
+
+/// How the user's [`Seen`] names `thread`.
+fn thread_key(thread: &StartedThread) -> String {
+    format!("thread {}", thread.id)
 }
 
 /// `image`, of a reply in `model`'s thread, to show.
@@ -295,14 +332,15 @@ struct Shown<'a> {
     images: &'a [ReplyImage],
     /// What shows each of `images`.
     pics: &'a [Pic],
+    threads: &'a [StartedThread],
     /// What of the thread's work the user has seen; the rest is marked new.
     seen: &'a Seen,
 }
 
 /// Project actions for hosts without a toolbar, followed by published artifacts, the
-/// images of replies and subagents.
+/// images of replies, subagents and the threads started.
 fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &Palette) -> Vec<PopupMenuItem> {
-    let Shown { changed, pages, subagents, artifacts, images, pics, seen } = *shown;
+    let Shown { changed, pages, subagents, artifacts, images, pics, threads, seen } = *shown;
     let mut menu = Vec::new();
     let toolbar = p.phone && pages;
     if !toolbar && (changed.is_some() || pages) {
@@ -334,7 +372,7 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
             );
         }
     }
-    if !menu.is_empty() && (!artifacts.is_empty() || !images.is_empty() || !subagents.is_empty()) {
+    if !menu.is_empty() && (!artifacts.is_empty() || !images.is_empty() || !subagents.is_empty() || !threads.is_empty()) {
         menu.push(PopupMenuItem::separator());
     }
     if !artifacts.is_empty() {
@@ -407,10 +445,35 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
             }),
         );
     }
+    if !threads.is_empty() {
+        if !artifacts.is_empty() || !images.is_empty() || !subagents.is_empty() {
+            menu.push(PopupMenuItem::separator());
+        }
+        menu.push(PopupMenuItem::label("Threads"));
+    }
+    for thread in threads {
+        let (store, shown, p) = (store.clone(), thread.clone(), p.clone());
+        let (id, new) = (thread.id.clone(), !seen.contains(&thread_key(thread)));
+        menu.push(
+            PopupMenuItem::element(move |_, _| {
+                let mark = match shown.status {
+                    ThreadStatus::Running => Spinner::new().xsmall().color(p.accent).into_any_element(),
+                    _ => menu_icon(IconName::MessageSquare, &p).text_color(p.muted_foreground).into_any_element(),
+                };
+                let name = SharedString::from(format!("work-thread-{}", shown.id));
+                div().id(name).w_full().child(row(mark, shown.title.clone(), new, shown.word().map(str::to_owned), &p)).test_support().into_any_element()
+            })
+            .accessibility_label(thread.title.clone())
+            .on_click(move |_, _, cx| {
+                let id = id.clone();
+                store.update(cx, |store, cx| store.open_thread(id, cx));
+            }),
+        );
+    }
     if p.phone && menu.is_empty() {
         let muted = p.muted_foreground;
         menu.push(PopupMenuItem::element(move |_, _| {
-            div().id("work-empty").w_full().text_color(muted).child("No artifacts or subagents yet.").test_support().into_any_element()
+            div().id("work-empty").w_full().text_color(muted).child("No artifacts, subagents or threads yet.").test_support().into_any_element()
         }));
     }
     menu

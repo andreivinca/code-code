@@ -16,7 +16,7 @@ use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_touch_kit::{GROUP_RADIUS, with_rem_size};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Button;
-use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu};
+use code_code_touch_kit::{BRANCH_LINE, Branch, ContextSheetExt as _, SheetHeader, open_menu, tree};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -47,21 +47,6 @@ const CROWN_SIZE: Pixels = px(16.);
 /// The space before a machine's icon on its band.
 const BAND_INSET: Pixels = px(16.);
 
-/// The space between the line beside a machine's projects and their rows.
-const BRANCH_GAP: Pixels = px(16.);
-
-/// The rounding of the corner in which the line turns towards a row.
-const BRANCH_RADIUS: Pixels = px(10.);
-
-/// How far the line goes towards a row, which leaves some room before it.
-const BRANCH_REACH: Pixels = px(12.);
-
-/// How thick the line is.
-const BRANCH_LINE: Pixels = px(2.);
-
-/// The space above each row under a machine's band.
-const BRANCH_ROW_GAP: Pixels = px(4.);
-
 /// The room around a thread's dot, which a finger taps.
 const DOT_PADDING: Pixels = px(4.);
 
@@ -73,13 +58,6 @@ const EMPTY_HEIGHT: f32 = 40.;
 
 /// What the buttons that add a machine say.
 const ADD: &str = "Add remote code-code machine";
-
-/// What is on one branch of a machine's tree: a project, or a machine with its own tree.
-struct Branch {
-    content: AnyElement,
-    /// The height of its first row, to whose middle the line goes.
-    row_height: f32,
-}
 
 /// The machines and their projects.
 pub(super) struct HomeScreen {
@@ -244,7 +222,7 @@ impl HomeScreen {
     fn machine(&self, machine: Listed, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let expanded = !self.collapsed.contains(&machine.id);
         let band = self.band(&machine, expanded, p, cx);
-        let inside = (expanded && machine.is_online()).then(|| tree(self.inside(machine, p, cx), p));
+        let inside = (expanded && machine.is_online()).then(|| machine_tree(self.inside(machine, p, cx), p));
         v_flex().child(band).children(inside).into_any_element()
     }
 
@@ -266,13 +244,13 @@ impl HomeScreen {
         let mut branches = Vec::new();
         if projects.is_empty() {
             let empty = h_flex().h(px(EMPTY_HEIGHT)).pl_1().text_sm().text_color(p.muted_foreground).child("No projects open");
-            branches.push(Branch { content: empty.into_any_element(), row_height: EMPTY_HEIGHT });
+            branches.push(Branch { content: empty.into_any_element(), row_height: px(EMPTY_HEIGHT) });
         }
         for (ix, project) in projects.into_iter().enumerate() {
-            branches.push(Branch { content: self.project_row(&machine.id, ix, project, p, cx), row_height: ROW_HEIGHT });
+            branches.push(Branch { content: self.project_row(&machine.id, ix, project, p, cx), row_height: px(ROW_HEIGHT) });
         }
         for added in machine.added {
-            branches.push(Branch { content: self.machine(added, p, cx), row_height: BAND_HEIGHT });
+            branches.push(Branch { content: self.machine(added, p, cx), row_height: px(BAND_HEIGHT) });
         }
         branches
     }
@@ -469,21 +447,10 @@ impl HomeScreen {
     }
 }
 
-/// What a machine has, under its band and further in: a line goes down from the middle
-/// of the machine's icon and turns in a rounded corner towards each of `branches`,
-/// ending at the last.
-fn tree(branches: Vec<Branch>, p: &Palette) -> AnyElement {
-    let color = p.background.blend(p.muted_foreground.opacity(0.3));
-    let last = branches.len().saturating_sub(1);
-    let rows = branches.into_iter().enumerate().map(|(ix, branch)| {
-        let turn = BRANCH_ROW_GAP + px(branch.row_height / 2.);
-        // GPUI rounds a corner by at most half its box, so the box is wider than what shows of it.
-        let rounded = div().w(BRANCH_RADIUS * 2.).h_full().border_l(BRANCH_LINE).border_b(BRANCH_LINE).border_color(color).rounded_bl(BRANCH_RADIUS);
-        let corner = div().absolute().top_0().left_0().w(BRANCH_REACH).h(turn).overflow_hidden().child(rounded);
-        let onwards = (ix < last).then(|| div().absolute().top(turn - BRANCH_RADIUS).bottom_0().left_0().w(BRANCH_LINE).bg(color));
-        div().relative().pt(BRANCH_ROW_GAP).pl(BRANCH_GAP).child(corner).children(onwards).child(branch.content)
-    });
-    v_flex().ml(BAND_INSET + (ui::ICON_SIZE - BRANCH_LINE) / 2.).children(rows).into_any_element()
+/// What a machine has, under its band and further in, on the branches of a line that comes
+/// down from the middle of the machine's icon.
+fn machine_tree(branches: Vec<Branch>, p: &Palette) -> AnyElement {
+    tree(branches, px(0.), p.background, p.muted_foreground).ml(BAND_INSET + (ui::ICON_SIZE - BRANCH_LINE) / 2.).into_any_element()
 }
 
 /// What a machine's band says of its `connection` besides its name, and in

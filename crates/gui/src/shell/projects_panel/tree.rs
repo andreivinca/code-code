@@ -22,12 +22,19 @@ use super::rows::{self, ProjectList, Row};
 use code_code_core::ide::ProjectsView;
 use code_code_core::machine_name::{is_under, own_name, reached_through};
 use code_code_core::plugin::remote::Connection;
+use code_code_touch_kit::{BRANCH_LINE, Branch, tree, tree_part};
 
 use crate::theme;
 use crate::ui::{buttons, sliding};
 
 /// The height of a machine's row.
 const MACHINE_HEIGHT: Pixels = px(34.);
+
+/// The space under a machine's row.
+const MACHINE_GAP: Pixels = px(2.);
+
+/// The height of the line saying that a machine has no project open.
+const EMPTY_HEIGHT: Pixels = px(28.);
 
 /// The size of the crown on a machine's row: it fills more of its box than the + beside it,
 /// and looks a little bigger than that one.
@@ -127,37 +134,60 @@ impl<'a> Tree<'a> {
         self.chosen == Some(choice)
     }
 
-    /// Add `level` to `items`: its projects, then the machines it added, each followed by
-    /// its own level while expanded, drawn further in, with a line down from the machine's
-    /// icon beside it.
-    pub(super) fn add_level(&self, level: Level, items: &mut Vec<AnyElement>, cx: &App) {
+    /// The rows of the root's `level`: its projects, then the machines it added, each over
+    /// its own level while expanded.
+    pub(super) fn root(&self, level: Level, cx: &App) -> Vec<AnyElement> {
         let Level { machine, own, added } = level;
+        let projects = self.projects(machine, own, cx);
+        let list = (!projects.is_empty()).then(|| project_list(machine, v_flex()).children(projects.into_iter().map(|project| project.content)).into_any_element());
+        let machines = self.added(added, cx).into_iter().map(|machine| div().mt_2().child(machine.content).into_any_element());
+        list.into_iter().chain(machines).collect()
+    }
+
+    /// The rows of a machine's `level`, under the machine's row, on the branches of a line
+    /// down from the middle of the machine's icon.
+    fn inside(&self, level: Level, cx: &App) -> Div {
+        let Level { machine, own, added } = level;
+        let (surface, muted) = (cx.theme().sidebar, cx.theme().muted_foreground);
+        let projects = self.projects(machine, own, cx);
+        let machines = self.added(added, cx);
+        // The projects have an element of their own, which a dragged one stays within.
+        let list = (!projects.is_empty()).then(|| project_list(machine, tree_part(projects, !machines.is_empty(), MACHINE_GAP, surface, muted)));
+        let rise = match list {
+            Some(_) => px(0.),
+            None => MACHINE_GAP,
+        };
+        v_flex().ml(rows::INSET + (rows::TILE_SIZE - BRANCH_LINE) / 2.).children(list).child(tree(machines, rise, surface, muted))
+    }
+
+    /// The rows of `own`, the projects of `machine`, or a line saying that none is open.
+    fn projects(&self, machine: Option<&str>, own: Vec<Row>, cx: &App) -> Vec<Branch> {
         if own.is_empty() && self.view.search.trim().is_empty() {
-            let muted = cx.theme().muted_foreground;
-            items.push(div().pl(rows::INSET).py_1().text_sm().text_color(muted).child("No projects open").into_any_element());
-        } else if !own.is_empty() {
-            let list = ProjectList(machine.map(str::to_string));
-            let order: Rc<[usize]> = own.iter().map(|row| row.ix).collect();
-            let numbered = self.numbered.is_some_and(|numbered| numbered.numbers(machine));
-            let rows: Vec<AnyElement> = own
-                .into_iter()
-                .enumerate()
-                .map(|(position, row)| {
-                    let number = numbered.then(|| numbers::number_of(position)).flatten();
-                    rows::project_row(row, position, number, &list, &order, self, cx)
-                })
-                .collect();
-            let id: SharedString = format!("project-list-{}", machine.unwrap_or_default()).into();
-            items.push(sliding::confine(v_flex().id(id), list, px(0.)).children(rows).into_any_element());
+            let empty = h_flex().h(EMPTY_HEIGHT).pl(rows::INSET).text_sm().text_color(cx.theme().muted_foreground).child("No projects open");
+            return vec![Branch { content: empty.into_any_element(), row_height: EMPTY_HEIGHT }];
         }
-        for (entry, level) in added {
-            items.push(self.machine_row(entry, level.is_some(), cx));
-            if let Some(level) = level {
-                let mut inside = Vec::new();
-                self.add_level(level, &mut inside, cx);
-                items.push(branch(inside, cx));
-            }
-        }
+        let list = ProjectList(machine.map(str::to_string));
+        let order: Rc<[usize]> = own.iter().map(|row| row.ix).collect();
+        let numbered = self.numbered.is_some_and(|numbered| numbered.numbers(machine));
+        own.into_iter()
+            .enumerate()
+            .map(|(position, row)| {
+                let number = numbered.then(|| numbers::number_of(position)).flatten();
+                Branch { content: rows::project_row(row, position, number, &list, &order, self, cx), row_height: rows::HEIGHT }
+            })
+            .collect()
+    }
+
+    /// The rows of the machines `added`, each over its own level while expanded.
+    fn added(&self, added: Vec<(&Machine, Option<Level>)>, cx: &App) -> Vec<Branch> {
+        added
+            .into_iter()
+            .map(|(entry, level)| {
+                let row = self.machine_row(entry, level.is_some(), cx);
+                let inside = level.map(|level| self.inside(level, cx));
+                Branch { content: v_flex().child(row).children(inside).into_any_element(), row_height: MACHINE_HEIGHT }
+            })
+            .collect()
     }
 
     /// The row of `machine`, drawn as a band unlike a project's row: the computer it is,
@@ -224,8 +254,7 @@ impl<'a> Tree<'a> {
             .id(SharedString::from(format!("machine-{name}")))
             .h(MACHINE_HEIGHT)
             .flex_none()
-            .mt_2()
-            .mb_0p5()
+            .mb(MACHINE_GAP)
             .pl(rows::INSET)
             .pr_1()
             .gap_1()
@@ -272,10 +301,10 @@ impl<'a> Tree<'a> {
     }
 }
 
-/// The rows of a machine's `level`, under the machine's row: further in, with a line
-/// beside them down from the middle of the machine's icon.
-fn branch(level: Vec<AnyElement>, cx: &App) -> AnyElement {
-    v_flex().ml(rows::INSET + rows::TILE_SIZE / 2.).pl(px(8.)).border_l_1().border_color(cx.theme().border).children(level).into_any_element()
+/// `holder` as the element the projects of `machine` are in, which a dragged one stays within.
+fn project_list(machine: Option<&str>, holder: Div) -> Stateful<Div> {
+    let id: SharedString = format!("project-list-{}", machine.unwrap_or_default()).into();
+    sliding::confine(holder.id(id), ProjectList(machine.map(str::to_string)), px(0.))
 }
 
 /// What a machine's row says of `connection` when hovered.

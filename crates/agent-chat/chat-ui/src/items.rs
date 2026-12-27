@@ -736,7 +736,7 @@ fn render_item_spaced(
                                     h_flex()
                                         .gap_1()
                                         .items_center()
-                                        .child(crate::brand::agent_logo(
+                                        .children(crate::brand::agent_logo(
                                             from_harness.as_str(),
                                             px(12.),
                                             p,
@@ -757,7 +757,7 @@ fn render_item_spaced(
                                     h_flex()
                                         .gap_1()
                                         .items_center()
-                                        .child(crate::brand::agent_logo(
+                                        .children(crate::brand::agent_logo(
                                             to_harness.as_str(),
                                             px(12.),
                                             p,
@@ -2406,7 +2406,9 @@ fn agents_group(
     let open = state.is_expanded(&key, running > 0);
     // Logos overlapping, like a stack of cards.
     let mut stack = h_flex().flex_none().items_center();
-    for (ix, (harness, _, _)) in looks.iter().take(3).enumerate() {
+    let logos: Vec<_> = looks.iter().filter_map(|(harness, _, _)| crate::brand::agent_logo(harness, px(14.), p)).take(3).collect();
+    let has_logos = !logos.is_empty();
+    for (ix, logo) in logos.into_iter().enumerate() {
         stack = stack.child(
             div()
                 .size(px(26.))
@@ -2418,7 +2420,7 @@ fn agents_group(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(crate::brand::agent_logo(harness, px(14.), p)),
+                .child(logo),
         );
     }
     let thread_h = thread.clone();
@@ -2434,7 +2436,7 @@ fn agents_group(
         .rounded(px(10.))
         .cursor_pointer()
         .hover(|d| d.bg(p.hover))
-        .child(stack)
+        .children(has_logos.then_some(stack))
         .child(
             v_flex()
                 .flex_1()
@@ -2775,7 +2777,7 @@ pub(crate) fn tool_line(
 /// A subagent (Task/Agent tool call): description, live progress, open button.
 /// An agent's mark in a circle with its status dot, which pulses while
 /// it runs. The dot sits on top of the circle (drawn after it), never cut
-/// by its border.
+/// by its border. An agent whose logo isn't known has the dot alone.
 pub(crate) fn agent_avatar(
     harness: &str,
     size: f32,
@@ -2785,7 +2787,9 @@ pub(crate) fn agent_avatar(
 ) -> AnyElement {
     let dot_size = (size * 0.34).round().max(7.);
     let ring = 2.;
-    let circle = div()
+    let logo = crate::brand::agent_logo(harness, px(size * 0.53), p);
+    let size = if logo.is_some() { size } else { dot_size };
+    let circle = logo.map(|logo| div()
         .absolute()
         .inset_0()
         .rounded_full()
@@ -2795,7 +2799,7 @@ pub(crate) fn agent_avatar(
         .flex()
         .items_center()
         .justify_center()
-        .child(crate::brand::agent_logo(harness, px(size * 0.53), p));
+        .child(logo));
     let badge = div()
         .absolute()
         .right(px(-ring))
@@ -2807,7 +2811,7 @@ pub(crate) fn agent_avatar(
         .items_center()
         .justify_center()
         .child(div().size(px(dot_size)).rounded_full().bg(dot));
-    let mut avatar = div().relative().flex_none().size(px(size)).child(circle);
+    let mut avatar = div().relative().flex_none().size(px(size)).children(circle);
     if running {
         // A soft halo that swells and fades behind the dot.
         let halo = crate::spinner::looping(std::time::Duration::from_millis(1400), move |at| {
@@ -3594,7 +3598,7 @@ fn render_turn_footer(
                 .when_some(who, |d, who| {
                     d.child("·")
                         .when(multi_harness, |d| {
-                            d.child(crate::brand::agent_logo(turn_harness.as_str(), px(12.), p))
+                            d.children(crate::brand::agent_logo(turn_harness.as_str(), px(12.), p))
                         })
                         .child(who)
                 })

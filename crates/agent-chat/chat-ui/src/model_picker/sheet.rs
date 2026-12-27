@@ -191,7 +191,7 @@ impl ModelPicker {
             let chosen = snap.harness.as_str() == id.as_str();
             let picked = id.clone();
             InputChip::new(SharedString::from(format!("sheet-agent-{id}")), name.clone())
-                .avatar(crate::brand::agent_logo(id, px(18.), p))
+                .when_some(crate::brand::agent_logo(id, px(18.), p), |chip, logo| chip.avatar(logo))
                 .selected(chosen)
                 .disabled(snap.running && !chosen)
                 .on_click(cx.listener(move |this, _, _, cx| {

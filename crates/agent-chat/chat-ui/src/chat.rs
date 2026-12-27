@@ -9,6 +9,7 @@ mod find;
 pub(crate) mod threads;
 mod work;
 
+pub use threads::{Family, families, in_family_order};
 pub use active::{ActiveList, SwitchRow, ThreadSearch, ThreadSwitch, drawer_button, thread_buttons};
 
 use self::threads::Screen;
@@ -797,7 +798,7 @@ impl ChatView {
                 h_flex()
                     .gap_1p5()
                     .items_center()
-                    .child(crate::brand::agent_logo(harness.as_str(), px(13.), p))
+                    .children(crate::brand::agent_logo(harness.as_str(), px(13.), p))
                     .child(div().text_color(p.foreground).child(model_name))
                     .when_some(effort_name, |d, effort| {
                         d.child(div().text_color(p.faint_foreground).child("·"))
@@ -1979,7 +1980,7 @@ impl ChatView {
                             .px_1()
                             .text_xs()
                             .text_color(p.muted_foreground)
-                            .child(crate::brand::agent_logo(
+                            .children(crate::brand::agent_logo(
                                 model.thread.harness.as_str(),
                                 px(12.),
                                 p,

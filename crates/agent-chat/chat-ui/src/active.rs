@@ -19,7 +19,7 @@ use crate::store::AppStore;
 use crate::theme::Palette;
 
 /// The width of a dot, and of the border of one that has it, in pixels.
-const DOT_SIZE: f32 = 8.;
+pub const DOT_SIZE: f32 = 8.;
 const DOT_BORDER: f32 = 1.;
 
 impl AppStore {
