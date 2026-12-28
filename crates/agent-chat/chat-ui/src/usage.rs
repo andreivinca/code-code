@@ -296,7 +296,7 @@ impl UsagePanel {
         Section { title: "Context", rows, refreshes: false }
     }
 
-    /// What fills the context, as the agent sorts it.
+    /// What fills the context, as the agent sorts it, and under it what is left.
     fn context_items(&self, p: &Palette) -> Vec<AnyElement> {
         let info = match &self.context {
             None => return vec![waiting(&self.harness, p)],
@@ -304,19 +304,25 @@ impl UsagePanel {
             Some(Ok(info)) => info,
         };
         let window = num(info, "maxTokens").max(1.);
-        arr(info, "/categories")
-            .into_iter()
-            .filter(|category| num(category, "tokens") > 0. && text(category, "kind") != Some("deferred"))
+        let share = |count: f64| format!("{} · {:.1}%", tokens(count), count / window * 100.);
+        let categories = arr(info, "/categories");
+        let mut items: Vec<AnyElement> = categories
+            .iter()
+            .filter(|category| num(category, "tokens") > 0. && kind_of(category) == "used")
             .map(|category| {
-                let (id, kind) = (text(category, "id").unwrap_or(""), text(category, "kind").unwrap_or("used"));
-                let count = num(category, "tokens");
-                let color = if kind == "free" { track(p) } else { category_color(id, kind, p) };
-                let mark = div().flex_none().size(px(10.)).rounded(px(3.)).bg(color);
-                let value = format!("{} · {:.1}%", tokens(count), count / window * 100.);
+                let id = text(category, "id").unwrap_or("");
+                let mark = div().flex_none().size(px(10.)).rounded(px(3.)).bg(category_color(id, "used", p));
                 let name = text(category, "name").unwrap_or(id).to_owned();
+                let value = share(num(category, "tokens"));
                 h_flex().gap_2().items_center().child(mark).child(fact(name, value, p).flex_1().min_w_0()).into_any_element()
             })
-            .collect()
+            .collect();
+        let left = left_of(&categories);
+        if !left.is_empty() {
+            let rows = left.into_iter().map(|(name, count)| small(p).child(h_flex().gap_2().child(div().flex_1().min_w_0().child(name)).child(share(count))));
+            items.push(v_flex().pt_2().gap(px(6.)).border_t_1().border_color(p.border).children(rows).into_any_element());
+        }
+        items
     }
 
     fn compact_row(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -528,6 +534,20 @@ fn offer(title: String, about: Option<String>, button: Button, p: &Palette) -> A
     row(p).child(h_flex().gap_3().items_center().child(words).child(button)).into_any_element()
 }
 
+/// What a category of the context's report is: `used`, `free`, `buffer` or `deferred`.
+fn kind_of(category: &Value) -> &str {
+    text(category, "kind").unwrap_or("used")
+}
+
+/// The parts of the context nothing fills, with their tokens: what is free, and what is kept
+/// for compacting when the agent compacts by itself.
+fn left_of(categories: &[&Value]) -> Vec<(&'static str, f64)> {
+    let count = |kind: &str| categories.iter().filter(|category| kind_of(category) == kind).map(|category| num(category, "tokens")).sum::<f64>();
+    let (free, kept) = (count("free"), count("buffer"));
+    let free_name = if kept > 0. { "Free until it compacts" } else { "Free" };
+    [(free_name, free), ("Kept for compacting", kept)].into_iter().filter(|(_, count)| *count > 0.).collect()
+}
+
 fn row(p: &Palette) -> gpui_kit::Div {
     v_flex().w_full().map(|row| match p.phone {
         true => row.px(px(16.)).py(px(12.)).gap(px(8.)),
@@ -642,4 +662,22 @@ pub(crate) fn context_ring(store: &Entity<AppStore>, id: &ThreadId, size: Pixels
     )
     .size(size)
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn what_is_left_of_the_context_is_told_apart_from_what_fills_it() {
+        let used = json!({ "id": "messages", "tokens": 145_700, "kind": "used" });
+        let later = json!({ "id": "mcp_tools_deferred", "tokens": 223, "kind": "deferred" });
+        let kept = json!({ "id": "autocompact_buffer", "tokens": 33_000, "kind": "buffer" });
+        let free = json!({ "id": "free_space", "tokens": 195_400, "kind": "free" });
+        assert_eq!(left_of(&[&used, &later, &kept, &free]), [("Free until it compacts", 195_400.), ("Kept for compacting", 33_000.)]);
+        assert_eq!(left_of(&[&used, &free]), [("Free", 195_400.)]);
+        assert!(left_of(&[&used]).is_empty());
+    }
 }

@@ -1199,6 +1199,10 @@ impl Translator {
         if id.is_some() && id == self.window_query.as_deref() {
             self.window_query = None;
             self.window = window_of(v).or(self.window);
+            // Between turns no turn takes it in: the next one tells it.
+            if !self.turn_active {
+                return vec![];
+            }
             return self.context_now(None, None).into_iter().collect();
         }
         if let Some((_, before)) = self
@@ -2287,6 +2291,23 @@ mod tests {
         assert_eq!(turn(r#""subtype":"error","error":"unsupported""#), Some(1_000_000));
         assert_eq!(turn(r#""subtype":"success","response":{"maxTokens":400000}"#), Some(400_000));
         assert_eq!(turn(r#""subtype":"error","error":"busy""#), Some(400_000));
+    }
+
+    /// An answer that comes once the turn is over counts from the next turn, even one that
+    /// leaves the context as full as it was.
+    #[test]
+    fn a_context_window_told_after_the_turn_is_told_in_the_next() {
+        let mut t = Translator::new();
+        let started = r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"m","usage":{"input_tokens":1000}}}}"#;
+        t.start_turn("x");
+        t.on_line(started);
+        t.on_line(RESULT);
+        let id = t.window_query.clone().expect("the question for the window");
+        let answer = format!(r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"{id}","response":{{"maxTokens":400000}}}}}}"#);
+        assert!(t.on_line(&answer).is_empty());
+        t.start_turn("y");
+        let out = t.on_line(started);
+        assert!(events(&out).iter().any(|event| matches!(event, HarnessEvent::ContextUsed(ContextUse { tokens: 1000, window: Some(400_000) }))), "{out:?}");
     }
 
     #[test]
