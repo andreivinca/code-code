@@ -3616,9 +3616,12 @@ fn render_turn_footer(
                 .children(fork)
                 .children(undo),
         );
-    // What the turn took is on a row of its own, under the words above: one row of both is
-    // wider than a phone.
-    v_flex()
+    // What the turn took follows on the same row where it fits whole, else it goes to a row
+    // of its own, under the words above: the room of their icon also parts the two groups.
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .items_center()
         .text_xs()
         .text_color(color)
         .child(ended)
@@ -3627,6 +3630,7 @@ fn render_turn_footer(
                 h_flex()
                     .id(SharedString::from(format!("turn-took-{}", turn.id)))
                     .test_support()
+                    .max_w_full()
                     .gap_1p5()
                     .child(div().flex_none().size_3())
                     .child(div().min_w_0().truncate().child(parts.join(" · "))),

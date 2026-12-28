@@ -9,6 +9,13 @@ use gpui_kit::{App, Hsla, Pixels, SharedString, px, rgb};
 pub(crate) const GHOST_HOVER_OPACITY: f32 = 0.3;
 const GHOST_ACTIVE_OPACITY: f32 = 0.4;
 
+/// On a desktop, whose header has no card to fill the switch with: the switch's
+/// fill, the foreground laid over the header as the phone's card is laid over
+/// its page (Sabra2's `floatingSurface`, at 0x17 alpha), and the same again
+/// while pressed.
+const DESKTOP_FILL_OPACITY: f32 = 0x17 as f32 / 255.;
+const DESKTOP_PRESSED_OPACITY: f32 = 2. * DESKTOP_FILL_OPACITY;
+
 /// The gold of a Lead's threads, darker on a light theme so its text can be read.
 const LEAD_ON_DARK: u32 = 0xD1B464;
 const LEAD_ON_LIGHT: u32 = 0x8F6400;
@@ -147,6 +154,17 @@ impl Palette {
             composer_button: if phone { px(36.) } else { px(30.) },
             header_height: if phone { px(60.) } else { px(36.) },
         }
+    }
+
+    /// The fill of the buttons in a desktop's title bar: the thread switch, and those of
+    /// the program the chat is in that stand beside it.
+    pub fn bar_fill(&self) -> Hsla {
+        self.foreground.opacity(DESKTOP_FILL_OPACITY)
+    }
+
+    /// The fill of such a button while it is hovered or pressed.
+    pub fn bar_fill_pressed(&self) -> Hsla {
+        self.foreground.opacity(DESKTOP_PRESSED_OPACITY)
     }
 
     /// The palette with a touch of the Lead's gold, for the chat of a Lead.

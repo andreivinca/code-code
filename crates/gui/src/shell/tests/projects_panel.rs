@@ -42,6 +42,23 @@ fn closing_the_selected_project_row_switches_threads_then_hides_chat(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn only_the_row_of_the_thread_shown_is_selected(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    let ix = fixture.ide.read().active().unwrap();
+    let selected = |id: &ThreadId, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(format!("thread-row-{ix}-{id}")).selected()
+        }).unwrap()
+    };
+    assert_eq!((selected(&first, cx), selected(&second, cx)), (Some(false), Some(true)));
+    fixture.click(format!("thread-row-{ix}-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    assert_eq!((selected(&first, cx), selected(&second, cx)), (Some(true), Some(false)));
+}
+
+#[gpui_kit::test]
 fn only_the_hovered_project_thread_shows_a_close_button(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, _, second) = fixture.two_threads(cx);

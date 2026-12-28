@@ -15,16 +15,12 @@ pub const BREAKPOINT: u32 = 0xe51400;
 pub const CURRENT_STATEMENT: u32 = 0xffcc00;
 /// The chats' background, with the panels that show them: a shade darker than the panels around them.
 pub const CHAT_BACKGROUND: u32 = 0x181818;
-/// The filled buttons (the run target chip).
+/// The filled buttons (a form's drop-downs, a notice's actions).
 pub const CHIP: u32 = 0x45454a;
 /// A filled button under the pointer.
 pub const CHIP_HOVER: u32 = 0x505056;
 /// A filled button while it is pressed.
 pub const CHIP_ACTIVE: u32 = 0x5a5a61;
-/// The count beside a tab's label: the accent, made faint by the alpha it carries.
-pub const BADGE: u32 = (ACCENT << 8) | 0x38;
-/// The text of the count beside a tab's label.
-pub const BADGE_TEXT: u32 = 0xc4b9ff;
 /// Text that stands out: the app's name, and the status bar's while something runs or its machine is not reached.
 pub const BRIGHT: u32 = 0xffffff;
 /// The project a new thread works in, in the list that picks it: its text and its row.

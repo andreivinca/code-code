@@ -11,7 +11,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, DispatchPhase, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement,
+    AnyElement, App, Context, DispatchPhase, Div, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement,
     LongPressEvent, MouseButton, ParentElement, Pixels, Point, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, TouchPhase, WeakFocusHandle, Window, canvas, div, px,
 };
@@ -19,7 +19,7 @@ use gpui_kit::{
 use super::sheet_style::{
     FOOT, GAP, HEADER_HEIGHT, ROW_HEIGHT, SECTION_HEIGHT, SheetHeader, sheet_body, sheet_group, sheet_heading, sheet_row,
 };
-use super::{SHEET_RADIUS, pressable, swipe::Swipe};
+use super::{SHEET_RADIUS, count_tag, pressable, swipe::Swipe};
 
 const SLIDE_DURATION: Duration = Duration::from_millis(150);
 const SLIDE_DISTANCE: Pixels = px(100.);
@@ -396,6 +396,8 @@ pub fn open_menu(header: SheetHeader, items: Vec<PopupMenuItem>, on_close: impl 
 pub struct MenuSection {
     /// The icon before the section's label.
     icon: Option<IconName>,
+    /// How many things it lists, in a tag after the label.
+    count: Option<usize>,
     /// Whether the rows that open something end in an arrow.
     arrows: bool,
     /// Whether the menu stays open once one of the rows is chosen.
@@ -404,7 +406,7 @@ pub struct MenuSection {
 
 impl Default for MenuSection {
     fn default() -> Self {
-        Self { icon: None, arrows: true, stays: false }
+        Self { icon: None, count: None, arrows: true, stays: false }
     }
 }
 
@@ -412,6 +414,12 @@ impl MenuSection {
     /// A section with `icon` before its label.
     pub fn of(icon: IconName) -> Self {
         Self { icon: Some(icon), ..Self::default() }
+    }
+
+    /// The section with a tag after its label saying it lists `count` things.
+    pub fn counting(mut self, count: usize) -> Self {
+        self.count = Some(count);
+        self
     }
 
     /// The section with no arrow at the end of its rows.
@@ -425,6 +433,11 @@ impl MenuSection {
         self.stays = true;
         self
     }
+}
+
+/// The tag of a section's count, as large as the sheet's text asks for.
+fn sheet_count(count: usize) -> Div {
+    count_tag(count).min_w(px(22.)).h(px(20.)).px(px(6.)).text_size(px(12.))
 }
 
 /// A menu whose sections look as `section` says for their labels.
@@ -458,7 +471,7 @@ pub fn open_grouped_menu(
                         shown = MenuSection::default();
                         if let PopupMenuItem::Label(label) = item {
                             shown = section(label);
-                            body = body.child(sheet_heading(label.clone(), shown.icon, cx));
+                            body = body.child(sheet_heading(label.clone(), shown.icon, cx).children(shown.count.map(sheet_count)));
                             height += SECTION_HEIGHT + GAP;
                         }
                         continue;

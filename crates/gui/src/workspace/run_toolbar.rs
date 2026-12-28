@@ -57,7 +57,7 @@ impl WorkspaceView {
         let says = format!("{label} · {detail}");
         let compact = self.toolbar_fit.compact(&says);
         let icon = Icon::new(IconName::Frame).text_color(rgb(theme::ACCENT));
-        let chip = buttons::filled_button(Button::new("run-target"), cx);
+        let chip = buttons::bar_button(Button::new("run-target"), cx);
         let chip = match compact {
             // A child rather than the button's icon: a button with only an icon is a small
             // square, too narrow for the icon and the dropdown's caret.

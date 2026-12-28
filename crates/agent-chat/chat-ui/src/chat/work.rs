@@ -20,7 +20,7 @@ use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _, px,
 };
-use code_code_touch_kit::{MenuSection, SheetHeader, sheet_detail, with_rem_size};
+use code_code_touch_kit::{MenuSection, SheetHeader, count_tag, sheet_detail, with_rem_size};
 use gpui_kit_material::components::{Badge, BadgeColor, IconButton};
 use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_kit_material::tokens::typography::BASE_PX;
@@ -116,11 +116,12 @@ impl ChatView {
         if subagents.is_empty() && artifacts.is_empty() && images.is_empty() && threads.is_empty() && changed.is_none() && !actions.pages {
             return None;
         }
-        let listed = artifacts.len() + images.len() + subagents.len() + threads.len() + usize::from(!(p.phone && actions.pages) && changed.is_some());
+        let listed = artifacts.len() + images.len() + subagents.len() + threads.len();
         let work = work_of(&subagents, &artifacts, &images, &threads);
         let pics: Vec<Pic> = images.iter().filter_map(|image| pic_of(image, model)).collect();
         let seen = self.work_seen.get(&model.thread.id).cloned().unwrap_or_default();
         let unseen = !work.is_subset(&seen);
+        let counts = [("Published", artifacts.len()), ("Images", pics.len()), ("Subagents", subagents.len()), ("Threads", threads.len())];
         let (store, thread_id, palette) = (self.store.clone(), model.thread.id.clone(), p.clone());
         let (view, seen_thread) = (cx.entity().downgrade(), thread_id.clone());
         let flash = flash_id(&work);
@@ -146,12 +147,18 @@ impl ChatView {
                 changed(true, cx);
                 code_code_touch_kit::open_grouped_menu(
                     SheetHeader::new("Artifacts", IconName::LayoutDashboard),
-                    |section| match section {
-                        "Published" => MenuSection::of(IconName::LayoutDashboard),
-                        "Images" => MenuSection::of(IconName::Image).without_arrows().staying_open(),
-                        "Subagents" => MenuSection::of(IconName::Bot),
-                        "Threads" => MenuSection::of(IconName::MessageSquare),
-                        _ => MenuSection::default(),
+                    move |section| {
+                        let look = match section {
+                            "Published" => MenuSection::of(IconName::LayoutDashboard),
+                            "Images" => MenuSection::of(IconName::Image).without_arrows().staying_open(),
+                            "Subagents" => MenuSection::of(IconName::Bot),
+                            "Threads" => MenuSection::of(IconName::MessageSquare),
+                            _ => MenuSection::default(),
+                        };
+                        match counts.iter().find(|(title, _)| *title == section) {
+                            Some((_, count)) => look.counting(*count),
+                            None => look,
+                        }
                     },
                     choices(), move |cx| changed(false, cx), window, cx,
                 );
@@ -162,7 +169,7 @@ impl ChatView {
                 .items_center()
                 .text_xs()
                 .child(Icon::new(IconName::LayoutDashboard).xsmall())
-                .child(listed.to_string());
+                .when(listed > 0, |summary| summary.child(listed.to_string()));
             let button = Button::new("thread-work")
                 .custom(p.ghost)
                 .small()
@@ -171,7 +178,7 @@ impl ChatView {
                 .dropdown_caret(true)
                 .tooltip("Artifacts");
             button.dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
-                choices().into_iter().fold(menu.min_w(px(280.)).max_w(px(420.)).max_h(px(560.)).scrollable(true), |menu, item| menu.item(item))
+                choices().into_iter().fold(menu.min_w(px(280.)).max_h(px(560.)).scrollable(true), |menu, item| menu.item(item))
             })
             .on_open_change(move |open, _, cx| changed(*open, cx)).into_any_element()
         };
@@ -376,11 +383,12 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
         menu.push(PopupMenuItem::separator());
     }
     if !artifacts.is_empty() {
-        menu.push(PopupMenuItem::label(if p.phone {
+        let title = if p.phone {
             "Published"
         } else {
             "Artifacts"
-        }));
+        };
+        menu.push(section_title(title, artifacts.len(), p));
     }
     for artifact in artifacts {
         let (store, thread_id, title) = (store.clone(), thread_id.clone(), artifact.title.clone());
@@ -407,7 +415,7 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
         if !artifacts.is_empty() {
             menu.push(PopupMenuItem::separator());
         }
-        menu.push(PopupMenuItem::label("Images"));
+        menu.push(section_title("Images", pics.len(), p));
     }
     for (ix, (image, pic)) in images.iter().zip(pics).enumerate() {
         let (title, pics) = (image.title.clone(), pics.to_vec());
@@ -425,7 +433,7 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
         menu.push(PopupMenuItem::separator());
     }
     if !subagents.is_empty() {
-        menu.push(PopupMenuItem::label("Subagents"));
+        menu.push(section_title("Subagents", subagents.len(), p));
     }
     for subagent in subagents {
         let (store, thread_id, item) = (store.clone(), thread_id.clone(), subagent.item.clone());
@@ -449,7 +457,7 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
         if !artifacts.is_empty() || !images.is_empty() || !subagents.is_empty() {
             menu.push(PopupMenuItem::separator());
         }
-        menu.push(PopupMenuItem::label("Threads"));
+        menu.push(section_title("Threads", threads.len(), p));
     }
     for thread in threads {
         let (store, shown, p) = (store.clone(), thread.clone(), p.clone());
@@ -479,6 +487,19 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
     menu
 }
 
+/// The title of a section that lists `count` things, with a tag saying so. A phone's sheet
+/// starts a group at each label and draws the tag itself ([`MenuSection::counting`]).
+fn section_title(title: &'static str, count: usize, p: &Palette) -> PopupMenuItem {
+    if p.phone {
+        return PopupMenuItem::label(title);
+    }
+    PopupMenuItem::element(move |_, _| {
+        h_flex().id(format!("work-section-{title}")).test_support().cursor_default().items_center().gap_2().child(title).child(count_tag(count)).into_any_element()
+    })
+    .accessibility_label(format!("{title}, {count}"))
+    .disabled(true)
+}
+
 fn menu_icon(name: IconName, p: &Palette) -> Icon {
     let icon = Icon::new(name);
     if p.phone {
@@ -497,7 +518,12 @@ fn thumbnail_size(p: &Palette) -> Pixels {
     }
 }
 
-/// A row of the menu: `mark`, `title` (marked when `new`), and `detail` at its end.
+/// The most a row of a desktop's menu is wide, which bounds the menu: the menu's own limit
+/// would leave a row with a longer title as wide as that, cut at the menu's edge.
+const ROW_WIDTH: Pixels = px(396.);
+
+/// A row of the menu: `mark`, `title`, cut short where it doesn't fit, and at its end
+/// whether it is `new` and `detail`.
 fn row(mark: AnyElement, title: String, new: bool, detail: Option<String>, p: &Palette) -> AnyElement {
     let new_mark = div()
         .flex_none()
@@ -512,7 +538,10 @@ fn row(mark: AnyElement, title: String, new: bool, detail: Option<String>, p: &P
     h_flex()
         .w_full()
         .gap_2()
-        .when(p.phone, |row| row.gap(px(14.)))
+        .map(|row| match p.phone {
+            true => row.gap(px(14.)),
+            false => row.max_w(ROW_WIDTH),
+        })
         .items_center()
         .child(div().flex_none().child(mark))
         .child(div().flex_1().min_w_0().truncate().when(new, |title| title.font_weight(FontWeight::SEMIBOLD)).child(title))

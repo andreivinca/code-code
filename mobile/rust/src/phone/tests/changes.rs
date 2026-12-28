@@ -33,6 +33,7 @@ fn a_change_opens_its_diff_and_run_starts_the_project(cx: &mut TestAppContext) {
     fixture.tap(destination("run"), cx);
     fixture.tap("start", cx);
     fixture.wait("stop", false, cx);
+    assert!(!fixture.machine.debugging());
     fixture.tap("stop", cx);
     fixture.wait("start", false, cx);
 }

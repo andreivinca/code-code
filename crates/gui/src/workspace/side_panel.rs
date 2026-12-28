@@ -13,6 +13,7 @@ use gpui_kit::*;
 use code_code_core::git::{Change, ChangeKind};
 use code_code_core::state::RightPanelTab;
 use code_code_core::workspace::Command;
+use code_code_touch_kit::count_tag;
 
 use super::WorkspaceView;
 use super::actions::{FindInFiles, ShowChanges, ShowExplorer};
@@ -84,7 +85,7 @@ impl WorkspaceView {
                     .text_color(text_color)
                     .when(!active, |el| el.hover(|s| s.text_color(foreground)))
                     .child(label)
-                    .when_some(count, |el, n| el.child(count_pill(n)))
+                    .when_some(count, |el, n| el.child(count_tag(n)))
                     .when(active, |el| {
                         el.child(div().absolute().bottom_0().left(px(8.)).right(px(8.)).h(px(2.)).rounded_full().bg(rgb(theme::ACCENT)))
                     })
@@ -259,20 +260,4 @@ impl WorkspaceView {
 pub(super) fn right_panel_splitter() -> impl IntoElement {
     resize_handle::<RightPanelResize, RightPanelResize>("right-panel-resize", Axis::Horizontal)
         .on_drag(RightPanelResize, |_, _, _, cx| cx.new(|_| RightPanelResize))
-}
-
-/// The number of changed files beside the Changes tab's label.
-fn count_pill(count: usize) -> Div {
-    div()
-        .min_w(px(18.))
-        .h(px(16.))
-        .px(px(5.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(rgba(theme::BADGE))
-        .text_color(rgb(theme::BADGE_TEXT))
-        .text_size(px(10.))
-        .child(count.to_string())
 }

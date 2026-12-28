@@ -93,7 +93,7 @@ impl WorkspaceView {
                     .flex_none()
                     .gap_1()
                     .text_sm()
-                    .text_color(rgb(theme::BADGE_TEXT))
+                    .text_color(rgb(code_code_touch_kit::COUNT_TEXT))
                     .child(Icon::new(gpui_kit::assets::IconName::Bot).xsmall())
                     .child(agents.to_string())
             }))

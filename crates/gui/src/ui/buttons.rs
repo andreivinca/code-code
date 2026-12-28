@@ -1,6 +1,7 @@
 //! The buttons of the title bar and the panel headers.
 
 pub use code_code_view_ui::buttons::{BUTTON_RADIUS, ghost_button, icon_button};
+use agent_chat_ui::theme::Palette;
 use code_code_view_ui::buttons::BUTTON_SIZE;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _};
@@ -8,7 +9,16 @@ use gpui_kit::*;
 
 use crate::theme;
 
-/// A title-bar button with a soft fill instead of an outline (the run target chip).
+/// A title-bar button with the fill of the thread switch beside it (the run target chip).
+pub fn bar_button(button: Button, cx: &App) -> Button {
+    let palette = Palette::of(cx);
+    let (fill, pressed) = (palette.bar_fill(), palette.bar_fill_pressed());
+    let style = ButtonCustomVariant::new(cx).color(fill).hover(pressed).active(pressed);
+    // The toolkit fades a custom button's color, so the fill is set over it.
+    button.custom(style).bg(fill).rounded(BUTTON_RADIUS).h(BUTTON_SIZE).px_2()
+}
+
+/// A button with a soft fill instead of an outline (a form's drop-downs, a notice's actions).
 pub fn filled_button(button: Button, cx: &App) -> Button {
     let style = ButtonCustomVariant::new(cx)
         .color(rgb(theme::CHIP).into())

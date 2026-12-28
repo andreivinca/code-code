@@ -940,6 +940,49 @@ fn a_thread_an_agent_started_is_on_a_branch_under_the_one_that_did(cx: &mut Test
     fixture.wait("model-picker", false, cx);
 }
 
+/// In a thread an agent started, the header's button goes up to the one that did, until the
+/// first one, which has Back to the list.
+#[gpui_kit::test]
+fn a_thread_an_agent_started_goes_up_to_its_parent(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    let chat = ChatKey::project(&fixture.profile.id, &project);
+    let dir = project.dir.to_string_lossy().into_owned();
+    let parent = fixture.runtime.block_on(Watcher::of(fixture.machine.host())).thread_id().clone();
+    let child = started_by(&fixture, &parent, dir.clone(), None, "Child");
+    let grandchild = started_by(&fixture, &child, dir, None, "Grandchild");
+    let shown = |cx: &mut TestAppContext| fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().borrow().shown(&chat));
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.wait("chat-back", false, cx);
+    fixture.tap(SharedString::from(format!("thread-{grandchild}")), cx);
+    fixture.wait("chat-parent", false, cx);
+    assert!(!fixture.shows(&"chat-back".into(), cx));
+    fixture.tap("chat-parent", cx);
+    until("the child shows", cx, |cx| shown(cx).as_ref() == Some(&child));
+    fixture.tap("chat-parent", cx);
+    until("the parent shows", cx, |cx| shown(cx).as_ref() == Some(&parent));
+    fixture.wait("chat-parent", true, cx);
+    fixture.tap("chat-back", cx);
+    fixture.wait(SharedString::from(format!("thread-{parent}")), false, cx);
+    fixture.wait("chat-back", false, cx);
+}
+
+/// A thread of a project that the Lead's agent started goes up to the Lead's chat.
+#[gpui_kit::test]
+fn a_thread_the_lead_started_goes_up_to_the_lead(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    let home = fixture.machine.home().to_string_lossy().into_owned();
+    let lead = fixture.runtime.block_on(fixture.machine.host().draft_thread(home, None, "Plan")).unwrap();
+    let child = started_by(&fixture, &lead, project.dir.to_string_lossy().into_owned(), None, "Child");
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.tap(SharedString::from(format!("thread-{child}")), cx);
+    fixture.tap("chat-parent", cx);
+    until("the Lead's chat shows", cx, |cx| matches!(fixture.last(cx), Some(Place::Lead { .. })));
+    fixture.wait("model-picker", false, cx);
+    fixture.wait("chat-back", false, cx);
+}
+
 #[gpui_kit::test]
 fn closing_a_new_thread_goes_back_to_the_one_used_last_and_not_to_its_child(cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);

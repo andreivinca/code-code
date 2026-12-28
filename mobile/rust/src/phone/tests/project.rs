@@ -103,10 +103,46 @@ fn selecting_a_make_task_does_not_start_it(cx: &mut TestAppContext) {
     let project = fixture.the_project_named(PROJECT);
     fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
     fixture.open_page("run", cx);
-    fixture.tap("Make task", cx);
-    fixture.tap("make-test", cx);
+    fixture.tap("run-target", cx);
+    fixture.tap("run-Make task-test", cx);
     fixture.wait_until("selecting a Make task", || fixture.machine.calls("set_run_options") == 1, cx);
+    fixture.wait("run-Make task-test", true, cx);
     assert_eq!(fixture.machine.calls("start"), 0);
+}
+
+/// The run menu has all the plugin's sections, and a search once one is long.
+#[gpui_kit::test]
+fn the_run_menu_finds_a_choice_in_any_section(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    fixture.machine.offer_make_tasks();
+    let project = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.open_page("run", cx);
+    fixture.tap("run-target", cx);
+    fixture.wait("run-Configuration-c0", false, cx);
+    fixture.tap("run-search", cx);
+    fixture.type_text("profile 11", cx);
+    fixture.wait("run-Make task-dev", true, cx);
+    fixture.wait("run-Configuration-c0", true, cx);
+    fixture.wait("run-Configuration-c11", false, cx);
+}
+
+/// Debug starts the project under the debugger, and Restart keeps it there.
+#[gpui_kit::test]
+fn debug_starts_under_the_debugger_and_restart_stays_in_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.open_page("run", cx);
+    fixture.tap("debug", cx);
+    fixture.wait("restart", false, cx);
+    assert!(fixture.machine.debugging());
+    assert!(!fixture.shows(&"start".into(), cx) && !fixture.shows(&"debug".into(), cx));
+    fixture.tap("restart", cx);
+    fixture.wait_until("restarting", || fixture.machine.calls("restart") == 1, cx);
+    assert!(fixture.machine.debugging(), "Restart left the debugger");
+    fixture.tap("stop", cx);
+    fixture.wait("debug", false, cx);
 }
 
 /// Run lists the project's shells: one opens on the whole screen, takes a

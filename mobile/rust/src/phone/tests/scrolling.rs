@@ -32,9 +32,9 @@ fn back_to_threads_keeps_the_list_position_and_ignores_chat_momentum(cx: &mut Te
 }
 
 /// Under an answer, what ran it is on one row and what it took on the next, neither wider
-/// than a phone.
+/// than a phone; both are on one row where they fit.
 #[gpui_kit::test]
-fn the_footer_of_an_answer_fits_a_phone_in_two_rows(cx: &mut TestAppContext) {
+fn the_footer_of_an_answer_takes_two_rows_only_where_one_is_too_narrow(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
     let fixture = Fixture::for_navigation(cx);
     cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
@@ -47,12 +47,20 @@ fn the_footer_of_an_answer_fits_a_phone_in_two_rows(cx: &mut TestAppContext) {
     assert_eq!(turn.effort.as_deref(), Some("medium"), "the thread is on Auto, and the agent said what that is");
     let (ended, took) = (SharedString::from(format!("turn-ended-{}", turn.id)), SharedString::from(format!("turn-took-{}", turn.id)));
     fixture.wait(took.clone(), false, cx);
-    cx.update_window(fixture.window, |_, window, cx| {
+    let groups = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
         window.render_frame(cx);
-        let (ended, took) = (window.find(ended).bounds(), window.find(took).bounds());
-        assert!(took.top() >= ended.bottom(), "{took:?} is beside {ended:?}");
-        assert!(ended.right() <= px(360.) && took.right() <= px(360.));
+        (window.find(ended.clone()).bounds(), window.find(took.clone()).bounds())
     }).unwrap();
+    let (words, numbers) = groups(cx);
+    assert!(numbers.top() >= words.bottom(), "{numbers:?} is beside {words:?}");
+    assert_eq!(numbers.left(), words.left());
+    assert!(words.right() <= px(360.) && numbers.right() <= px(360.));
+
+    cx.simulate_window_resize(fixture.window, size(px(800.), px(780.)));
+    cx.run_until_parked();
+    let (words, numbers) = groups(cx);
+    assert!(numbers.left() >= words.right(), "{numbers:?} is not beside {words:?}");
+    assert!((numbers.center().y - words.center().y).abs() < px(1.), "{numbers:?} is not level with {words:?}");
 }
 
 /// A project's list adds its older threads as its end comes near, where the finger left it.

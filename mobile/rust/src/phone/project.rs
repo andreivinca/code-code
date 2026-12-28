@@ -248,7 +248,7 @@ impl ProjectScreen {
                 changes.update(cx, |changes, cx| changes.load(cx));
             }
             (Page::Run, Some(target)) => {
-                made(&mut self.tools.run, |cx| cx.new(|cx| RunView::new(machine, target, window, cx)), cx);
+                made(&mut self.tools.run, |cx| cx.new(|_| RunView::new(machine, target)), cx);
             }
             (Page::Data, Some(target)) => self.tree_page(target, window, cx).update(cx, |tree, cx| tree.load(cx)),
             (Page::Query, Some(target)) => self.documents_page(target, cx).update(cx, |documents, cx| documents.load(window, cx)),

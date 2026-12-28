@@ -189,27 +189,62 @@ fn the_chat_header_shows_the_local_branch_once(cx: &mut TestAppContext) {
     }).unwrap();
 }
 
-/// A thread the agent started in another project shows as a card that opens it there.
-#[gpui_kit::test]
-fn a_thread_started_in_another_project_opens_in_that_projects_chat(cx: &mut TestAppContext) {
+/// A thread of `project` that the agent of `parent` started with the message `text`.
+fn started_by(fixture: &Fixture, parent: &ThreadId, project: &Path, text: &str) -> ThreadId {
     use code_code_chat::threads::{self, Chat, DEFAULT_AGENT, Message, NewThread, Start, Thread};
 
+    let ix = fixture.ide.read().index_of(&Fixture::owner(project)).unwrap();
+    let chat = Chat::of_project(&fixture.ide.read(), ix);
+    let preparing = code_code_chat::bindings::prepare(&fixture.ide, ix, code_code_core::plugin::Requester::Agent, None, Default::default()).unwrap();
+    let link = link_to(&fixture.host).unwrap();
+    let started = code_code_core::runtime::block_on(async {
+        let new = NewThread::Project(Box::new(preparing.await.unwrap()));
+        let start = Start { agent: DEFAULT_AGENT.into(), new, permission_mode: None, started_by: Some(parent.to_string()) };
+        let message = Message { text: text.into(), attachments: Vec::new(), steer: false };
+        threads::send(link, chat, Thread::New(start), message, Default::default()).await.unwrap()
+    });
+    ThreadId(started["thread_id"].as_str().unwrap().to_owned())
+}
+
+/// A title too long for the artifacts menu leaves its row as wide as the others, the mark of
+/// a new one inside it.
+#[gpui_kit::test]
+fn a_long_title_stays_inside_the_artifacts_menu(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let own = fixture.new_thread(cx);
     fixture.until_both_show(&own, &fixture.app, cx);
-    let started = {
-        let notes = fixture.ide.read().index_of(&Fixture::owner(&fixture.notes)).unwrap();
-        let chat = Chat::of_project(&fixture.ide.read(), notes);
-        let preparing = code_code_chat::bindings::prepare(&fixture.ide, notes, code_code_core::plugin::Requester::Agent, None, Default::default()).unwrap();
-        let link = link_to(&fixture.host).unwrap();
-        code_code_core::runtime::block_on(async {
-            let new = NewThread::Project(Box::new(preparing.await.unwrap()));
-            let start = Start { agent: DEFAULT_AGENT.into(), new, permission_mode: None, started_by: Some(own.to_string()) };
-            let message = Message { text: "Tidy the notes".into(), attachments: Vec::new(), steer: false };
-            threads::send(link, chat, Thread::New(start), message, Default::default()).await.unwrap()
-        })
-    };
-    let started = ThreadId(started["thread_id"].as_str().unwrap().to_owned());
+    let short = started_by(&fixture, &own, &fixture.app, "Tidy");
+    let long = started_by(&fixture, &own, &fixture.app, &"Tidy every note of the folder ".repeat(4));
+    let row = |id: &ThreadId| gpui_kit::SharedString::from(format!("work-thread-{id}"));
+    fixture.until("the button counts both threads", cx, |this, cx| {
+        cx.update_window(this.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("thread-work").is_some()
+        }).unwrap()
+    });
+    fixture.click("thread-work", cx);
+    fixture.until("the menu lists both", cx, |this, cx| {
+        cx.update_window(this.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(row(&short)).is_some() && window.try_find(row(&long)).is_some()
+        }).unwrap()
+    });
+    cx.update_window(fixture.window, |_, window, _| {
+        let (short, long) = (window.find(row(&short)).bounds(), window.find(row(&long)).bounds());
+        let title = window.find("work-section-Threads").bounds();
+        assert!(title.bottom() <= short.top() && title.right() <= short.right(), "the count is not over its threads");
+        assert_eq!((short.left(), short.right()), (long.left(), long.right()));
+        assert!(long.size.width <= gpui_kit::px(420.), "the menu is {:?} wide", long.size.width);
+    }).unwrap();
+}
+
+/// A thread the agent started in another project shows as a card that opens it there.
+#[gpui_kit::test]
+fn a_thread_started_in_another_project_opens_in_that_projects_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let own = fixture.new_thread(cx);
+    fixture.until_both_show(&own, &fixture.app, cx);
+    let started = started_by(&fixture, &own, &fixture.notes, "Tidy the notes");
     assert_eq!(fixture.thread(&started).parent.map(|parent| parent.thread_id), Some(own.clone()));
 
     let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());

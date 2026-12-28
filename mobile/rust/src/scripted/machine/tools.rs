@@ -165,7 +165,7 @@ impl ScriptedMachine {
                     run["options"] = json!([{"section":"Make task","choices":[
                         {"id":"dev","label":"make dev","selected":task=="dev"},
                         {"id":"test","label":"make test","selected":task=="test"}
-                    ]}]);
+                    ]}, {"section":"Configuration","choices":(0..12).map(|at| json!({"id":format!("c{at}"),"label":format!("Profile {at}"),"selected":at==0})).collect::<Vec<_>>()}]);
                 }
                 Ok(json!({ "project": project, "kind": API_KIND, "status": "Ready", "run": run }))
             }
@@ -175,8 +175,9 @@ impl ScriptedMachine {
                 state.make_task = Some(task.into());
                 Ok(json!({}))
             }
-            "start" => {
+            "start" | "restart" => {
                 state.running = true;
+                state.debugging = args["debug"] == true;
                 Ok(json!({ "state": "running" }))
             }
             "stop" => {
@@ -193,7 +194,8 @@ impl ScriptedMachine {
             "get_terminal_output" => bail!("No bottom-panel tab is selected; use list_terminals"),
             "list_terminals" => {
                 let app = state.running.then(|| json!({ "id": APP_TAB, "title": PROJECT, "kind": "app", "running": true, "accepts_input": false }));
-                let tabs = state.shells.iter().map(Shell::tab).chain(app).collect::<Vec<_>>();
+                let debug = (state.running && state.debugging).then(|| json!({ "id": "panel:debug", "title": "Debug", "kind": "debug", "running": true, "accepts_input": false }));
+                let tabs = state.shells.iter().map(Shell::tab).chain(app).chain(debug).collect::<Vec<_>>();
                 Ok(json!({ "tabs": tabs, "active_tab": state.running.then_some(APP_TAB) }))
             }
             "open_terminal" => {

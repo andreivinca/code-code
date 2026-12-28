@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use agent_chat_ui::chat::ChatView;
+use agent_chat_ui::chat::{ChatView, started_by};
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::project_threads::{ChatScope, CreationState, NewThreadRequest};
 use agent_chat_ui::store::{AppStore, ChatDefaults, HostActions, StoreEvent};
@@ -17,12 +17,13 @@ use code_code_touch_kit::with_rem_size;
 use gpui_kit::assets::IconName;
 use gpui_kit::{AppContext as _, Context, Entity, IntoElement as _, Subscription, Window, px};
 use gpui_kit_material::tokens::typography::BASE_PX;
-use loft_protocol::{HarnessId, ThreadId};
+use loft_protocol::{HarnessId, ThreadId, ThreadStatus};
 
 use super::branches::ProjectBranches;
 use super::{Page, ProjectScreen};
 use crate::chats::{ChatKey, KeptActiveThreads, SharedChats};
 use crate::machine::Machine;
+use crate::phone::agents::MachineChat;
 use crate::phone::closing::ChatCloser;
 use crate::phone::colors::Palette;
 use crate::phone::project_picker::Draft;
@@ -249,7 +250,8 @@ fn propose_new_threads(machine: &Entity<Machine>, project: &RemoteProjectInfo, s
 }
 
 /// The chat `scope` of folder `dir` of `machine`, starting on its list of
-/// threads, with a way back in its header: its store and its view.
+/// threads, with a way back in its header, or up to the thread whose agent started the
+/// one shown: its store and its view.
 fn chat(machine: &Entity<Machine>, defaults: ChatDefaults, scope: ChatScope, window: &mut Window, cx: &mut Context<ProjectScreen>) -> (Entity<AppStore>, Entity<ChatView>) {
     let runtime = cx.global::<AppEnv>().runtime.clone();
     let place = machine.read(cx).place();
@@ -257,17 +259,32 @@ fn chat(machine: &Entity<Machine>, defaults: ChatDefaults, scope: ChatScope, win
     let chat = cx.new(|cx| ChatView::new(store.clone(), window, cx));
     windows::embed(window.window_handle(), &store, cx);
     let screen = cx.entity().downgrade();
+    let (machine, threads) = (machine.clone(), store.clone());
     chat.update(cx, |chat, _| {
-        chat.set_header_start(move |chat, cx| {
+        chat.set_header_start(move |shown, chat, cx| {
             let screen = screen.clone();
             let p = Palette { elevated: chat.background, ..Palette::of(cx) };
-            let back = ui::header_button("chat-back", IconName::ArrowLeft, "Back", &p).on_click(move |_, _, cx| {
-                let _ = screen.update(cx, |_, cx| cx.emit(Ask::Back));
+            let parent = shown.and_then(|shown| parent_of(shown, machine.read(cx), threads.read(cx)));
+            let (button, ask) = match parent {
+                Some(parent) => (ui::header_button("chat-parent", IconName::CornerLeftUp, "Parent thread", &p), parent),
+                None => (ui::header_button("chat-back", IconName::ArrowLeft, "Back", &p), Ask::Back),
+            };
+            let button = button.on_click(move |_, _, cx| {
+                let _ = screen.update(cx, |_, cx| cx.emit(ask.clone()));
             });
-            with_rem_size(px(BASE_PX), back).into_any_element()
+            with_rem_size(px(BASE_PX), button).into_any_element()
         });
     });
     (store, chat)
+}
+
+/// What shows the thread whose agent started `thread`, in the chat of `machine` that lists
+/// it, as the host of `store` has them; `None` for a thread no other one started, or whose
+/// parent is gone.
+fn parent_of(thread: &ThreadId, machine: &Machine, store: &AppStore) -> Option<Ask> {
+    let parent = started_by(store.workspace.thread(thread)?)?;
+    let (parent, chat) = MachineChat::of_id(machine, store, parent)?;
+    (parent.status != ThreadStatus::Archived).then(|| Ask::Thread { place: chat.place, thread: parent.id.clone() })
 }
 
 /// Keep in `chats` the thread `chat`, the one of `key`, shows, each time it changes,

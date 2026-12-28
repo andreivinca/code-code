@@ -9,7 +9,7 @@ mod find;
 pub(crate) mod threads;
 mod work;
 
-pub use threads::{Family, families, in_family_order};
+pub use threads::{Family, families, in_family_order, started_by};
 pub use active::{ActiveList, SwitchRow, ThreadSearch, ThreadSwitch, drawer_button, thread_buttons};
 
 use self::threads::Screen;
@@ -49,7 +49,7 @@ type ProjectPicker = Box<dyn Fn(&ThreadId, &gpui_kit::App) -> AnyElement>;
 type ClickHandler = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static>;
 
 /// What the program that shows the chat puts at the start of the chat's top row.
-type HeaderStart = Box<dyn Fn(&Palette, &mut gpui_kit::App) -> AnyElement + 'static>;
+type HeaderStart = Box<dyn Fn(Option<&ThreadId>, &Palette, &mut gpui_kit::App) -> AnyElement + 'static>;
 
 /// The key context the conversation's shortcuts are bound in.
 const CONTEXT: &str = "AgentChat";
@@ -295,15 +295,16 @@ impl ChatView {
     }
 
     /// Put what `start` makes at the start of the top row from now on: the
-    /// list's search row and a thread's header.
-    pub fn set_header_start(&mut self, start: impl Fn(&Palette, &mut gpui_kit::App) -> AnyElement + 'static) {
+    /// list's search row and a thread's header, given the thread shown.
+    pub fn set_header_start(&mut self, start: impl Fn(Option<&ThreadId>, &Palette, &mut gpui_kit::App) -> AnyElement + 'static) {
         self.header_start = Some(Box::new(start));
     }
 
     /// What the program that shows the chat puts at the start of the top row,
     /// if it puts anything.
     fn header_start(&self, p: &Palette, cx: &mut gpui_kit::App) -> Option<AnyElement> {
-        self.header_start.as_ref().map(|start| start(p, cx))
+        let shown = self.shown_thread(cx);
+        self.header_start.as_ref().map(|start| start(shown.as_ref(), p, cx))
     }
 
     /// Title the chat `text` from now on, above the list of threads and in a thread's

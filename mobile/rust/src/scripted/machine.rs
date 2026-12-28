@@ -90,6 +90,8 @@ struct State {
     machine_watchers: Vec<mpsc::UnboundedSender<Value>>,
     /// Whether the project runs.
     running: bool,
+    /// Whether it runs under the debugger.
+    debugging: bool,
     /// Whether it tells the phone of agents that wait.
     tells_phone: bool,
     make_task: Option<String>,
@@ -156,6 +158,7 @@ impl ScriptedMachine {
             machine_watchers: Vec::new(),
             running: false,
             tells_phone: false,
+            debugging: false,
             make_task: None,
             connections: JoinSet::new(),
             password: None,
@@ -297,6 +300,13 @@ impl ScriptedMachine {
     /// or a chat opened (`OpenChat`) or closed (`CloseChat`).
     pub fn calls(&self, name: &str) -> usize {
         self.inner.lock().calls.get(name).copied().unwrap_or_default()
+    }
+
+    /// Whether the project runs under the debugger.
+    #[cfg(test)]
+    pub fn debugging(&self) -> bool {
+        let inner = self.inner.lock();
+        inner.running && inner.debugging
     }
 
     #[cfg(test)]

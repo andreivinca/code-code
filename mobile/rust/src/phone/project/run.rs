@@ -1,42 +1,41 @@
-//! A project's Run tab: how it runs, Start and Stop, and the last lines its
-//! program wrote, read again every few seconds while the tab is shown. A
-//! project with nothing to run (a plain folder) says so, and offers neither.
+//! A project's Run tab: the desktop's run toolbar (what runs and how, Run and
+//! Debug, or Restart and Stop), and the last lines its program wrote, read again
+//! every few seconds while the tab is shown. A project with nothing to run (a
+//! plain folder) says so, and has no toolbar.
+
+mod menu;
 
 use std::time::Duration;
 
 use anyhow::Result;
-use code_code_core::plugin::make;
 use code_code_remote_client::Session;
 use code_code_remote_protocol::TERMINAL_WATCH;
+use code_code_touch_kit::pressable;
+use code_code_view_ui::colors;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window, div,
+    AnyElement, App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window, div, px, rgb,
 };
-use gpui_kit::{AppContext as _, Subscription};
 
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
-use crate::tools::{self, Output, Run, RunState, RunStatus, Target, Terminal};
+use crate::tools::{self, Output, Programs, Run, RunState, RunStatus, Target, Terminal};
 
 /// How often the shown tab reads the run again.
 const POLL: Duration = Duration::from_secs(2);
 
 /// The project's run.
 pub(super) struct RunView {
-    filter: Entity<InputState>,
-    _filtered: Subscription,
-    picking: Option<String>,
     machine: Entity<Machine>,
     target: Target,
     /// The run as last read; `None` before the first read.
     status: Option<RunStatus>,
     output: Output,
+    /// Whether the project's apps run under the debugger.
+    debugging: bool,
     /// The connection the run was last read through, which Start and Stop go through.
     seen: Option<Session>,
     /// Why the run couldn't be read the last time.
@@ -56,8 +55,12 @@ pub(super) struct RunView {
     opening: Option<Task<()>>,
 }
 
+#[derive(Clone)]
 enum Action {
-    Start,
+    /// Build and start, under the debugger when `debug`.
+    Start { debug: bool },
+    /// Stop, then start again as it ran.
+    Restart,
     Stop,
     Select(String, String),
 }
@@ -65,21 +68,13 @@ enum Action {
 impl EventEmitter<Ask> for RunView {}
 
 impl RunView {
-    pub(super) fn new(machine: Entity<Machine>, target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter Make targets"));
-        let filtered = cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
-            if let InputEvent::Change = event {
-                cx.notify();
-            }
-        });
+    pub(super) fn new(machine: Entity<Machine>, target: Target) -> Self {
         Self {
-            filter,
-            _filtered: filtered,
-            picking: None,
             machine,
             target,
             status: None,
             output: Output::default(),
+            debugging: false,
             seen: None,
             read_error: None,
             action_error: None,
@@ -126,8 +121,8 @@ impl RunView {
         let target = self.target.clone();
         let reading = self.machine.read(cx).with_session(move |session| async move {
             let status = tools::run_status(session.clone(), target.clone()).await?;
-            let (output, terminals) = tools::program_output(session.clone(), target).await?;
-            Ok(Read { status, output, terminals, session })
+            let programs = tools::programs(session.clone(), target).await?;
+            Ok(Read { status, programs, session })
         });
         cx.spawn(async move |this, cx| {
             let read = reading.await;
@@ -138,10 +133,11 @@ impl RunView {
     /// A read ended with `read`.
     fn read_done(&mut self, read: Result<Read>, cx: &mut Context<Self>) {
         match read {
-            Ok(Read { status, output, terminals, session }) => {
+            Ok(Read { status, programs, session }) => {
                 self.status = Some(status);
-                self.output = output;
-                self.terminals = terminals;
+                self.output = programs.output;
+                self.terminals = programs.terminals;
+                self.debugging = programs.debugging;
                 self.seen = Some(session);
                 self.read_error = None;
             }
@@ -160,11 +156,12 @@ impl RunView {
         if self.changing.is_some() {
             return;
         }
-        let target = self.target.clone();
+        let (target, debugging) = (self.target.clone(), self.debugging);
         let changing = self.machine.read(cx).change(&seen, move |session| async move {
             match action {
                 Action::Select(section, choice) => tools::select_run(session, target, section, choice).await,
-                Action::Start => tools::start(session, target).await,
+                Action::Start { debug } => tools::start(session, target, debug).await,
+                Action::Restart => tools::restart(session, target, debugging).await,
                 Action::Stop => tools::stop(session, target).await,
             }
         });
@@ -226,9 +223,8 @@ impl RunView {
         v_flex().child(ui::section("Terminals", p)).child(ui::group(std::iter::once(open).chain(rows), p)).into_any_element()
     }
 
-    /// What the project's `run` is, and the button that changes it, when its
-    /// state is one the app knows.
-    fn run(&self, run: &Run, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// How the project's `run` is, over its toolbar.
+    fn run(&self, run: &Run, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (label, color) = match run.state {
             RunState::Running => ("Running", p.success),
             RunState::Building => ("Building", p.warning),
@@ -239,81 +235,78 @@ impl RunView {
             .gap_2()
             .child(div().text_color(color).font_semibold().child(label))
             .children(self.status.as_ref().map(|status| div().text_sm().text_color(p.muted_foreground).child(status.status.clone())));
-        let starts = [run.starts.as_str(), run.how.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-        let button: Option<Button> = match run.state {
-            RunState::Idle => Some(ui::action("start", "Start", true, p).icon(IconName::Play).on_click(cx.listener(|this, _, _, cx| this.change(Action::Start, cx)))),
-            RunState::Building | RunState::Running => {
-                Some(ui::action("stop", "Stop", false, p).icon(IconName::Square).on_click(cx.listener(|this, _, _, cx| this.change(Action::Stop, cx))))
-            }
-            RunState::Unknown => None,
+        let toolbar = h_flex().w_full().gap_2().child(self.run_target(run, p, cx)).children(self.buttons(run.state, p, cx));
+        v_flex().gap_3().child(summary).child(toolbar).into_any_element()
+    }
+
+    /// The chip saying what runs and how, as the desktop's; it opens the run menu
+    /// when there is something to choose.
+    fn run_target(&self, run: &Run, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let chip = h_flex()
+            .w_full()
+            .h(p.touch)
+            .px_3()
+            .gap_2()
+            .rounded(px(12.))
+            .bg(p.elevated)
+            .text_size(px(15.))
+            .text_color(p.foreground)
+            .child(Icon::new(IconName::Frame).with_size(px(18.)).flex_none().text_color(rgb(colors::ACCENT)))
+            .child(div().min_w_0().truncate().child(run.starts.clone()))
+            .when(!run.how.is_empty(), |chip| {
+                chip.child(div().w_px().h(px(18.)).flex_none().bg(p.muted_foreground.opacity(0.5)))
+                    .child(div().min_w_0().truncate().text_color(p.muted_foreground).child(run.how.clone()))
+            });
+        let place = div().flex_1().min_w_0();
+        if run.options.is_empty() {
+            return place.child(chip).into_any_element();
+        }
+        let chip = chip.child(div().flex_1()).child(Icon::new(IconName::ChevronDown).with_size(px(16.)).flex_none().text_color(p.muted_foreground));
+        let run = run.clone();
+        let choose = cx.listener(move |_, _, window, cx| {
+            let view = cx.entity().downgrade();
+            let pick = move |section, choice, _: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| this.change(Action::Select(section, choice), cx));
+            };
+            menu::open(&run, pick, window, cx);
+        });
+        place.child(pressable("run-target", chip, p.touch, p.foreground, choose)).into_any_element()
+    }
+
+    /// What can be done while the run is in `state`, in the desktop's icons and colors:
+    /// Run and Debug, or Restart and Stop; nothing in a state the app doesn't know.
+    fn buttons(&self, state: RunState, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (running, error) = (rgb(colors::RUNNING).into(), rgb(colors::ERROR).into());
+        let buttons = match state {
+            RunState::Idle if !self.debugging => [
+                (ui::colored_button("start", IconName::Play, running, "Start without debugging", p), Action::Start { debug: false }),
+                (ui::colored_button("debug", IconName::Bug, running, "Start debugging", p), Action::Start { debug: true }),
+            ],
+            RunState::Idle | RunState::Building | RunState::Running => [
+                (ui::header_button("restart", IconName::RotateCw, "Restart", p), Action::Restart),
+                (ui::colored_button("stop", IconName::Square, error, "Stop", p), Action::Stop),
+            ],
+            RunState::Unknown => return Vec::new(),
         };
-        let about = v_flex().gap_1().child(summary).when(!starts.is_empty(), |d| d.child(ui::detail(starts, p.muted_foreground)));
-        let button = button.map(|button| ui::actions().child(button.disabled(self.changing.is_some())));
-        let mut content = vec![v_flex().gap_3().child(about).children(button).into_any_element()];
-        if run.state != RunState::Idle {
-            return content;
-        }
-        for option in run.options.iter().filter(|o| matches!(o.section.as_str(), make::TASK | make::STOP)) {
-            let section = option.section.clone();
-            let open = self.picking.as_ref() == Some(&section);
-            let name = section.clone();
-            let label = option.choices.iter().find(|c| c.selected).map_or("Choose…", |c| c.label.as_str());
-            let toggle = ui::row(
-                SharedString::from(section.clone()),
-                IconName::List,
-                section.clone(),
-                (label.to_owned(), p.muted_foreground),
-                p,
-                cx.listener(move |this, _, window, cx| {
-                    this.picking = (!open).then(|| name.clone());
-                    this.filter.update(cx, |input, cx| input.set_value("", window, cx));
-                    cx.notify();
-                }),
-            );
-            content.push(ui::group([toggle], p).into_any_element());
-            if open {
-                let query = self.filter.read(cx).value().trim().to_lowercase();
-                content.push(Input::new(&self.filter).large().cleanable(true).into_any_element());
-                let rows = option.choices.iter().filter(|c| c.label.to_lowercase().contains(&query)).map(|choice| {
-                    let pick = (section.clone(), choice.id.clone());
-                    ui::row(
-                        SharedString::from(format!("make-{}", choice.id)),
-                        if choice.selected {
-                            IconName::Check
-                        } else {
-                            IconName::Play
-                        },
-                        choice.label.clone(),
-                        ("", p.muted_foreground),
-                        p,
-                        cx.listener(move |this, _, _, cx| {
-                            this.picking = None;
-                            this.change(Action::Select(pick.0.clone(), pick.1.clone()), cx);
-                        }),
-                    )
-                });
-                content.push(ui::group(rows, p).into_any_element());
-            }
-        }
-        content
+        let changing = self.changing.is_some();
+        buttons.map(|(button, action)| button.disabled(changing).on_click(cx.listener(move |this, _, _, cx| this.change(action.clone(), cx))).into_any_element()).into()
     }
 }
 
 /// What a read of the run found, and the connection it went through.
 struct Read {
     status: RunStatus,
-    output: Output,
-    terminals: Vec<Terminal>,
+    programs: Programs,
     session: Session,
 }
 
 impl Render for RunView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let state: Vec<AnyElement> = match self.status.as_ref().map(|status| status.run.clone()) {
-            None => vec![ui::note("Loading…", p.muted_foreground, &p).into_any_element()],
+        let state = match self.status.as_ref().map(|status| status.run.clone()) {
+            None => ui::note("Loading…", p.muted_foreground, &p).into_any_element(),
             Some(None) => {
-                vec![ui::note(format!("{} has nothing to run.", self.target.project.name), p.muted_foreground, &p).id("nothing-to-run").test_support().into_any_element()]
+                ui::note(format!("{} has nothing to run.", self.target.project.name), p.muted_foreground, &p).id("nothing-to-run").test_support().into_any_element()
             }
             Some(Some(run)) => self.run(&run, &p, cx),
         };
@@ -325,7 +318,7 @@ impl Render for RunView {
             .when(!self.output.text.is_empty(), |d| d.child(ui::code(self.output.text.clone(), &p)));
         let errors = [self.action_error.clone(), self.read_error.clone()].into_iter().flatten().map(|error| ui::note(error, p.danger, &p).id("run-error").test_support());
         let terminals = self.seen.is_some().then(|| self.terminals(&p, cx));
-        let body = ui::page().children(state).children(errors).child(output).children(terminals);
+        let body = ui::page().child(state).children(errors).child(output).children(terminals);
         let refresh = ui::header_button("refresh-run", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
         let header = ui::header(Some(ui::back(cx)), format!("{} · Run", self.target.project.name), Some(refresh.into_any_element()), &p);
         ui::screen("run", header, body)

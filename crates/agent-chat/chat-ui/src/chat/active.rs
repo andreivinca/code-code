@@ -26,15 +26,8 @@ use crate::press::ClaimsPress as _;
 use crate::spinner::Spinner;
 use crate::theme::Palette;
 
-/// The height of the switch, as the header's other buttons.
-const SWITCH_HEIGHT: gpui_kit::Pixels = px(28.);
-
-/// On a desktop, whose header has no card to fill the switch with: the switch's
-/// fill, the foreground laid over the header as the phone's card is laid over
-/// its page (Sabra2's `floatingSurface`, at 0x17 alpha), and the same again
-/// while pressed.
-const DESKTOP_FILL_OPACITY: f32 = 0x17 as f32 / 255.;
-const DESKTOP_PRESSED_OPACITY: f32 = 2. * DESKTOP_FILL_OPACITY;
+/// The height of the switch on a desktop: its title bar, 34 tall, keeps 2 above and below it.
+const SWITCH_HEIGHT: gpui_kit::Pixels = px(30.);
 
 /// The room at the sides of the dots.
 const DOTS_PADDING: gpui_kit::Pixels = px(9.);
@@ -43,7 +36,7 @@ const DOTS_PADDING: gpui_kit::Pixels = px(9.);
 const PHONE_DOTS_PADDING: gpui_kit::Pixels = px(14.);
 const PHONE_ICON_SIZE: gpui_kit::Pixels = px(20.);
 
-/// How the switch's buttons look: as big as the header's other buttons on a desktop, as a
+/// How the switch's buttons look: almost as tall as the title bar on a desktop, as a
 /// finger on a phone, on a surface of their own.
 struct SwitchLook {
     height: gpui_kit::Pixels,
@@ -56,7 +49,7 @@ impl SwitchLook {
     fn of(p: &Palette) -> Self {
         let (height, dots_padding, fill, pressed) = match p.phone {
             true => (p.touch, PHONE_DOTS_PADDING, p.background, p.hover),
-            false => (SWITCH_HEIGHT, DOTS_PADDING, p.foreground.opacity(DESKTOP_FILL_OPACITY), p.foreground.opacity(DESKTOP_PRESSED_OPACITY)),
+            false => (SWITCH_HEIGHT, DOTS_PADDING, p.bar_fill(), p.bar_fill_pressed()),
         };
         let colors = p.ghost.color(fill).foreground(p.foreground).hover(pressed).active(pressed);
         Self { height, dots_padding, fill, colors }

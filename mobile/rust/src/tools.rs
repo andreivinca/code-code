@@ -180,6 +180,9 @@ pub struct Terminal {
     pub accepts_input: bool,
     /// `shell`, `build`, `app` or `debug`.
     pub kind: String,
+    /// Whether what it shows still runs.
+    #[serde(default)]
+    pub running: bool,
 }
 
 /// A project's bottom panel, as `list_terminals` gives it.
@@ -193,6 +196,11 @@ struct Panel {
 }
 
 impl Panel {
+    /// Whether the project's apps run under the debugger, which has a tab of its own.
+    fn is_debugging(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.kind == "debug" && tab.running)
+    }
+
     fn interactive(self) -> Vec<Terminal> {
         self.tabs.into_iter().filter(|tab| tab.kind == "shell" || tab.accepts_input).collect()
     }
@@ -377,9 +385,16 @@ pub async fn run_status(session: Session, target: Target) -> Result<RunStatus> {
     call(&session, &target, "get_status", json!({ "project": target.project.path })).await
 }
 
-/// Build and start what `target` starts, without waiting for the build.
-pub async fn start(session: Session, target: Target) -> Result<()> {
-    run(&session, &target, "start", json!({ "project": target.project.path, "wait": false })).await.map(drop)
+/// Build and start what `target` starts, under the debugger when `debug`, without waiting
+/// for the build.
+pub async fn start(session: Session, target: Target, debug: bool) -> Result<()> {
+    run(&session, &target, "start", json!({ "project": target.project.path, "debug": debug, "wait": false })).await.map(drop)
+}
+
+/// Stop what runs in `target`, then build and start it again, under the debugger when
+/// `debug`, without waiting for the build.
+pub async fn restart(session: Session, target: Target, debug: bool) -> Result<()> {
+    run(&session, &target, "restart", json!({ "project": target.project.path, "debug": debug, "wait": false })).await.map(drop)
 }
 
 pub async fn select_run(session: Session, target: Target, section: String, choice: String) -> Result<()> {
@@ -391,10 +406,20 @@ pub async fn stop(session: Session, target: Target) -> Result<()> {
     run(&session, &target, "stop", json!({ "project": target.project.path })).await.map(drop)
 }
 
+/// What the bottom panel of a project says of its programs.
+pub struct Programs {
+    /// The last lines the project's program wrote; empty when it has written none.
+    pub output: Output,
+    /// The interactive terminals.
+    pub terminals: Vec<Terminal>,
+    /// Whether the project's apps run under the debugger.
+    pub debugging: bool,
+}
+
 /// The last [`OUTPUT_LINES`] lines its program wrote in `target` (its build's
-/// or its app's tab, the one shown on the desktop first), or nothing when it
-/// has written none; and its interactive terminals.
-pub async fn program_output(session: Session, target: Target) -> Result<(Output, Vec<Terminal>)> {
+/// or its app's tab, the one shown on the desktop first), its interactive
+/// terminals, and whether it is debugged.
+pub async fn programs(session: Session, target: Target) -> Result<Programs> {
     let panel: Panel = call(&session, &target, "list_terminals", json!({ "project": target.project.path })).await?;
     let program = |tab: &&Terminal| tab.kind == "build" || tab.kind == "app";
     let shown = panel.tabs.iter().filter(program).find(|tab| panel.active_tab.as_ref() == Some(&tab.id));
@@ -402,7 +427,7 @@ pub async fn program_output(session: Session, target: Target) -> Result<(Output,
         Some(tab) => terminal_output(session, target, tab.id.clone()).await?,
         None => Output::default(),
     };
-    Ok((output, panel.interactive()))
+    Ok(Programs { output, debugging: panel.is_debugging(), terminals: panel.interactive() })
 }
 
 /// Open a shell in `target`, leaving the desktop's panel on the tab it shows.

@@ -168,3 +168,9 @@ pub fn sheet_list(rows: impl IntoIterator<Item = ListItem>, cx: &App) -> Div {
 pub fn sheet_row() -> Div {
     h_flex().w_full().min_h(ROW_HEIGHT).text_size(TEXT_SETTINGS_BODY).items_center().gap(px(14.)).px(px(16.)).py_2()
 }
+
+/// How tall a [`sheet_body`] is that has a [`sheet_heading`] and a [`sheet_group`] for each
+/// of the sections with `rows` rows, for [`super::bottom_sheet`].
+pub fn sheet_sections_height(rows: impl IntoIterator<Item = usize>) -> Pixels {
+    rows.into_iter().fold(FOOT, |height, rows| height + SECTION_HEIGHT + GAP + ROW_HEIGHT * rows as f32 + GAP)
+}
