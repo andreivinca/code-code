@@ -73,6 +73,8 @@ fn the_list_of_threads_shows_the_older_ones_as_it_scrolls(cx: &mut TestAppContex
     let dir = project.dir.to_string_lossy().into_owned();
     let drafts: Vec<ElementId> = (0..70).map(|ix| {
         let id = fixture.runtime.block_on(fixture.machine.host().draft_thread(dir.clone(), None, &format!("Draft {ix}"))).unwrap();
+        // The list goes by the millisecond: two threads made in the same one have no order.
+        std::thread::sleep(Duration::from_millis(2));
         SharedString::from(format!("thread-{id}")).into()
     }).collect();
     let newest = |ix: usize| &drafts[drafts.len() - 1 - ix];
