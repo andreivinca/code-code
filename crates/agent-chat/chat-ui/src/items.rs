@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-ui/src/items.rs, and changed: no agent views or in-place video, a spawned thread (one started with code-code's `send_chat_message` too) opens in the same window, in its own project's chat, and a row finds the store of its thread, among the chats of its window, and code-code's artifacts show as cards (`crate::artifacts`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70, updated through 820d8f6e: crates/loft-ui/src/items.rs, and changed: no agent views or in-place video, a spawned thread (one started with code-code's `send_chat_message` too) opens in the same window, in its own project's chat, and a row finds the store of its thread, among the chats of its window, and code-code's artifacts show as cards (`crate::artifacts`).
 //! Timeline rows: user bubbles, assistant prose, collapsible reasoning,
 //! grouped tool activity with first-class approval prompts, turn footers.
 
@@ -2293,7 +2293,7 @@ pub(crate) fn tool_pics(item: &Item, cwd: &str) -> Vec<crate::image_preview::Pic
     let thread = Some(item.thread_id.clone());
     let read = (*tool_kind == ToolKind::FileRead)
         .then(|| {
-            ["file_path", "path", "notebook_path"]
+            ["file_path", "path", "Path", "notebook_path"]
                 .iter()
                 .find_map(|k| input.get(*k).and_then(|v| v.as_str()))
         })
@@ -2736,27 +2736,31 @@ pub(crate) fn tool_line(
                     .text_color(p.foreground)
                     .child(gpui_kit::StyledText::new(c).with_highlights(highlights))
             });
-            let output = output.map(|out| {
-                let lines: Vec<&str> = out.lines().collect();
-                let shown = lines
-                    .iter()
-                    .take(OUTPUT_PREVIEW_LINES)
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let more = lines.len().saturating_sub(OUTPUT_PREVIEW_LINES);
-                v_flex()
-                    .text_color(if failed { p.danger } else { p.muted_foreground })
-                    .child(shown)
-                    .when(more > 0, |d| {
-                        d.child(
-                            div()
-                                .pt_1()
-                                .text_color(p.faint_foreground)
-                                .child(format!("… {more} more lines")),
-                        )
-                    })
-            });
+            let output =
+                output.map(|out| {
+                    let (out, cut) = loft_protocol::split_cut_output(out);
+                    let lines: Vec<&str> = out.lines().collect();
+                    let shown = lines
+                        .iter()
+                        .take(OUTPUT_PREVIEW_LINES)
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let more = lines.len().saturating_sub(OUTPUT_PREVIEW_LINES) + cut.unwrap_or(0);
+                    v_flex()
+                        .text_color(if failed { p.danger } else { p.muted_foreground })
+                        .child(shown)
+                        .when(more > 0 || cut.is_some(), |d| {
+                            d.child(div().pt_1().text_color(p.faint_foreground).child(
+                                if more > 0 {
+                                    format!("… {more} more lines")
+                                } else {
+                                    // One very long line, cut.
+                                    "… and more".to_owned()
+                                },
+                            ))
+                        })
+                });
             d.child(
                 v_flex()
                     .ml(px(20.))

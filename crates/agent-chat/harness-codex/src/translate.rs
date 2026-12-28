@@ -1,4 +1,4 @@
-// From Agentloft 2413b70, changed approval routing for Codex Auto and async questions. See D-10.
+// From Agentloft 2413b70, changed approval routing for Codex Auto and async questions. See D-10 and D-13.
 //! Pure translation between `codex app-server` JSON-RPC (JSONL, no
 //! `jsonrpc` field) and canonical harness events. No I/O, so recorded
 //! sessions in `fixtures/` replay in tests.
@@ -1392,6 +1392,10 @@ impl Translator {
                 if item.get("type").and_then(Value::as_str) == Some("contextCompaction") {
                     self.compacting = item.get("id").and_then(Value::as_str).map(str::to_owned);
                 }
+                // Shown once it is whole, as a question rather than a message.
+                if !async_user_input_questions(item).is_empty() {
+                    return vec![];
+                }
                 item_started(item, &self.cwd)
                     .map(|e| vec![Out::Event(e)])
                     .unwrap_or_default()
@@ -1419,11 +1423,13 @@ impl Translator {
             }
             "item/completed" => {
                 let item = &p["item"];
-                item_completed(item, &self.cwd)
-                    .into_iter()
-                    .chain(async_question(item))
-                    .map(Out::Event)
-                    .collect()
+                match async_questions(item) {
+                    Some(asked) => asked,
+                    None => item_completed(item, &self.cwd).into_iter().collect(),
+                }
+                .into_iter()
+                .map(Out::Event)
+                .collect()
             }
             "item/agentMessage/delta" => delta(p, DeltaChannel::Text),
             "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
@@ -1935,22 +1941,77 @@ fn item_started(item: &Value, cwd: &str) -> Option<HarnessEvent> {
 
 /// Codex delivers nonblocking questions as completed messages. The text
 /// already contains all choices. There is no JSON-RPC call to answer.
-fn async_question(item: &Value) -> Option<HarnessEvent> {
+/// The questions of an `agentMessage` Codex sends without stopping for the answer
+/// (`request_user_input_async`), in canonical form; empty for any other item.
+fn async_user_input_questions(item: &Value) -> Vec<Question> {
     if item["type"] != "agentMessage" || item["delivery"] != "async" {
-        return None;
+        return Vec::new();
     }
-    let title = item["questions"].as_array()?.iter()
-        .filter_map(|q| q["title"].as_str().map(str::trim))
-        .find(|s| !s.is_empty())?;
+    let option = |o: &Value| {
+        let label = o.as_str().or_else(|| o["label"].as_str())?;
+        Some(QuestionOption {
+            label: label.to_owned(),
+            description: o["description"].as_str().unwrap_or_default().to_owned(),
+        })
+    };
+    item["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(ix, q)| {
+            let title = q["title"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            Some(Question {
+                id: format!("q{ix}"),
+                header: String::new(),
+                question: title.to_owned(),
+                multi_select: false,
+                allow_other: true,
+                secret: false,
+                options: q["options"].as_array().into_iter().flatten().filter_map(option).collect(),
+            })
+        })
+        .collect()
+}
+
+/// A message that asks without stopping for the answer, as the question it is: its record
+/// in the timeline and the request the user answers.
+fn async_questions(item: &Value) -> Option<Vec<HarnessEvent>> {
+    let questions = async_user_input_questions(item);
+    let title = questions.first()?.question.clone();
     let id = item["id"].as_str()?.to_owned();
-    Some(HarnessEvent::RequestOpened {
-        native_id: id.clone(),
-        kind: RequestKind::Question,
-        title: title.chars().take(161).collect(),
-        detail: json!({ "delivery": "async" }),
-        options: Vec::new(),
-        related_item: Some(id),
-    })
+    let input = json!({ "questions": questions });
+    let mut detail = input.clone();
+    detail["async"] = json!(true);
+    Some(vec![
+        HarnessEvent::ItemStarted {
+            native_id: id.clone(),
+            body: ItemBody::ToolCall {
+                tool: "AskUserQuestion".into(),
+                tool_kind: ToolKind::Other,
+                title: title.clone(),
+                input,
+                output: None,
+                is_error: false,
+                images: Vec::new(),
+            },
+            parent: None,
+        },
+        HarnessEvent::RequestOpened {
+            native_id: format!("async-q:{id}"),
+            kind: RequestKind::Question,
+            title: format!("Question: {title}"),
+            detail,
+            options: vec![DecisionKind::AllowOnce, DecisionKind::Deny],
+            related_item: Some(id.clone()),
+        },
+        HarnessEvent::ItemCompleted {
+            native_id: id,
+            body: None,
+            tool_result: None,
+            status: ItemStatus::Completed,
+        },
+    ])
 }
 
 fn item_completed(item: &Value, cwd: &str) -> Option<HarnessEvent> {
@@ -2842,6 +2903,31 @@ mod tests {
         let Out::Send(v) = &reply[0] else { panic!() };
         assert_eq!(v["id"], 4);
         assert_eq!(v["result"]["action"], "decline");
+    }
+
+    #[test]
+    fn questions_asked_without_stopping_are_a_card_with_their_options() {
+        let mut t = Translator::new("/w".into(), None, None, None);
+        let message = |method: &str| json!({"method": method, "params": {"threadId": "t1", "turnId": "u1", "item": {
+            "type": "agentMessage", "id": "call_1", "text": "Which color?\n- Red\n- Blue", "delivery": "async",
+            "questions": [{"title": "Which color?", "options": ["Red", "Blue"]}, {"title": "Any notes?", "options": null}]
+        }}});
+        assert!(t.on_value(&message("item/started")).is_empty());
+        let out = t.on_value(&message("item/completed"));
+        let [
+            Out::Event(HarnessEvent::ItemStarted { native_id: item, body: ItemBody::ToolCall { tool, .. }, .. }),
+            Out::Event(HarnessEvent::RequestOpened { kind: RequestKind::Question, detail, related_item, .. }),
+            Out::Event(HarnessEvent::ItemCompleted { .. }),
+        ] = out.as_slice()
+        else {
+            panic!("{out:?}")
+        };
+        assert_eq!((tool.as_str(), related_item.as_ref()), ("AskUserQuestion", Some(item)));
+        assert_eq!(detail["async"], true);
+        let questions: Vec<Question> = serde_json::from_value(detail["questions"].clone()).unwrap();
+        let labels: Vec<_> = questions[0].options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!((questions[0].question.as_str(), labels), ("Which color?", vec!["Red", "Blue"]));
+        assert!(questions[1].options.is_empty() && questions[1].allow_other);
     }
 
     #[test]

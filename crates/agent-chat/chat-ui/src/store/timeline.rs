@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed for the embedded chat. Per-thread state and rows separated from the host connection; a thread started with code-code's `send_chat_message` shows as one started with `spawn_thread`.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed for the embedded chat. Per-thread state and rows separated from the host connection; a thread started with code-code's `send_chat_message` shows as one started with `spawn_thread`. How the rows are told to the list (`plan_row_sync`) is 20186eb8's.
 //! One conversation's model, timeline rows, scroll position and rendered documents.
 
 use agent_chat_model::turns;
@@ -337,6 +337,166 @@ mod steer_tests {
                 .all(|r| matches!(r, Row::WorkStep { active: false, .. }))
         );
     }
+
+    #[test]
+    fn live_work_updates_append_instead_of_splicing_earlier_rows() {
+        let old = vec![
+            Row::Item(0),
+            Row::Work {
+                turn_ix: 1,
+                open: true,
+                stats: WorkStats {
+                    steps: 1,
+                    reads: 1,
+                    ..Default::default()
+                },
+            },
+            Row::WorkStep {
+                reasoning: Some(1),
+                tools: vec![2],
+                active: true,
+                first: true,
+                last: true,
+            },
+        ];
+        let new = vec![
+            Row::Item(0),
+            Row::Work {
+                turn_ix: 1,
+                open: true,
+                stats: WorkStats {
+                    steps: 2,
+                    reads: 1,
+                    commands: 1,
+                    ..Default::default()
+                },
+            },
+            Row::WorkStep {
+                reasoning: Some(1),
+                tools: vec![2],
+                active: false,
+                first: true,
+                last: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(3),
+                tools: vec![4],
+                active: true,
+                first: false,
+                last: true,
+            },
+        ];
+        let plan = plan_row_sync(&old, &new, false, 2, Some(3), || None);
+        assert_eq!(plan.splices, vec![(3..3, 1)]);
+        assert_eq!(plan.remeasure, vec![1, 2]);
+        assert_eq!(plan.restore_row, None);
+    }
+
+    #[test]
+    fn rolling_window_shift_preserves_scrolled_up_step() {
+        let key = ItemId("rollup:t1:1".into());
+        let old = vec![
+            Row::Item(0),
+            Row::Work {
+                turn_ix: 1,
+                open: true,
+                stats: WorkStats {
+                    steps: 5,
+                    ..Default::default()
+                },
+            },
+            Row::WorkRollup {
+                key: key.clone(),
+                steps: 2,
+                tools: vec![],
+                expanded: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(3),
+                tools: vec![],
+                active: false,
+                first: true,
+                last: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(4),
+                tools: vec![],
+                active: false,
+                first: false,
+                last: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(5),
+                tools: vec![],
+                active: true,
+                first: false,
+                last: true,
+            },
+        ];
+        // Step 3 rolls into the rollup and step 6 arrives; reader was on step 4 (row 4).
+        let new = vec![
+            Row::Item(0),
+            Row::Work {
+                turn_ix: 1,
+                open: true,
+                stats: WorkStats {
+                    steps: 6,
+                    ..Default::default()
+                },
+            },
+            Row::WorkRollup {
+                key,
+                steps: 3,
+                tools: vec![],
+                expanded: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(4),
+                tools: vec![],
+                active: false,
+                first: true,
+                last: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(5),
+                tools: vec![],
+                active: false,
+                first: false,
+                last: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(6),
+                tools: vec![],
+                active: true,
+                first: false,
+                last: true,
+            },
+        ];
+        let plan = plan_row_sync(&old, &new, false, 4, None, || None);
+        assert_eq!(plan.restore_row, None);
+        // Through the real list: still on step 4, and as far into it.
+        use gpui_kit::{ListAlignment, ListOffset, ListState, px};
+        let list = ListState::new(old.len(), ListAlignment::Top, px(0.));
+        list.scroll_to(ListOffset {
+            item_ix: 4,
+            offset_in_item: px(120.),
+        });
+        for (range, count) in plan.splices {
+            list.splice(range, count);
+        }
+        assert_eq!(list.item_count(), new.len());
+        let top = list.logical_scroll_top();
+        assert_eq!((top.item_ix, top.offset_in_item), (3, px(120.)));
+    }
+
+    #[test]
+    fn removing_trailing_rows_while_scrolled_up_never_leaves_anchor_past_end() {
+        let old = vec![Row::Item(0), Row::Item(1), Row::Pending];
+        let new = vec![Row::Item(0), Row::Item(1)];
+        let plan = plan_row_sync(&old, &new, false, 2, None, || None);
+        assert_eq!(plan.splices, vec![(2..3, 0)]);
+        assert_eq!(plan.restore_row, Some(1));
+    }
 }
 
 /// Compact counts for a turn's work header ("12 steps · 28 reads · 14 cmds").
@@ -435,99 +595,174 @@ pub enum Row {
 }
 
 impl Row {
-    /// Whether `other` is this row, what it shows maybe changed since: the
-    /// same item, run of tools, turn header, step or footer. A step whose
-    /// tools grew, a header whose counts went up, a step no longer active
-    /// once the agent is thinking again: each is still the row the reader
-    /// may be in.
-    fn is_same_as(&self, other: &Row) -> bool {
+    fn same_kind(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+
+    /// Whether `self` and `other` occupy the same logical row slot even if
+    /// in-place metadata (e.g. a live turn's step counts, active/last flags,
+    /// or appended tool group members) changed. Keeping matching slots out of
+    /// `ListState::splice` preserves measured heights and the reader's scroll
+    /// anchor while new responses arrive.
+    fn same_slot(&self, other: &Self) -> bool {
         match (self, other) {
-            (Row::ToolGroup { members: a }, Row::ToolGroup { members: b }) => a.first() == b.first(),
-            (Row::Work { turn_ix: a, .. }, Row::Work { turn_ix: b, .. }) => a == b,
+            (Row::Item(a), Row::Item(b)) => a == b,
+            (Row::ToolGroup { members: a }, Row::ToolGroup { members: b }) => {
+                !a.is_empty() && a.first() == b.first()
+            }
+            (
+                Row::Work {
+                    turn_ix: a,
+                    open: oa,
+                    ..
+                },
+                Row::Work {
+                    turn_ix: b,
+                    open: ob,
+                    ..
+                },
+            ) => a == b && oa == ob,
             (Row::WorkRollup { key: a, .. }, Row::WorkRollup { key: b, .. }) => a == b,
             (
-                Row::WorkStep { reasoning: a, tools: a_tools, .. },
-                Row::WorkStep { reasoning: b, tools: b_tools, .. },
-            ) => a == b && a_tools.first() == b_tools.first(),
-            _ => self == other,
+                Row::WorkStep {
+                    reasoning: ra,
+                    tools: ta,
+                    ..
+                },
+                Row::WorkStep {
+                    reasoning: rb,
+                    tools: tb,
+                    ..
+                },
+            ) => {
+                (ra.is_some() && ra == rb)
+                    || (ra.is_none() && rb.is_none() && !ta.is_empty() && ta.first() == tb.first())
+            }
+            (Row::Pending, Row::Pending)
+            | (Row::Waiting, Row::Waiting)
+            | (Row::Limit, Row::Limit)
+            | (Row::Worktree, Row::Worktree) => true,
+            (Row::Card(a), Row::Card(b)) => a == b,
+            (Row::TurnFooter { turn_ix: a }, Row::TurnFooter { turn_ix: b }) => a == b,
+            (Row::Queued(a), Row::Queued(b)) => a == b,
+            _ => false,
         }
     }
 }
 
-/// How the rows changed from one rebuild to the next, as the virtual list
-/// takes it: rows put in place of others, and rows kept but changed.
-#[derive(Debug, Default, PartialEq)]
-struct RowChanges {
-    /// The old rows that went, and how many new rows took their place.
-    spliced: Option<(std::ops::Range<usize>, usize)>,
-    /// The rows kept whose content changed, at their new index: measured
-    /// again where they are, so a reader inside one stays where they read.
-    changed: Vec<usize>,
+/// Stable identity for the row at the top of the viewport, used to keep a
+/// scrolled-up reader in place across snapshot resyncs and row rebuilds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ScrollBookmark {
+    Item(ItemId),
+    TurnWork(loft_protocol::TurnId),
+    TurnFooter(loft_protocol::TurnId),
+    Row(usize),
 }
 
-/// What changed from the rows `old` to the rows `new`: the rows both start
-/// and end with stay, measured again where they changed, and the rows
-/// between them are replaced.
-fn row_changes(old: &[Row], new: &[Row]) -> RowChanges {
-    let same = |(a, b): &(&Row, &Row)| a.is_same_as(b);
-    let prefix = old.iter().zip(new).take_while(same).count();
-    let room = old.len().min(new.len()) - prefix;
-    let suffix = old.iter().rev().zip(new.iter().rev()).take(room).take_while(same).count();
-    let replaced = prefix..old.len() - suffix;
-    let added = new.len() - suffix - prefix;
-    let spliced = (!replaced.is_empty() || added > 0).then_some((replaced, added));
-    let kept = (0..prefix).chain(new.len() - suffix..new.len());
-    let shift = new.len() as isize - old.len() as isize;
-    let changed = kept
-        .filter(|&ix| {
-            let old_ix = if ix < prefix { ix } else { (ix as isize - shift) as usize };
-            old[old_ix] != new[ix]
-        })
-        .collect();
-    RowChanges { spliced, changed }
+/// Minimal virtual-list update between two timeline row slices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RowSyncPlan {
+    /// Ranges of old rows to replace, and how many new rows go in place of
+    /// each, last range first (so earlier ones keep their indexes).
+    splices: Vec<(std::ops::Range<usize>, usize)>,
+    /// Indices in `new_rows` whose slot stayed in place but whose content
+    /// changed (must be remeasured without losing their size hint or scroll
+    /// anchor).
+    remeasure: Vec<usize>,
+    /// Row to scroll to when the row a scrolled-up reader was on is gone
+    /// (folded away, say). One that is still there is spliced around instead,
+    /// which keeps how far into it they had read.
+    restore_row: Option<usize>,
 }
 
-#[cfg(test)]
-mod row_changes_tests {
-    use super::*;
+/// Replace `old` rows with `new` ones, leaving the row `keep` (its old and new
+/// index) in the list. A splice over the row at the top of the viewport would
+/// send the reader to that row's start.
+fn splices_around(
+    old: std::ops::Range<usize>,
+    new: std::ops::Range<usize>,
+    keep: Option<(usize, usize)>,
+) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut splices = match keep {
+        Some((was, now)) => vec![
+            (was + 1..old.end, new.end - (now + 1)),
+            (old.start..was, now - new.start),
+        ],
+        None => vec![(old, new.len())],
+    };
+    splices.retain(|(range, count)| !range.is_empty() || *count > 0);
+    splices
+}
 
-    fn step(reasoning: usize, tools: &[usize], active: bool) -> Row {
-        Row::WorkStep { reasoning: Some(reasoning), tools: tools.to_vec(), active, first: false, last: false }
+fn plan_row_sync(
+    old: &[Row],
+    new: &[Row],
+    was_following: bool,
+    top_ix: usize,
+    changed_row: Option<usize>,
+    bookmark_row: impl FnOnce() -> Option<usize>,
+) -> RowSyncPlan {
+    let old_len = old.len();
+    let new_len = new.len();
+    let prefix = old
+        .iter()
+        .zip(new)
+        .take_while(|(a, b)| a.same_slot(b))
+        .count();
+    let rem_old = old_len - prefix;
+    let rem_new = new_len - prefix;
+    let suffix = (0..rem_old.min(rem_new))
+        .take_while(|&j| old[old_len - 1 - j].same_slot(&new[new_len - 1 - j]))
+        .count();
+    let old_mid_end = old_len - suffix;
+    let new_mid = prefix..new_len - suffix;
+
+    let mut remeasure = Vec::new();
+    for i in 0..prefix {
+        if old[i] != new[i] {
+            remeasure.push(i);
+        }
+    }
+    for j in 0..suffix {
+        if old[old_len - 1 - j] != new[new_len - 1 - j] {
+            remeasure.push(new_len - 1 - j);
+        }
+    }
+    if let Some(row) = changed_row
+        && !new_mid.contains(&row)
+        && !remeasure.contains(&row)
+    {
+        remeasure.push(row);
     }
 
-    #[test]
-    fn rows_that_stay_alike_change_nothing() {
-        let rows = vec![Row::Item(0), step(1, &[2], true)];
-        assert_eq!(row_changes(&rows, &rows), RowChanges::default());
+    let mut keep = None;
+    let mut restore_row = None;
+    if !was_following && (prefix..old_mid_end).contains(&top_ix) {
+        let row = &old[top_ix];
+        // The bookmark first: it names the item, and indexes may have moved.
+        let now = bookmark_row().or_else(|| {
+            new[new_mid.clone()]
+                .iter()
+                .position(|r| row.same_slot(r))
+                .map(|off| prefix + off)
+        });
+        match now {
+            Some(now) if new_mid.contains(&now) && row.same_kind(&new[now]) => {
+                keep = Some((top_ix, now));
+                if !remeasure.contains(&now) {
+                    remeasure.push(now);
+                }
+            }
+            Some(now) => restore_row = Some(now),
+            None => restore_row = (new_len > 0 && prefix >= new_len).then(|| new_len - 1),
+        }
     }
 
-    #[test]
-    fn thinking_again_measures_the_last_step_again_and_adds_its_row() {
-        let old = vec![Row::Item(0), step(1, &[2], true)];
-        let new = vec![Row::Item(0), step(1, &[2], false), Row::Pending];
-        assert_eq!(row_changes(&old, &new), RowChanges { spliced: Some((2..2, 1)), changed: vec![1] });
-    }
-
-    #[test]
-    fn a_header_whose_counts_went_up_keeps_the_steps_under_it() {
-        let header = |steps| Row::Work { turn_ix: 0, open: true, stats: WorkStats { steps, ..WorkStats::default() } };
-        let old = vec![header(1), step(1, &[2], true)];
-        let new = vec![header(2), step(1, &[2], false), step(3, &[], true)];
-        assert_eq!(row_changes(&old, &new), RowChanges { spliced: Some((2..2, 1)), changed: vec![0, 1] });
-    }
-
-    #[test]
-    fn rows_after_a_replaced_one_are_kept_at_their_new_index() {
-        let old = vec![Row::Item(0), Row::Pending, Row::Item(5), Row::Queued(1)];
-        let new = vec![Row::Item(0), step(1, &[2], true), step(3, &[4], true), Row::Item(5), Row::Queued(1)];
-        assert_eq!(row_changes(&old, &new), RowChanges { spliced: Some((1..2, 2)), changed: vec![] });
-    }
-
-    #[test]
-    fn a_row_that_went_is_spliced_out() {
-        let old = vec![Row::Item(0), step(1, &[2], false), Row::Pending];
-        let new = vec![Row::Item(0), step(1, &[2], true)];
-        assert_eq!(row_changes(&old, &new), RowChanges { spliced: Some((2..3, 0)), changed: vec![1] });
+    RowSyncPlan {
+        splices: splices_around(prefix..old_mid_end, new_mid, keep),
+        remeasure,
+        restore_row,
     }
 }
 
@@ -762,13 +997,14 @@ impl ThreadState {
         if self.model.is_none() {
             return;
         }
+        let bookmark = self.reader_at(cx);
         self.merge_keeping_cards(items.clone());
         for item in &items {
             self.sync_markdown(&item.id, &item.body, cx);
         }
         tracing::debug!(items = items.len(), "a subagent's steps came");
         // Steps aren't timeline rows; their indexes moved, though.
-        self.sync_rows(None, cx);
+        self.sync_rows_from(None, &bookmark, cx);
         cx.notify();
     }
 
@@ -860,8 +1096,8 @@ impl ThreadState {
             Row::WorkStep {
                 reasoning, tools, ..
             } => *reasoning == Some(ix) || tools.contains(&ix),
+            Row::WorkRollup { tools, .. } => tools.contains(&ix),
             Row::Work { .. }
-            | Row::WorkRollup { .. }
             | Row::Pending
             | Row::Waiting
             | Row::TurnFooter { .. }
@@ -1305,26 +1541,125 @@ impl ThreadState {
         self.remeasure_turn_footer(turn_id, cx);
     }
 
+    /// Capture a stable bookmark for the row at `row_ix` so scroll position
+    /// can be restored after a snapshot resync or row rebuild.
+    fn scroll_bookmark(&self, row_ix: usize) -> ScrollBookmark {
+        let Some(model) = self.model.as_ref() else {
+            return ScrollBookmark::Row(row_ix);
+        };
+        let item_id = |ix: usize| {
+            model
+                .items
+                .get(ix)
+                .map(|i| ScrollBookmark::Item(i.id.clone()))
+        };
+        match self.rows.get(row_ix) {
+            Some(Row::Item(i)) => item_id(*i).unwrap_or(ScrollBookmark::Row(row_ix)),
+            Some(Row::ToolGroup { members }) => members
+                .first()
+                .and_then(|i| item_id(*i))
+                .unwrap_or(ScrollBookmark::Row(row_ix)),
+            Some(Row::WorkStep {
+                reasoning, tools, ..
+            }) => reasoning
+                .or_else(|| tools.first().copied())
+                .and_then(item_id)
+                .unwrap_or(ScrollBookmark::Row(row_ix)),
+            Some(Row::WorkRollup { tools, .. }) => tools
+                .first()
+                .and_then(|i| item_id(*i))
+                .unwrap_or(ScrollBookmark::Row(row_ix)),
+            Some(Row::Work { turn_ix, .. }) => model
+                .turns
+                .get(*turn_ix)
+                .map(|t| ScrollBookmark::TurnWork(t.id.clone()))
+                .unwrap_or(ScrollBookmark::Row(row_ix)),
+            Some(Row::TurnFooter { turn_ix }) => model
+                .turns
+                .get(*turn_ix)
+                .map(|t| ScrollBookmark::TurnFooter(t.id.clone()))
+                .unwrap_or(ScrollBookmark::Row(row_ix)),
+            _ => ScrollBookmark::Row(row_ix),
+        }
+    }
+
+    fn row_of_bookmark(&self, bookmark: &ScrollBookmark) -> Option<usize> {
+        let model = self.model.as_ref()?;
+        match bookmark {
+            ScrollBookmark::Item(id) => self.row_of_item(id),
+            ScrollBookmark::TurnWork(turn_id) => {
+                let turn_ix = model.turns.iter().position(|t| &t.id == turn_id)?;
+                self.rows
+                    .iter()
+                    .position(|r| matches!(r, Row::Work { turn_ix: ix, .. } if *ix == turn_ix))
+            }
+            ScrollBookmark::TurnFooter(turn_id) => {
+                let turn_ix = model.turns.iter().position(|t| &t.id == turn_id)?;
+                self.rows
+                    .iter()
+                    .position(|r| matches!(r, Row::TurnFooter { turn_ix: ix } if *ix == turn_ix))
+            }
+            ScrollBookmark::Row(ix) => {
+                (!self.rows.is_empty()).then(|| (*ix).min(self.rows.len() - 1))
+            }
+        }
+    }
+
+    /// The row at the top of the viewport, to keep the reader in it when the rows
+    /// change. Taken before the thread's items do: that moves the indexes rows hold.
+    fn reader_at(&self, cx: &Context<Self>) -> ScrollBookmark {
+        self.scroll_bookmark(self.scroller.read(cx).logical_scroll_top().item_ix)
+    }
+
     /// Rebuild rows and tell the virtual list what changed.
     fn sync_rows(&mut self, changed_item: Option<&ItemId>, cx: &mut Context<Self>) {
+        let bookmark = self.reader_at(cx);
+        self.sync_rows_from(changed_item, &bookmark, cx);
+    }
+
+    /// `sync_rows`, for a reader whose top row was `bookmark`.
+    fn sync_rows_from(
+        &mut self,
+        changed_item: Option<&ItemId>,
+        bookmark: &ScrollBookmark,
+        cx: &mut Context<Self>,
+    ) {
         let old = self.rebuild_rows();
         self.ensure_ticker(cx);
         self.fetch_turn_diffs(cx);
         let changed_row = changed_item.and_then(|id| self.row_of_item(id));
-        self.splice_rows(&old, changed_row, cx);
+        self.splice_rows(&old, changed_row, bookmark, cx);
     }
 
     /// Tell the virtual list which rows differ from `old`, the rows before
     /// the last rebuild, so the rows that stay keep their heights and the
-    /// reader stays where they are.
-    fn splice_rows(&mut self, old: &[Row], changed_row: Option<usize>, cx: &mut Context<Self>) {
-        let changes = row_changes(old, &self.rows);
+    /// reader, whose top row was `bookmark`, stays where they are.
+    fn splice_rows(
+        &mut self,
+        old: &[Row],
+        changed_row: Option<usize>,
+        bookmark: &ScrollBookmark,
+        cx: &mut Context<Self>,
+    ) {
+        let (was_following, top_ix) = {
+            let scroller = self.scroller.read(cx);
+            (scroller.is_following_tail(), scroller.logical_scroll_top().item_ix)
+        };
+        let plan = plan_row_sync(old, &self.rows, was_following, top_ix, changed_row, || {
+            // A bare index says nothing about where the row went.
+            (!matches!(bookmark, ScrollBookmark::Row(_)))
+                .then(|| self.row_of_bookmark(bookmark))
+                .flatten()
+        });
         self.scroller.update(cx, |s, cx| {
-            if let Some((replaced, added)) = changes.spliced {
-                s.splice(replaced, added, cx);
+            for (range, count) in plan.splices {
+                s.splice(range, count, cx);
             }
-            for row in changes.changed.into_iter().chain(changed_row) {
+            for row in plan.remeasure {
                 s.remeasure_items(row..row + 1, cx);
+            }
+            if let Some(row) = plan.restore_row {
+                s.scroll_to_item(row, cx);
             }
         });
     }
@@ -1341,6 +1676,7 @@ impl ThreadState {
         // scroll into view (`ensure_markdown_for_row`) so opening long threads
         // never blocks the UI thread parsing hundreds of off-screen replies.
         let pins = self.card_pins();
+        let bookmark = self.reader_at(cx);
         let shown = self.model.replace(model);
         let resent = shown.is_some();
         if let Some(shown) = shown {
@@ -1363,11 +1699,14 @@ impl ThreadState {
         // Sent again (the connection came back, or the host fell behind):
         // the reader stays where they were.
         if resent {
-            self.splice_rows(&old, None, cx);
+            self.splice_rows(&old, None, &bookmark, cx);
         }
         let count = self.rows.len();
         self.scroller.update(cx, |s, cx| {
-            if !resent {
+            if resent {
+                // What a row shows may have grown meanwhile.
+                s.remeasure_items(0..count, cx);
+            } else {
                 s.reset(count, cx);
             }
             match reveal {

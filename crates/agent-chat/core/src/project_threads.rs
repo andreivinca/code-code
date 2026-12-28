@@ -257,14 +257,14 @@ impl Core {
 /// The project `binding` names, made canonical, when it is in the folder `root` of the
 /// host's project: the folder itself, or a project file in it.
 fn check_project_path(binding: &IdeBinding, root: &Path) -> CoreResult<PathBuf> {
-    let path = std::fs::canonicalize(&binding.project_path)
+    let path = loft_config::canonicalize(&binding.project_path)
         .map_err(|error| bad_request(format!("{}: {error}", binding.project_path)))?;
     let dir = if path.is_dir() {
         path.as_path()
     } else {
         path.parent().unwrap_or(&path)
     };
-    let root = std::fs::canonicalize(root).map_err(internal)?;
+    let root = loft_config::canonicalize(root).map_err(internal)?;
     if dir != root {
         return Err(bad_request(format!(
             "{} is not a project of {}",
@@ -618,7 +618,7 @@ mod tests {
     }
 
     fn canonical(path: &Path) -> PathBuf {
-        std::fs::canonicalize(path).unwrap()
+        loft_config::canonicalize(path).unwrap()
     }
 
     #[tokio::test]

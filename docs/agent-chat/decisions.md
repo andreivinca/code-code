@@ -99,3 +99,13 @@ check whether its adapter handles these transitions before dropping the copy.
 **Why.** Claude Code tells of its account's limits but not of its early resets or offers. They could only be had by calling claude.ai with the user's sign-in, an interface nobody promises, so the panel links to the page instead.
 
 **Cost.** An update of Agentloft needs a diff of `harness-codex/src/lib.rs` too, whose probe of the limits now shares its app server's conversation with the reset (`ask_app_server`).
+
+## D-13: what was taken of Agentloft 0.0.12 to 0.0.16 (2026-12-28)
+
+**Decision.** The crates used as they are move to `41ec1d3f`. Into the copied files go only: keeping the reader's place while replies arrive (`20186eb8`), tool outputs cut to 16 KB for clients (`820d8f6e`), better suggested messages, Claude Code's own first (`d7a58843`, `d8046014`, `3b67acf8`), files attached by path on the same computer (`b4454954`) and Codex's questions asked without stopping as cards (`3f5012ba`). Left out: secrets, the app's updates, the web client and its limits on which files it reads, and the settings pages.
+
+The core keeps the questions an agent didn't stop for (`ThreadActor::questions`), where Agentloft's Codex harness does. The answer is sent as a message, into the running turn or as the next one. This replaces `Thread::async_question`, which only showed that there was a question.
+
+**Why.** Kept by the harness, a question is lost with its session: when the host restarts, or the agent ends for being idle. Kept by the core, it is answered all the same. It still expires when the agent says something after it, so an agent that went on leaves no thread waiting.
+
+**Cost.** An update of Agentloft needs a look at what it changes about questions in `thread.rs` and `harness-codex/src/translate.rs`. `loft-store` now rewrites Windows folders without `\\?\`, so the core makes paths canonical with `loft_config::canonicalize`.

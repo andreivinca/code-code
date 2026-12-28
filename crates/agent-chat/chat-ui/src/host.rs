@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/host.rs, and changed: the desktop side only, connecting through agent-chat-host's bridge, with images from other computers' hosts by machine (no project icons), each machine's last connection kept for them.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/host.rs, and changed: the desktop side only, connecting through agent-chat-host's bridge, with images from other computers' hosts by machine (no project icons), each machine's last connection kept for them. Updated through 20186eb8.
 //! Connect to the chat host and load images from local and remote threads.
 
 use loft_protocol::ThreadId;
@@ -210,6 +210,18 @@ mod imp {
             threads: HashMap<ThreadId, String>,
             images: HashMap<String, Picture>,
             image_bytes: usize,
+            /// Counts the connections that came and went: a picture asked for
+            /// before the last of them is asked for again.
+            generation: u64,
+        }
+
+        impl Elsewhere {
+            /// A connection came or went: what failed or was on its way is
+            /// asked for again, so no picture stays blank for a lost answer.
+            fn connections_changed(&mut self) {
+                self.generation += 1;
+                self.images.retain(|_, p| matches!(p, Picture::Ready(..)));
+            }
         }
 
         thread_local! {
@@ -230,8 +242,7 @@ mod imp {
                 let id = e.next_client;
                 e.next_client += 1;
                 e.clients.entry(host.to_owned()).or_default().push((id, client));
-                // What failed while it was away may load now.
-                e.images.retain(|_, p| !matches!(p, Picture::Missing));
+                e.connections_changed();
                 id
             })
         }
@@ -246,6 +257,7 @@ mod imp {
                 if offered.is_empty() {
                     e.clients.remove(host);
                 }
+                e.connections_changed();
             });
         }
 
@@ -301,7 +313,10 @@ mod imp {
             let (Some(client), Some(app)) = (client, with(|e| e.app.clone())) else {
                 return None;
             };
-            with(|e| e.images.insert(key.clone(), Picture::Loading));
+            let generation = with(|e| {
+                e.images.insert(key.clone(), Picture::Loading);
+                e.generation
+            });
             let pending = client.request(request());
             app.spawn(async move |cx| {
                 let picture = match pending.await {
@@ -322,9 +337,16 @@ mod imp {
                             None => Picture::Missing,
                         }
                     }
-                    _ => Picture::Missing,
+                    Err(err) => {
+                        tracing::warn!(%err, path = %name.display(), "remote image fetch failed");
+                        Picture::Missing
+                    }
+                    Ok(_) => Picture::Missing,
                 };
-                with(|e| {
+                let is_current = with(|e| {
+                    if !matches!(picture, Picture::Ready(..)) && e.generation != generation {
+                        return false;
+                    }
                     if let Picture::Ready(_, len) = &picture {
                         if e.image_bytes + len > MAX_IMAGE_BYTES {
                             e.images.retain(|_, p| !matches!(p, Picture::Ready(..)));
@@ -333,11 +355,14 @@ mod imp {
                         e.image_bytes += len;
                     }
                     e.images.insert(key, picture);
+                    true
                 });
-                cx.update(|cx| {
-                    cx.set_global(PictureArrived);
-                    cx.refresh_windows();
-                });
+                if is_current {
+                    cx.update(|cx| {
+                        cx.set_global(PictureArrived);
+                        cx.refresh_windows();
+                    });
+                }
             })
             .detach();
             None

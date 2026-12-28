@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/ask.rs, and changed: on a phone the system's Back leaves a question open.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/ask.rs, and changed: on a phone the system's Back leaves a question open. Updated through 3f5012ba.
 //! What an agent asks of the user beyond allow/deny: questions to answer
 //! (Claude's `AskUserQuestion`, Codex's `requestUserInput`, ACP's
 //! `elicitation/create`) and a plan to approve (Claude's `ExitPlanMode`). The
@@ -758,10 +758,11 @@ pub(crate) fn render_record(
     let open = request.is_some_and(|r| r.status == RequestStatus::Open);
     let declined = item.status == ItemStatus::Declined
         || request.is_some_and(|r| {
-            matches!(
-                r.decision,
-                Some(DecisionKind::Deny | DecisionKind::DenyAndStop)
-            )
+            r.status == RequestStatus::Expired
+                || matches!(
+                    r.decision,
+                    Some(DecisionKind::Deny | DecisionKind::DenyAndStop)
+                )
         });
     let fold_key = loft_protocol::ItemId(format!("fold:{}", item.id.0));
     let unfolded = state.is_expanded(&fold_key, false);

@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`); a turn keeps what its agent reported of its task (`Turn::result`); where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`); a turn keeps what its agent reported of its task (`Turn::result`); where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`). Clients are sent a tool's output cut (`ItemBody::clip_output`, 820d8f6e), and questions asked without stopping are told apart (`is_async_question`, 3f5012ba).
 //! Domain model shared over the wire (PLAN §1.4).
 
 use crate::ids::*;
@@ -253,10 +253,6 @@ pub struct Thread {
     /// switched it since. `None` outside Git and before its first turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_branch: Option<String>,
-    /// Question answered by a normal message. It survives the turn only as
-    /// the last assistant message. Choices stay in chat.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub async_question: Option<Box<RuntimeRequest>>,
 }
 
 /// Who started a thread, which decides what its agent is told.
@@ -530,7 +526,6 @@ impl Thread {
             workspace_revision,
             private_created,
             seen_branch,
-            async_question,
         } = self;
         Thread {
             id: id.clone(),
@@ -566,7 +561,6 @@ impl Thread {
             workspace_revision: *workspace_revision,
             private_created: *private_created,
             seen_branch: seen_branch.clone(),
-            async_question: async_question.clone(),
         }
     }
 }
@@ -1127,6 +1121,49 @@ impl ItemBody {
             _ => None,
         }
     }
+
+    /// Cut a tool's output down to what clients are sent ([`OUTPUT_SENT`]).
+    /// Timelines show its first lines only, while a command that prints a
+    /// file as base64 makes a megabyte each time: a thread of those took
+    /// minutes to open on a phone, or never did. A subagent's output is its
+    /// report, shown whole in its tab, so it stays.
+    pub fn clip_output(&mut self) {
+        let ItemBody::ToolCall {
+            tool_kind,
+            output: Some(output),
+            ..
+        } = self
+        else {
+            return;
+        };
+        if *tool_kind == ToolKind::Subagent || output.len() <= OUTPUT_SENT {
+            return;
+        }
+        // The note counts towards the limit: what is left is shorter than
+        // what there was, so a delta that follows never seems to fit on.
+        let keep = output.floor_char_boundary(OUTPUT_SENT - CUT_ROOM);
+        let cut = output[keep..].lines().count().saturating_sub(1);
+        output.truncate(keep);
+        output.push_str(&format!("{CUT_NOTE}{cut}"));
+        output.shrink_to_fit();
+    }
+}
+
+/// The longest tool output a client is sent, in bytes. The daemon keeps all
+/// of it (handoffs and agents reading the thread get it from there).
+pub const OUTPUT_SENT: usize = 16 * 1024;
+/// Ends an output that was cut, before the number of lines left out.
+const CUT_NOTE: &str = "\n[output cut by code-code] lines left out: ";
+/// Room for [`CUT_NOTE`] and its number.
+const CUT_ROOM: usize = 80;
+
+/// An output as a client got it: its text, and when [`ItemBody::clip_output`]
+/// cut it, how many further lines there were.
+pub fn split_cut_output(output: &str) -> (&str, Option<usize>) {
+    output
+        .rsplit_once(CUT_NOTE)
+        .and_then(|(text, cut)| Some((text, Some(cut.parse().ok()?))))
+        .unwrap_or((output, None))
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1196,6 +1233,17 @@ impl RuntimeRequest {
     pub fn plan(&self) -> Option<&str> {
         self.detail.get("plan").and_then(|p| p.as_str())
     }
+
+    /// A question the agent asked without stopping for the answer (Codex's
+    /// `request_user_input_async`): it may stay open once its turn completed.
+    pub fn is_async_question(&self) -> bool {
+        self.kind == RequestKind::Question
+            && self
+                .detail
+                .get("async")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+    }
 }
 
 /// One question an agent asks (`RequestKind::Question`; the request's
@@ -1237,6 +1285,42 @@ pub struct RequestReply {
     /// Words for the agent (a plan sent back: what to change).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+impl RequestReply {
+    /// Format question answers as plain text for an agent that accepts replies
+    /// as a user message / steer (e.g. Codex `request_user_input_async`).
+    pub fn format_answers(&self, questions: &[Question]) -> String {
+        let mut lines = Vec::new();
+        for answer in &self.answers {
+            let joined = answer
+                .answers
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if joined.is_empty() {
+                continue;
+            }
+            let prompt = questions
+                .iter()
+                .find(|q| q.id == answer.id)
+                .map(|q| q.question.trim())
+                .filter(|q| !q.is_empty())
+                .unwrap_or(answer.id.as_str());
+            lines.push((prompt, joined));
+        }
+        match lines.as_slice() {
+            [] => String::new(),
+            [(prompt, ans)] => format!("{prompt}: {ans}"),
+            many => many
+                .iter()
+                .map(|(prompt, ans)| format!("- {prompt}: {ans}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1286,5 +1370,55 @@ impl DecisionKind {
             DecisionKind::Deny => "Deny",
             DecisionKind::DenyAndStop => "Deny & stop",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ran(tool_kind: ToolKind, output: &str) -> ItemBody {
+        ItemBody::ToolCall {
+            tool: "Bash".into(),
+            tool_kind,
+            title: "run".into(),
+            input: serde_json::json!({}),
+            output: Some(output.into()),
+            is_error: false,
+            images: Vec::new(),
+        }
+    }
+
+    fn clipped(tool_kind: ToolKind, output: &str) -> String {
+        let mut body = ran(tool_kind, output);
+        body.clip_output();
+        match body {
+            ItemBody::ToolCall { output, .. } => output.unwrap(),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn a_huge_output_is_cut_and_says_how_much_is_missing() {
+        // Many lines, of characters longer than a byte.
+        let long: String = (0..5000).map(|n| format!("línea ✓ {n}\n")).collect();
+        let sent = clipped(ToolKind::Command, &long);
+        assert!(sent.len() <= OUTPUT_SENT);
+        let (text, cut) = split_cut_output(&sent);
+        assert!(long.starts_with(text));
+        assert_eq!(text.lines().count() + cut.unwrap(), 5000);
+        // Cutting again changes nothing.
+        assert_eq!(clipped(ToolKind::Command, &sent), sent);
+
+        // One line, as base64 is.
+        let sent = clipped(ToolKind::Mcp, &"A".repeat(1 << 20));
+        assert!(sent.len() <= OUTPUT_SENT);
+        assert_eq!(split_cut_output(&sent).1, Some(0));
+
+        // Short ones, and a subagent's report, stay whole.
+        let whole = "x".repeat(OUTPUT_SENT);
+        assert_eq!(clipped(ToolKind::Command, &whole), whole);
+        assert_eq!(split_cut_output(&whole), (whole.as_str(), None));
+        assert_eq!(clipped(ToolKind::Subagent, &long), long);
     }
 }

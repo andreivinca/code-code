@@ -10,7 +10,7 @@ use code_code_tui_kit::markdown::{self, Line, width_of};
 use code_code_tui_kit::text;
 use code_code_tui_kit::theme::{self, rgb};
 use loft_client::model::ThreadModel;
-use loft_protocol::{AttachmentRef, Item, ItemBody, ItemStatus, NoticeLevel, QueuedMessage, ToolKind, Turn, TurnStatus};
+use loft_protocol::{AttachmentRef, Item, ItemBody, ItemStatus, NoticeLevel, QueuedMessage, ToolKind, Turn, TurnStatus, split_cut_output};
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::Value;
 
@@ -357,7 +357,16 @@ impl Look<'_> {
         rows.extend(todos_of(input).into_iter().map(|(color, line)| Row::of(color, text::fit(&line, columns))));
         // An edit's output only says that it was made.
         if let Some(output) = output.filter(|output| !output.trim().is_empty() && (!did || item.status == ItemStatus::Failed)) {
+            let (output, cut) = split_cut_output(output);
             rows.extend(plain(theme::MUTED, output.trim_end()));
+            if let Some(lines) = cut {
+                let more = if lines > 0 {
+                    format!("… {lines} more lines")
+                } else {
+                    "… and more".to_string()
+                };
+                rows.extend(plain(theme::MUTED, &more));
+            }
         }
         self.shorten(&mut rows, &item.id.0);
         rows

@@ -181,10 +181,12 @@ Open a nested folder separately to use its own Makefile.
   If your Codex account has early limit resets, **Reset** uses one after you confirm; Claude's
   resets and offers are on claude.ai, which it links. In the terminal, `/usage` or the circle
   after the permission mode opens the same.
-  Attach files and images, type `/` for the agent's commands and `@` for
+  Attach files and images (up to 20 MB each; files other than images may be of any size when the agent
+  works on this computer, which reads them where they are), type `/` for the agent's commands and `@` for
   files; Enter sends, queued while the agent works, Ctrl+Enter steers the running turn,
   Ctrl+. stops it, Ctrl+F finds in the conversation. Approvals and questions come in the
-  conversation. The agents run in agent-chat's host (`agent-chat-host`, beside code-code) on
+  conversation. A question Codex asks without stopping stays open after its turn; your answer goes to
+  it as a message. The agents run in agent-chat's host (`agent-chat-host`, beside code-code) on
   the project's machine, in its folder, and go on with the panel hidden or the window
   closed. Each agent gets code-code's MCP server without registering it, and its calls act on
   the chat's project unless they name another. A file the agent names, or one in the changed files under a turn, opens in the editor;

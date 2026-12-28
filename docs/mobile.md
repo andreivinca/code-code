@@ -219,10 +219,10 @@ another device removes the request here too.
 
 The Projects host watches subscribe to waiting threads only while they need
 input. The phone retains their open requests without selecting the threads
-or marking them read. Codex also sends questions as asynchronous messages
-while continuing to work. The host includes the latest such question's
-preview in the workspace until the next user message in that thread.
-Tap the banner to read the choices and reply in chat.
+or marking them read. Codex also asks questions without stopping for the
+answer. Such a question is a request like the others, with its choices in
+chat; it stays open after the turn, until it is answered, you send another
+message or the agent says something after it.
 
 ### Notifications while the app is closed
 

@@ -166,9 +166,16 @@ pub async fn reset_limits(link: ChatLink, agent: String, reset: Option<String>) 
 /// picture the agent sees for a PNG, JPEG, GIF or WebP, else a file it reads.
 pub fn attachment(dir: &str, path: &str) -> anyhow::Result<Attachment> {
     let path = Path::new(dir).join(path);
-    let data = std::fs::read(&path).map_err(|error| anyhow::anyhow!("Could not read {}: {error}", path.display()))?;
+    let unreadable = |error: std::io::Error| anyhow::anyhow!("Could not read {}: {error}", path.display());
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(Attachment { mime: mime_of(&name).to_string(), name, data: data.into() })
+    let mime = mime_of(&name).to_string();
+    if mime.starts_with("image/") {
+        let data = std::fs::read(&path).map_err(unreadable)?;
+        return Ok(Attachment { name, mime, data: data.into(), path: None });
+    }
+    std::fs::metadata(&path).map_err(unreadable)?;
+    let path = std::path::absolute(&path).map_err(unreadable)?;
+    Ok(Attachment { name, mime, data: Vec::new().into(), path: Some(path.to_string_lossy().into_owned()) })
 }
 
 /// Change what `thread_id` runs with as `settings` say.

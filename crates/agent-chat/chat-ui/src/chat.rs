@@ -407,14 +407,28 @@ impl ChatView {
                 }
             }
         }
-        // Its images are the daemon's by now: read them back.
+        // Its images are the daemon's by now: read them back. On this
+        // computer, other files (large videos too) stay the paths they are.
         let Some(client) = self.store.read(cx).client() else {
             return;
         };
+        let allow_local_paths = !self.store.read(cx).is_elsewhere();
         let thread_id = thread_id.clone();
         cx.spawn(async move |this, cx| {
             let mut images = Vec::new();
             for a in q.attachments {
+                if allow_local_paths && !a.is_image() {
+                    let path = std::path::PathBuf::from(&a.path);
+                    let check = path.clone();
+                    let is_file = cx
+                        .background_executor()
+                        .spawn(async move { check.is_file() })
+                        .await;
+                    if is_file {
+                        images.push(crate::attachments::PendingImage::local_file(a.name, path));
+                        continue;
+                    }
+                }
                 let mut data = Vec::new();
                 loop {
                     let part = client
@@ -1124,8 +1138,27 @@ impl ChatView {
     ) {
         let list = self.attachments.entry(thread_id.clone()).or_default();
         let room = crate::attachments::MAX_IMAGES.saturating_sub(list.len());
+        let left_out = images.len().saturating_sub(room);
         list.extend(images.into_iter().take(room));
+        if left_out > 0 {
+            let most = crate::attachments::MAX_IMAGES;
+            self.store
+                .update(cx, |s, cx| s.toast_error(format!("At most {most} attachments per message."), cx));
+        }
         cx.notify();
+    }
+
+    /// Attach the files `read`, and say which were left out and why.
+    fn add_read(
+        &mut self,
+        thread_id: &ThreadId,
+        read: crate::attachments::ReadAttachments,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_images(thread_id, read.attached, cx);
+        if let Some(message) = crate::attachments::skipped_message(&read.skipped) {
+            self.store.update(cx, |s, cx| s.toast_error(message, cx));
+        }
     }
 
     /// Attach dropped or picked files (images, PDFs, any file), read off-thread.
@@ -1135,12 +1168,13 @@ impl ChatView {
         paths: Vec<std::path::PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        let allow_local_paths = !self.store.read(cx).is_elsewhere();
         cx.spawn(async move |this, cx| {
-            let images = cx
+            let read = cx
                 .background_executor()
-                .spawn(async move { crate::attachments::read_paths(&paths) })
+                .spawn(async move { crate::attachments::read_paths(&paths, allow_local_paths) })
                 .await;
-            let _ = this.update(cx, |this, cx| this.add_images(&thread_id, images, cx));
+            let _ = this.update(cx, |this, cx| this.add_read(&thread_id, read, cx));
         })
         .detach();
     }
@@ -1149,10 +1183,8 @@ impl ChatView {
         #[cfg(target_arch = "wasm32")]
         {
             cx.spawn(async move |this, cx| {
-                let images = crate::attachments::pick_images_web().await;
-                if !images.is_empty() {
-                    let _ = this.update(cx, |this, cx| this.add_images(&thread_id, images, cx));
-                }
+                let read = crate::attachments::pick_images_web().await;
+                let _ = this.update(cx, |this, cx| this.add_read(&thread_id, read, cx));
             })
             .detach();
         }

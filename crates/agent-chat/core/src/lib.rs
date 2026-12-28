@@ -397,6 +397,39 @@ impl Core {
         let dir = self.opts.attachments_dir.join(thread_id.as_str());
         let mut stored = Vec::new();
         for mut a in attachments {
+            if let Some(raw_path) = a.path {
+                let path = PathBuf::from(&raw_path);
+                if !path.is_absolute() {
+                    return Err(ErrorBody::new(
+                        ErrorCode::BadRequest,
+                        format!("`{}` must be an absolute path", a.name),
+                    ));
+                }
+                let check_path = path.clone();
+                let is_file = tokio::task::spawn_blocking(move || {
+                    std::fs::metadata(&check_path).map(|m| m.is_file())
+                })
+                .await
+                .map_err(internal)?
+                .unwrap_or(false);
+                if !is_file {
+                    return Err(ErrorBody::new(
+                        ErrorCode::BadRequest,
+                        format!("`{}` could not be read", a.name),
+                    ));
+                }
+                // Path-referenced attachments always go to the agent as file
+                // paths, never inline image blocks.
+                if a.mime.starts_with("image/") || a.mime.is_empty() {
+                    a.mime = "application/octet-stream".into();
+                }
+                stored.push(loft_protocol::AttachmentRef {
+                    name: a.name,
+                    mime: a.mime,
+                    path: raw_path,
+                });
+                continue;
+            }
             let ext = match a.mime.as_str() {
                 "image/png" => "png".to_owned(),
                 "image/jpeg" => "jpg".to_owned(),
@@ -832,26 +865,6 @@ impl Core {
 
     // -- startup ------------------------------------------------------------
 
-    /// A nonblocking question can outlive its turn only as the last reply.
-    /// Check saved turns too, including questions kept by older hosts.
-    fn expire_question(&self, thread: &mut Thread) -> CoreResult<bool> {
-        let Some(question) = &thread.async_question else {
-            return Ok(false);
-        };
-        let latest = self.with_store(|s| {
-            s.find_item_newest_first(&thread.id, |item| match item.body {
-                loft_protocol::ItemBody::AssistantMessage { text }
-                    if item.parent_id.is_none() && !text.trim().is_empty() => Some(item.id),
-                _ => None,
-            })
-        })?;
-        if latest.is_some() && latest == question.item_id {
-            return Ok(false);
-        }
-        thread.async_question = None;
-        Ok(true)
-    }
-
     /// Crash recovery (PLAN §5.6): turns left running become interrupted,
     /// open approvals expire, streaming items are closed, threads go idle.
     pub fn recover(&self) -> CoreResult<usize> {
@@ -870,6 +883,10 @@ impl Core {
             item.updated_at_ms = now;
             events.push(Event::ItemUpserted { item });
         }
+        // A question its agent didn't stop for waits on, when its turn had ended.
+        let (questions, requests): (Vec<_>, Vec<_>) = requests.into_iter().partition(|r| {
+            r.is_async_question() && !turns.iter().any(|t| r.turn_id.as_ref() == Some(&t.id))
+        });
         for mut request in requests {
             request.status = RequestStatus::Expired;
             events.push(Event::RequestUpdated { request });
@@ -886,11 +903,12 @@ impl Core {
             if thread.status != ThreadStatus::Archived && thread.limit.is_some() {
                 self.limit_changed(&thread.id, thread.limit);
             }
-            let expired = self.expire_question(&mut thread)?;
-            let busy = matches!(
-                thread.status,
-                ThreadStatus::Running | ThreadStatus::WaitingApproval
-            );
+            let asks = questions.iter().any(|q| q.thread_id == thread.id);
+            let busy = match thread.status {
+                ThreadStatus::Running => true,
+                ThreadStatus::WaitingApproval => !asks,
+                _ => false,
+            };
             // Background work died with the agent's process.
             let waiting = !thread.waiting_on.is_empty();
             // A tab handed to a person closed with the browser.
@@ -899,7 +917,7 @@ impl Core {
                 thread.status = ThreadStatus::Idle;
                 thread.updated_at_ms = now;
             }
-            if busy || waiting || handed || expired {
+            if busy || waiting || handed {
                 thread.waiting_on.clear();
                 thread.handover = None;
                 events.push(Event::ThreadUpdated { thread });
@@ -940,6 +958,7 @@ impl Core {
             if let Some(l) = live.get(&item.id) {
                 *item = l.clone();
             }
+            item.body.clip_output();
         }
         Ok(Response::Items { items, older })
     }
@@ -1009,6 +1028,7 @@ impl Core {
                 if let Some(l) = live.get(&item.id) {
                     *item = l.clone();
                 }
+                item.body.clip_output();
             }
         }
         Ok(snap)
@@ -1377,7 +1397,7 @@ impl Core {
 
     fn add_project(&self, path: String, name: Option<String>) -> CoreResult<Response> {
         let path = expand_tilde(&path);
-        let canonical = std::fs::canonicalize(&path).map_err(|e| {
+        let canonical = loft_config::canonicalize(&path).map_err(|e| {
             ErrorBody::new(ErrorCode::BadRequest, format!("{}: {e}", path.display()))
         })?;
         if !canonical.is_dir() {
@@ -1514,7 +1534,6 @@ impl Core {
             workspace_revision: 0,
             private_created: false,
             seen_branch: None,
-            async_question: None,
         })
     }
 
@@ -1658,6 +1677,28 @@ impl Core {
         harness: HarnessId,
         model: Option<String>,
     ) -> CoreResult<Response> {
+        self.ask_once_as(None, prompt, harness, model).await
+    }
+
+    /// [`Self::ask_once`] with a fixed role for the model (a constant, never
+    /// the user's text: Claude takes it on its command line). Claude's own
+    /// system prompt makes it a helpful assistant, which pulls a task like
+    /// "write the user's next message" back into the assistant's voice, so
+    /// for Claude it replaces that prompt (`--system-prompt`); the other
+    /// CLIs have no such flag and get it ahead of the prompt.
+    pub(crate) async fn ask_once_as(
+        &self,
+        system: Option<&'static str>,
+        prompt: String,
+        harness: HarnessId,
+        model: Option<String>,
+    ) -> CoreResult<Response> {
+        let prompt = match system {
+            Some(system) if harness.as_str() != HarnessId::CLAUDE => {
+                format!("{system}\n\n{prompt}")
+            }
+            _ => prompt,
+        };
         let base_env = self.env_async().await;
         let hcfg = harness_config(&self.config(), &harness);
         let env = agent_env(&base_env, &hcfg);
@@ -1700,6 +1741,9 @@ impl Core {
                     }
                     // A user default of high effort would take minutes here.
                     // No session: these don't belong in `claude --resume`.
+                    if let Some(system) = system {
+                        cmd.args(["--system-prompt", system]);
+                    }
                     cmd.args(["--effort", "low"]).args([
                         "--no-session-persistence",
                         "--tools",
@@ -1730,9 +1774,14 @@ impl Core {
                     }
                 }
                 HarnessId::ANTIGRAVITY => {
+                    // `--print` wants the prompt as its value; with
+                    // stream-json input it is on stdin instead.
                     cmd.args([
+                        "--print=",
+                        "--input-format",
+                        "stream-json",
                         "--output-format",
-                        "text",
+                        "stream-json",
                         "--disable-slash-commands",
                         "--effort",
                         "low",
@@ -1740,9 +1789,6 @@ impl Core {
                     if let Some(m) = &model {
                         cmd.args(["--model", m]);
                     }
-                    // `agy --print` takes the prompt as its flag value rather
-                    // than reading plain text from stdin.
-                    cmd.arg(format!("--print={prompt}"));
                 }
                 HarnessId::KIRO => {
                     cmd.args(["chat", "--no-interactive", "--trust-tools="]);
@@ -1756,37 +1802,54 @@ impl Core {
             }
             use std::io::Write as _;
             use std::process::Stdio;
-            let pass_on_stdin = kind.as_str() != HarnessId::ANTIGRAVITY;
+            let antigravity = kind.as_str() == HarnessId::ANTIGRAVITY;
+            let prompt = if antigravity {
+                antigravity_message(&prompt)
+            } else {
+                prompt
+            };
             let mut child = cmd
                 .current_dir(&dir)
                 .env_clear()
                 .envs(env.iter())
                 .env("NO_COLOR", "1")
-                .stdin(if pass_on_stdin {
-                    Stdio::piped()
-                } else {
-                    Stdio::null()
-                })
+                .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
                 .with_context(|| format!("run {}", binary.display()))?;
-            let writer = if pass_on_stdin {
-                let mut stdin = child.stdin.take().context("the agent's stdin")?;
-                // Written beside reading its output: a long prompt fills the
-                // pipe before the CLI has read it all. A CLI that stops reading
-                // early (it failed) says why on stderr.
-                Some(std::thread::spawn(move || {
-                    let _ = stdin.write_all(prompt.as_bytes());
-                }))
-            } else {
-                None
-            };
+            let mut stdin = child.stdin.take().context("the agent's stdin")?;
+            // Written beside reading its output: a long prompt fills the
+            // pipe before the CLI has read it all. A CLI that stops reading
+            // early (it failed) says why on stderr.
+            let writer = std::thread::spawn(move || {
+                let _ = stdin.write_all(prompt.as_bytes());
+            });
             let out = child
                 .wait_with_output()
                 .with_context(|| format!("run {}", binary.display()))?;
-            if let Some(w) = writer {
-                let _ = w.join();
+            let _ = writer.join();
+            if antigravity {
+                let (conversation, answer) =
+                    antigravity_answer(&String::from_utf8_lossy(&out.stdout));
+                // It saves every question as a conversation: this one isn't
+                // the user's, so it goes again (this one only, by its id).
+                if let Some(id) = conversation {
+                    let _ = std::process::Command::new(&binary)
+                        .args(["conversations", "clean", "--yes", &id])
+                        .current_dir(&dir)
+                        .env_clear()
+                        .envs(env.iter())
+                        .stdin(Stdio::null())
+                        .output();
+                }
+                return answer.with_context(|| {
+                    format!(
+                        "{} gave no answer: {}",
+                        binary.display(),
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    )
+                });
             }
             anyhow::ensure!(
                 out.status.success(),
@@ -1810,6 +1873,44 @@ impl Core {
             .map_err(|e| ErrorBody::new(ErrorCode::Harness, format!("{e:#}")))?;
         Ok(Response::Text { text })
     }
+}
+
+/// `prompt` as a line of `agy --input-format stream-json`.
+fn antigravity_message(prompt: &str) -> String {
+    let message = serde_json::json!({ "role": "user", "content": prompt });
+    format!(
+        "{}\n",
+        serde_json::json!({ "event": "user", "message": message })
+    )
+}
+
+/// What `agy --output-format stream-json` said: the conversation it saved,
+/// and its answer.
+fn antigravity_answer(stdout: &str) -> (Option<String>, anyhow::Result<String>) {
+    let mut conversation = None;
+    let mut answer = Err(anyhow::anyhow!("it ended without a result"));
+    for line in stdout.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if v["event"] == "init"
+            && let Some(id) = v["conversation_id"].as_str()
+            && uuid::Uuid::parse_str(id).is_ok()
+        {
+            conversation = Some(id.to_owned());
+        }
+        if v["event"] == "result" {
+            let result = &v["result"];
+            answer = match result["response"].as_str() {
+                Some(text) if result["status"] == "SUCCESS" => Ok(text.to_owned()),
+                _ => Err(anyhow::anyhow!(
+                    "{}",
+                    result["error"].as_str().unwrap_or("it failed")
+                )),
+            };
+        }
+    }
+    (conversation, answer)
 }
 
 /// `codex exec -c` overrides for a one-off answer: hooks, plugins, apps,
@@ -1978,7 +2079,7 @@ fn request_op(req: &Request) -> String {
 
 /// Whether `a` and `b` are the same folder, links and `..` resolved.
 fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canon = |p: &std::path::Path| loft_config::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     canon(a) == canon(b)
 }
 
@@ -2201,6 +2302,134 @@ mod tests {
             panic!("no chat");
         };
         (dir, core, thread)
+    }
+
+    /// A thread whose commands printed megabytes still opens on a phone: clients
+    /// get the start of each output, however they ask; the store keeps it all.
+    #[tokio::test]
+    async fn clients_get_huge_tool_outputs_cut() {
+        use loft_protocol::{Event, Item, ItemBody, ItemId, ItemStatus, Snapshot, Topic};
+        let (_dir, core, thread) = chat().await;
+        let huge = "A".repeat(1 << 20);
+        let parent = ItemId::new();
+        let call = |id: &ItemId, ordinal, parent_id| Event::ItemUpserted {
+            item: Item {
+                id: id.clone(),
+                thread_id: thread.id.clone(),
+                turn_id: None,
+                ordinal,
+                status: ItemStatus::Completed,
+                body: ItemBody::ToolCall {
+                    tool: "Bash".into(),
+                    tool_kind: loft_protocol::ToolKind::Command,
+                    title: "base64 narration.wav".into(),
+                    input: serde_json::json!({}),
+                    output: Some(huge.clone()),
+                    is_error: false,
+                    images: Vec::new(),
+                },
+                updated_at_ms: 10,
+                parent_id,
+                started_at_ms: None,
+            },
+        };
+        core
+            .commit(vec![
+                call(&parent, 1, None),
+                call(&ItemId::new(), 2, Some(parent.clone())),
+            ])
+            .unwrap();
+        let longest = |items: &[Item]| {
+            items
+                .iter()
+                .filter_map(|i| match &i.body {
+                    ItemBody::ToolCall { output, .. } => output.as_ref().map(String::len),
+                    _ => None,
+                })
+                .max()
+                .unwrap()
+        };
+
+        let Snapshot::Thread { items, .. } =
+            core.snapshot(&Topic::Thread(thread.id.clone())).unwrap()
+        else {
+            panic!("expected Thread snapshot");
+        };
+        assert_eq!(items.len(), 2);
+        assert!(longest(&items) <= loft_protocol::OUTPUT_SENT);
+        for page in [
+            loft_protocol::ItemsPage::Steps { of: parent },
+            loft_protocol::ItemsPage::Before { ordinal: 2 },
+        ] {
+            let Response::Items { items, .. } = core.thread_items(&thread.id, page).unwrap() else {
+                panic!("expected Items");
+            };
+            assert!(longest(&items) <= loft_protocol::OUTPUT_SENT);
+        }
+
+        let stored = core.with_store(|s| s.items(&thread.id)).unwrap();
+        assert_eq!(longest(&stored), huge.len());
+    }
+
+    #[tokio::test]
+    async fn local_path_attachments_are_referenced_without_copying() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("demo.mp4");
+        let file = std::fs::File::create(&video).unwrap();
+        file.set_len(25 * 1024 * 1024).unwrap();
+        drop(file);
+
+        let store = loft_store::Store::open_in_memory().unwrap();
+        let opts = crate::CoreOptions {
+            attachments_dir: dir.path().join("attachments"),
+            ..crate::CoreOptions::default()
+        };
+        let core = crate::Core::new(store, vec![], opts);
+        let thread_id = loft_protocol::ThreadId::new();
+
+        let stored = core
+            .store_attachments(
+                &thread_id,
+                vec![loft_protocol::Attachment {
+                    name: "demo.mp4".into(),
+                    mime: "video/mp4".into(),
+                    data: Default::default(),
+                    path: Some(video.to_string_lossy().into_owned()),
+                }],
+            )
+            .await
+            .unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].path, video.to_string_lossy());
+        assert_eq!(stored[0].mime, "video/mp4");
+        assert!(!dir.path().join("attachments").exists());
+
+        // Relative paths and missing files are rejected.
+        let rel = core
+            .store_attachments(
+                &thread_id,
+                vec![loft_protocol::Attachment {
+                    name: "demo.mp4".into(),
+                    mime: "video/mp4".into(),
+                    data: Default::default(),
+                    path: Some("demo.mp4".into()),
+                }],
+            )
+            .await;
+        assert!(rel.is_err());
+
+        let missing = core
+            .store_attachments(
+                &thread_id,
+                vec![loft_protocol::Attachment {
+                    name: "gone.mp4".into(),
+                    mime: "video/mp4".into(),
+                    data: Default::default(),
+                    path: Some(dir.path().join("gone.mp4").to_string_lossy().into_owned()),
+                }],
+            )
+            .await;
+        assert!(missing.is_err());
     }
 
     #[tokio::test]

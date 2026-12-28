@@ -62,12 +62,12 @@ agent-chat-tui = { path = "crates/agent-chat/chat-tui" }
 # The host, run inside the phone app to play a scripted conversation (docs/mobile.md).
 agent-chat-host = { path = "crates/agent-chat/host" }
 # Agentloft's crates, used as they are: an update is a new `rev` (docs/agent-chat/decisions.md, D-04).
-loft-view = { git = "https://github.com/agentloft/agentloft", rev = "2413b70" }
-loft-config = { git = "https://github.com/agentloft/agentloft", rev = "2413b70" }
-loft-store = { git = "https://github.com/agentloft/agentloft", rev = "2413b70" }
-loft-git = { git = "https://github.com/agentloft/agentloft", rev = "2413b70" }
-loft-harness = { git = "https://github.com/agentloft/agentloft", rev = "2413b70" }
-loft-client = { git = "https://github.com/agentloft/agentloft", rev = "2413b70" }
+loft-view = { git = "https://github.com/agentloft/agentloft", rev = "41ec1d3f" }
+loft-config = { git = "https://github.com/agentloft/agentloft", rev = "41ec1d3f" }
+loft-store = { git = "https://github.com/agentloft/agentloft", rev = "41ec1d3f" }
+loft-git = { git = "https://github.com/agentloft/agentloft", rev = "41ec1d3f" }
+loft-harness = { git = "https://github.com/agentloft/agentloft", rev = "41ec1d3f" }
+loft-client = { git = "https://github.com/agentloft/agentloft", rev = "41ec1d3f" }
 # The chat and its host run on tokio; the engine stays on smol.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "signal", "fs"] }
 tokio-util = { version = "0.7", features = ["codec"] }

@@ -99,12 +99,12 @@ fn async_codex_question_notifies_after_completion_until_a_message_is_sent(cx: &m
     let model = fixture.runtime.block_on(watcher.until(|m| {
         last_said(m) == "Done." && ended(m) && m.thread.status == loft_protocol::ThreadStatus::Idle
     }));
-    assert!(model.thread.async_question.is_none());
+    assert!(open_request(model).is_none());
     fixture.tap("add-machine", cx);
     fixture.runtime.block_on(watcher.send("Ask an async question"));
-    let model = fixture.runtime.block_on(watcher.until(|m| ended(m) && m.thread.async_question.is_some()));
-    assert!(open_request(model).is_none());
-    assert_eq!(last_said(model), "Which branch?\n- main\n- dev");
+    let model = fixture.runtime.block_on(watcher.until(|m| ended(m) && open_request(m).is_some()));
+    let question = open_request(model).unwrap();
+    assert_eq!(model.thread.status, loft_protocol::ThreadStatus::WaitingApproval);
     fixture.wait("request-open", false, cx);
     assert!(fixture.shows(&"add".into(), cx));
     assert!(!fixture.shows(&"request-allow".into(), cx));
@@ -113,12 +113,14 @@ fn async_codex_question_notifies_after_completion_until_a_message_is_sent(cx: &m
         assert!(window.find("request-open").label().unwrap().contains("Which branch?"));
     }).unwrap();
     fixture.runtime.block_on(watcher.send("Answer the async question"));
-    let model = fixture.runtime.block_on(watcher.until(|m| ended(m) && m.thread.async_question.is_none()));
-    assert!(model.thread.async_question.is_none());
+    fixture.runtime.block_on(watcher.until(|m| ended(m) && open_request(m).is_none()));
     fixture.wait("request-open", true, cx);
     fixture.runtime.block_on(watcher.send("Ask an async question"));
+    let again = open_request(fixture.runtime.block_on(watcher.until(|m| open_request(m).is_some()))).unwrap();
+    assert_ne!(question, again);
     fixture.wait("request-open", false, cx);
     fixture.tap("request-open", cx);
+    fixture.wait(SharedString::from(format!("{again}-skip")), false, cx);
     fixture.wait("model-picker", false, cx);
     assert!(matches!(fixture.last(cx), Some(Place::Project { project, .. }) if project.name == PROJECT));
     assert!(!fixture.shows(&"request-open".into(), cx));

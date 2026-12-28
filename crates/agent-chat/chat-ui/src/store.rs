@@ -751,11 +751,7 @@ impl AppStore {
     }
 
     pub fn pending_requests(&self) -> impl Iterator<Item = &RuntimeRequest> {
-        let blocking = self.request_subs.iter().flat_map(|subs| subs.values()).flat_map(|(_, requests)| requests);
-        let questions = self.workspace.threads.iter()
-            .filter(|t| t.status != ThreadStatus::Archived)
-            .filter_map(|t| t.async_question.as_deref().filter(|q| q.thread_id == t.id && q.kind == loft_protocol::RequestKind::Question));
-        blocking.chain(questions)
+        self.request_subs.iter().flat_map(|subs| subs.values()).flat_map(|(_, requests)| requests)
     }
 
     fn sync_request_subs(&mut self) {

@@ -169,7 +169,7 @@ impl Composer {
         }
         let data = std::fs::read(path).map_err(failed)?;
         let mime = picture_type(path).unwrap_or_default().to_string();
-        self.files.push(Attachment { name, mime, data: data.into() });
+        self.files.push(Attachment { name, mime, data: data.into(), path: None });
         Ok(())
     }
 

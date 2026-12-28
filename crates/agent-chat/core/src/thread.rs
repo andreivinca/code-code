@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes. A closed thread's agent ends with all it runs, and so does one idle for a day. A thread keeps the one whose agent started it, and a turn what its agent reported of its task.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes. A closed thread's agent ends with all it runs, and so does one idle for a day. A thread keeps the one whose agent started it, and a turn what its agent reported of its task. Suggestions are as in 3b67acf8; the actor keeps the questions an agent didn't stop for itself (`ThreadActor::questions`, D-13).
 //! One actor per active thread. It owns the harness session, maps native ids
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
@@ -106,6 +106,13 @@ pub(crate) enum ThreadCmd {
         answer: Option<loft_protocol::RequestReply>,
         reply: Reply,
     },
+    /// Internal: a `Respond` that answers one of [`ThreadActor::questions`].
+    AnswerQuestion {
+        request_id: RequestId,
+        decision: DecisionKind,
+        answer: loft_protocol::RequestReply,
+        reply: Reply,
+    },
     SetPermissionMode {
         mode: Option<PermissionMode>,
         reply: Reply,
@@ -152,6 +159,11 @@ pub(crate) enum ThreadCmd {
     SetDraft {
         draft: Option<String>,
         reply: Reply,
+    },
+    /// Internal: turn `turn_id` ended a while ago; ask for a suggestion if
+    /// the agent hasn't offered its own (`suggestions::NATIVE_WAIT`).
+    AskSuggestion {
+        turn_id: TurnId,
     },
     /// Internal: an agent's guess at the next message after turn
     /// `turn_id` (`crate::suggestions`). Dropped if another turn started.
@@ -243,6 +255,12 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         .parent
         .as_ref()
         .is_some_and(|p| p.kind == ForkKind::Handoff);
+    let questions = core
+        .with_store(|s| s.requests(&thread.id))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.status == RequestStatus::Open && r.is_async_question())
+        .collect();
     let actor = ThreadActor {
         queue,
         handoff_pending,
@@ -272,6 +290,7 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         items: HashMap::new(),
         subagents: HashMap::new(),
         requests: HashMap::new(),
+        questions,
         setup_asked: None,
         agent_asked: HashMap::new(),
         handovers: 0,
@@ -350,6 +369,10 @@ struct ThreadActor {
     subagents: HashMap<String, ItemId>,
     /// app request id → native request id.
     requests: HashMap<RequestId, String>,
+    /// The open questions the agent asked without stopping for the answer (Codex's
+    /// `request_user_input_async`), oldest first. The harness waits for none of them, so
+    /// they outlive the turn, the session and the host.
+    questions: Vec<RuntimeRequest>,
     /// The project's worktree setup command, asked about before it runs:
     /// the request asking, and the command.
     setup_asked: Option<(RequestId, String)>,
@@ -418,6 +441,7 @@ impl ThreadActor {
                         let _ = reply.send(self.set_branch(expected, branch).await);
                     }
                     Some(cmd) => {
+                        let cmd = self.as_answer(cmd);
                         if let Err(err) = self.workspace_for(&cmd).await {
                             refuse(cmd, err);
                             continue;
@@ -429,6 +453,7 @@ impl ThreadActor {
                             && matches!(
                                 cmd,
                                 ThreadCmd::SendMessage { .. }
+                                    | ThreadCmd::AnswerQuestion { .. }
                                     | ThreadCmd::AgentInfo { .. }
                                     | ThreadCmd::SendQueued { .. }
                                     | ThreadCmd::LimitReset
@@ -441,6 +466,7 @@ impl ThreadActor {
                                 );
                                 match cmd {
                                     ThreadCmd::SendMessage { reply, .. }
+                                    | ThreadCmd::AnswerQuestion { reply, .. }
                                     | ThreadCmd::AgentInfo { reply, .. }
                                     | ThreadCmd::SendQueued { reply, .. } => {
                                         let _ = reply.send(Err(err));
@@ -456,6 +482,7 @@ impl ThreadActor {
                             && matches!(
                                 cmd,
                                 ThreadCmd::SendMessage { .. }
+                                    | ThreadCmd::AnswerQuestion { .. }
                                     | ThreadCmd::Steer { .. }
                                     | ThreadCmd::Enqueue { .. }
                                     | ThreadCmd::AgentInfo { .. }
@@ -643,6 +670,12 @@ impl ThreadActor {
                 });
                 let _ = reply.send(res);
             }
+            ThreadCmd::AskSuggestion { turn_id } => {
+                if self.suggest_after.as_ref() == Some(&turn_id) && self.thread.suggestion.is_none()
+                {
+                    self.ask_for_suggestion(turn_id);
+                }
+            }
             ThreadCmd::Suggested { turn_id, text } => {
                 if self.suggest_after.as_ref() == Some(&turn_id) {
                     self.offer_suggestion(text);
@@ -747,6 +780,14 @@ impl ThreadActor {
                 reply,
             } => {
                 let _ = reply.send(self.respond(request_id, decision, answer));
+            }
+            ThreadCmd::AnswerQuestion {
+                request_id,
+                decision,
+                answer,
+                reply,
+            } => {
+                let _ = reply.send(self.answer_question(&request_id, decision, answer));
             }
             ThreadCmd::SetPermissionMode { mode, reply } => {
                 let matches = self.session_matches_harness();
@@ -1456,12 +1497,12 @@ impl ThreadActor {
             self.core.limit_changed(&self.thread.id, None);
         }
         self.thread.suggestion = None;
-        self.thread.async_question = None;
         self.suggest_after = None;
         let mut events = vec![Event::TurnStarted { turn: turn.clone() }];
         events.extend(handoff_item.map(|item| Event::ItemUpserted { item }));
         events.push(Event::ItemUpserted { item: user_item });
         events.extend(renewed.map(|item| Event::ItemUpserted { item }));
+        events.extend(self.moot_questions());
         events.push(Event::ThreadUpdated {
             thread: self.thread.clone(),
         });
@@ -1469,6 +1510,7 @@ impl ThreadActor {
             self.thread.status = previous_status;
             return Err(error);
         }
+        self.questions.clear();
         self.turn = Some(turn.clone());
 
         // Compact a conversation that sat idle first; the message follows
@@ -1531,14 +1573,15 @@ impl ThreadActor {
             },
             ItemStatus::Completed,
         )?;
-        self.thread.async_question = None;
+        let mut events = vec![Event::ItemUpserted { item }];
+        events.extend(self.moot_questions());
+        self.questions.clear();
+        self.stop_waiting();
         self.thread.updated_at_ms = now_ms();
-        self.core.commit(vec![
-            Event::ItemUpserted { item },
-            Event::ThreadUpdated {
-                thread: self.thread.clone(),
-            },
-        ])?;
+        events.push(Event::ThreadUpdated {
+            thread: self.thread.clone(),
+        });
+        self.core.commit(events)?;
         if let Some((prompt, images)) = self.after_compact.as_mut().or(self.pending_start.as_mut())
         {
             prompt.push_str("\n\n");
@@ -2033,6 +2076,10 @@ impl ThreadActor {
         decision: DecisionKind,
         answer: Option<loft_protocol::RequestReply>,
     ) -> CoreResult<Response> {
+        if let Some(ix) = self.questions.iter().position(|q| q.id == request_id) {
+            let question = self.questions.remove(ix);
+            return self.close_question(question, decision, answer);
+        }
         if self
             .setup_asked
             .as_ref()
@@ -2177,6 +2224,7 @@ impl ThreadActor {
             )),
             binary: (hcfg.path != "auto").then(|| hcfg.path.clone().into()),
             extra_args: hcfg.extra_args.clone(),
+            suggest_next: self.core.config().threads.suggest_next,
             mcp_servers: opts
                 .mcp_bridge
                 .as_ref()
@@ -2573,12 +2621,15 @@ impl ThreadActor {
                     return Ok(());
                 };
                 let ItemBody::ToolCall {
-                    tool, input: slot, ..
+                    tool,
+                    title,
+                    input: slot,
+                    ..
                 } = &mut item.body
                 else {
                     return Ok(());
                 };
-                let view = loft_view::is_tool(tool);
+                let view = loft_view::is_tool_call(tool, title);
                 if partial && let Some(map) = input.as_object_mut() {
                     // Marks an input that isn't all there yet.
                     map.insert(loft_view::PARTIAL.into(), true.into());
@@ -2715,17 +2766,12 @@ impl ThreadActor {
                     opened_at_ms: now_ms(),
                     reply: None,
                 };
-                // A question delivered in a message has no pending RPC. Publish
-                // it to workspace watchers without blocking or stopping the turn.
-                if request.kind == RequestKind::Question && request.detail["delivery"] == "async" {
-                    self.thread.updated_at_ms = request.opened_at_ms;
-                    self.thread.async_question = Some(Box::new(request));
-                    self.core.commit(vec![Event::ThreadUpdated {
-                        thread: self.thread.clone(),
-                    }])?;
-                    return Ok(());
+                // The agent goes on without the answer, which is sent as a message.
+                if request.is_async_question() {
+                    self.questions.push(request.clone());
+                } else {
+                    self.requests.insert(request.id.clone(), native_id);
                 }
-                self.requests.insert(request.id.clone(), native_id);
                 self.thread.status = ThreadStatus::WaitingApproval;
                 self.thread.updated_at_ms = now_ms();
                 self.core.commit(vec![
@@ -2751,7 +2797,11 @@ impl ThreadActor {
                 error,
             } => self.finish_turn(status, usage, error)?,
             HarnessEvent::LimitReached(hit) => self.limit_hit = Some(hit),
-            HarnessEvent::PromptSuggestion(text) => self.offer_suggestion(text),
+            HarnessEvent::PromptSuggestion(text) => {
+                if let Some(text) = crate::suggestions::clean(&text) {
+                    self.offer_suggestion(text);
+                }
+            }
             HarnessEvent::Notice { level, text } => {
                 let item = self.new_item(
                     self.turn_id(),
@@ -2958,7 +3008,7 @@ impl ThreadActor {
             item.updated_at_ms = now_ms();
             events.push(Event::ItemUpserted { item });
         }
-        self.core.expire_question(&mut self.thread)?;
+        events.extend(self.questions_after_turn(status)?);
         if let Some(mut turn) = self.turn.take() {
             turn.status = status;
             turn.usage = usage;
@@ -2988,7 +3038,11 @@ impl ThreadActor {
             }
             events.push(Event::TurnUpdated { turn });
         }
-        self.thread.status = ThreadStatus::Idle;
+        self.thread.status = if self.waits_for_user() {
+            ThreadStatus::WaitingApproval
+        } else {
+            ThreadStatus::Idle
+        };
         self.thread.updated_at_ms = now_ms();
         // Stopped by the usage limit: say so on the thread, and carry on at
         // the reset if that is wanted (the setting, or a turn that was
@@ -3054,8 +3108,8 @@ impl ThreadActor {
         // The run loop sends it, after a session restart that was waiting
         // for the thread to be idle.
         self.send_next = turn.status == TurnStatus::Completed && !self.queue.is_empty();
-        if turn.status == TurnStatus::Completed && self.queue.is_empty() {
-            self.ask_for_suggestion(turn.id);
+        if turn.status == TurnStatus::Completed && self.queue.is_empty() && self.questions.is_empty() {
+            self.want_suggestion(turn.id);
         }
         Ok(())
     }
@@ -3081,6 +3135,22 @@ impl ThreadActor {
         }]) {
             tracing::warn!(?err, "save suggestion");
         }
+    }
+
+    /// Turn `turn_id` ended: have a next message offered, by the agent itself
+    /// if it does that, else by asking it.
+    fn want_suggestion(&mut self, turn_id: TurnId) {
+        if !crate::suggestions::native(&self.thread.harness) {
+            return self.ask_for_suggestion(turn_id);
+        }
+        self.suggest_after = Some(turn_id.clone());
+        let (core, thread_id) = (self.core.clone(), self.thread.id.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(crate::suggestions::NATIVE_WAIT).await;
+            if let Ok(handle) = core.thread_handle(&thread_id) {
+                let _ = handle.send(ThreadCmd::AskSuggestion { turn_id });
+            }
+        });
     }
 
     /// Ask the thread's agent once, in the background, for the user's
@@ -3119,7 +3189,11 @@ impl ThreadActor {
         let harness = self.thread.harness.clone();
         let model = crate::suggestions::model(&harness, self.thread.model.as_deref());
         tokio::spawn(async move {
-            let text = match core.ask_once(prompt, harness.clone(), model).await {
+            let system = Some(crate::suggestions::SYSTEM);
+            let text = match core
+                .ask_once_as(system, prompt, harness.clone(), model)
+                .await
+            {
                 Ok(Response::Text { text }) => {
                     tracing::debug!(%thread_id, answer = %text, "suggestion asked");
                     crate::suggestions::clean(&text)
@@ -3158,8 +3232,9 @@ impl ThreadActor {
             .values()
             .filter(|i| i.thread_id == self.thread.id)
             .find(|i| {
-                matches!(&i.body, ItemBody::ToolCall { tool, input, .. }
-                    if loft_view::is_tool(tool) && input["html"].as_str() == Some(html.as_str()))
+                matches!(&i.body, ItemBody::ToolCall { tool, title, input, .. }
+                    if loft_view::is_tool_call(tool, title)
+                        && input["html"].as_str() == Some(html.as_str()))
             })
             .map(|i| i.id.clone());
         let item_id = match reported {
@@ -3242,8 +3317,125 @@ impl ThreadActor {
             .map(|(id, _)| id.clone());
         let requests = self.core.with_store(|s| s.requests(&self.thread.id))?;
         Ok(requests.into_iter().find(|r| {
-            r.status == RequestStatus::Open && app_id.as_ref().is_none_or(|id| &r.id == id)
+            r.status == RequestStatus::Open && !r.is_async_question() && app_id.as_ref().is_none_or(|id| &r.id == id)
         }))
+    }
+
+    /// Whether the thread waits for the user: an approval, a question or a browser tab
+    /// handed to them.
+    fn waits_for_user(&self) -> bool {
+        !self.requests.is_empty() || !self.questions.is_empty() || self.handovers > 0
+    }
+
+    /// The thread waits no more once nothing is open: back to working or to rest.
+    /// Whether that changed it.
+    fn stop_waiting(&mut self) -> bool {
+        if self.thread.status != ThreadStatus::WaitingApproval || self.waits_for_user() {
+            return false;
+        }
+        self.thread.status = if self.turn.is_some() {
+            ThreadStatus::Running
+        } else {
+            ThreadStatus::Idle
+        };
+        self.thread.updated_at_ms = now_ms();
+        true
+    }
+
+    /// What closes the open [`Self::questions`] when the user sends a message instead.
+    fn moot_questions(&self) -> impl Iterator<Item = Event> + '_ {
+        self.questions.iter().cloned().map(expired)
+    }
+
+    /// A turn ended with `status`: a question outlives it when it completed and the agent
+    /// said nothing after asking. Returns what closes the others.
+    fn questions_after_turn(&mut self, status: TurnStatus) -> CoreResult<Vec<Event>> {
+        if self.questions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let last_said = self.core.with_store(|s| {
+            s.find_item_newest_first(&self.thread.id, |item| match item.body {
+                ItemBody::AssistantMessage { text }
+                    if item.parent_id.is_none() && !text.trim().is_empty() => Some(item.ordinal),
+                _ => None,
+            })
+        })?;
+        let mut open = Vec::new();
+        let mut events = Vec::new();
+        for question in std::mem::take(&mut self.questions) {
+            let asked = match &question.item_id {
+                Some(id) => self.load_item(id)?.map(|item| item.ordinal),
+                None => None,
+            };
+            if status == TurnStatus::Completed && asked >= last_said {
+                open.push(question);
+            } else {
+                events.push(expired(question));
+            }
+        }
+        self.questions = open;
+        Ok(events)
+    }
+
+    /// `cmd`, or the message it comes to when it answers a question the agent didn't
+    /// stop for: that may start a turn, which needs what a message needs.
+    fn as_answer(&self, cmd: ThreadCmd) -> ThreadCmd {
+        match cmd {
+            ThreadCmd::Respond {
+                request_id,
+                decision: decision @ (DecisionKind::AllowOnce | DecisionKind::AllowSession),
+                answer: Some(answer),
+                reply,
+            } if self.questions.iter().any(|q| q.id == request_id) => ThreadCmd::AnswerQuestion {
+                request_id,
+                decision,
+                answer,
+                reply,
+            },
+            cmd => cmd,
+        }
+    }
+
+    /// Send the agent the user's answer to a question it didn't stop for: into the
+    /// running turn, else as the next one. Not sent, the question stays open.
+    fn answer_question(
+        &mut self,
+        request_id: &RequestId,
+        decision: DecisionKind,
+        answer: loft_protocol::RequestReply,
+    ) -> CoreResult<Response> {
+        let Some(ix) = self.questions.iter().position(|q| &q.id == request_id) else {
+            return Err(ErrorBody::new(ErrorCode::NotFound, "request is not open"));
+        };
+        let question = self.questions.remove(ix);
+        let text = answer.format_answers(&question.questions());
+        if !text.is_empty()
+            && let Err(err) = self.steer(text, Vec::new())
+        {
+            self.questions.insert(ix, question);
+            return Err(err);
+        }
+        self.close_question(question, decision, Some(answer))
+    }
+
+    /// Save what the user decided about `question`, no longer in [`Self::questions`].
+    fn close_question(
+        &mut self,
+        mut question: RuntimeRequest,
+        decision: DecisionKind,
+        answer: Option<loft_protocol::RequestReply>,
+    ) -> CoreResult<Response> {
+        question.status = RequestStatus::Resolved;
+        question.decision = Some(decision);
+        question.reply = answer.map(|answer| masked_reply(&question.questions(), answer));
+        let mut events = vec![Event::RequestUpdated { request: question }];
+        if self.stop_waiting() {
+            events.push(Event::ThreadUpdated {
+                thread: self.thread.clone(),
+            });
+        }
+        self.core.commit(events)?;
+        Ok(Response::Ok)
     }
 
     fn resolve_request(&mut self, native: &str, decision: Option<DecisionKind>) -> CoreResult<()> {
@@ -3271,16 +3463,7 @@ impl ThreadActor {
         }
         let mut events = vec![Event::RequestUpdated { request }];
         // A browser tab handed to the person still waits for them.
-        if self.requests.is_empty()
-            && self.handovers == 0
-            && self.thread.status == ThreadStatus::WaitingApproval
-        {
-            self.thread.status = if self.turn.is_some() {
-                ThreadStatus::Running
-            } else {
-                ThreadStatus::Idle
-            };
-            self.thread.updated_at_ms = now_ms();
+        if self.stop_waiting() {
             events.push(Event::ThreadUpdated {
                 thread: self.thread.clone(),
             });
@@ -3306,13 +3489,7 @@ impl ThreadActor {
                     return;
                 }
                 self.thread.handover = None;
-                if self.requests.is_empty() && self.thread.status == ThreadStatus::WaitingApproval {
-                    self.thread.status = if self.turn.is_some() {
-                        ThreadStatus::Running
-                    } else {
-                        ThreadStatus::Idle
-                    };
-                }
+                self.stop_waiting();
             }
         }
         self.thread.updated_at_ms = now_ms();
@@ -3404,6 +3581,7 @@ impl ThreadActor {
             ThreadCmd::SendMessage { .. }
             | ThreadCmd::SendQueued { .. }
             | ThreadCmd::Steer { .. }
+            | ThreadCmd::AnswerQuestion { .. }
             | ThreadCmd::Enqueue { .. }
             | ThreadCmd::LimitReset => {
                 if self.turn.is_none() && self.pending_start.is_none() {
@@ -3853,6 +4031,7 @@ fn refuse(cmd: ThreadCmd, err: ErrorBody) {
     match cmd {
         ThreadCmd::SendMessage { reply, .. }
         | ThreadCmd::Steer { reply, .. }
+        | ThreadCmd::AnswerQuestion { reply, .. }
         | ThreadCmd::Enqueue { reply, .. }
         | ThreadCmd::SendQueued { reply, .. }
         | ThreadCmd::AgentInfo { reply, .. } => {
@@ -3860,6 +4039,12 @@ fn refuse(cmd: ThreadCmd, err: ErrorBody) {
         }
         _ => tracing::warn!(?err, "the thread's workspace is not ready"),
     }
+}
+
+/// What closes `question` unanswered.
+fn expired(mut question: RuntimeRequest) -> Event {
+    question.status = RequestStatus::Expired;
+    Event::RequestUpdated { request: question }
 }
 
 async fn next_event(session: &mut Option<SessionHandle>) -> Option<HarnessEvent> {
@@ -4226,6 +4411,133 @@ mod closing_tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert_eq!((effort(&played, 0).as_deref(), effort(&played, 1).as_deref()), (Some("medium"), Some("high")));
+    }
+
+    /// The agent asks which color to use, and doesn't stop for the answer.
+    fn asks_a_color(session: &SessionEnds) {
+        let questions = serde_json::json!([{ "id": "q0", "header": "", "question": "Which color?", "options": [], "allow_other": true }]);
+        session.emit(HarnessEvent::ItemStarted {
+            native_id: "ask".into(),
+            body: ItemBody::ToolCall {
+                tool: "AskUserQuestion".into(),
+                tool_kind: loft_protocol::ToolKind::Other,
+                title: "Which color?".into(),
+                input: serde_json::json!({ "questions": questions }),
+                output: None,
+                is_error: false,
+                images: Vec::new(),
+            },
+            parent: None,
+        });
+        session.emit(HarnessEvent::RequestOpened {
+            native_id: "async-q:ask".into(),
+            kind: RequestKind::Question,
+            title: "Question: Which color?".into(),
+            detail: serde_json::json!({ "questions": questions, "async": true }),
+            options: vec![DecisionKind::AllowOnce, DecisionKind::Deny],
+            related_item: Some("ask".into()),
+        });
+        session.emit(HarnessEvent::ItemCompleted { native_id: "ask".into(), body: None, tool_result: None, status: ItemStatus::Completed });
+    }
+
+    /// What the next turn the agent is told to start begins with.
+    async fn next_prompt(session: &mut SessionEnds) -> String {
+        loop {
+            if let SessionCommand::StartTurn(input) = next(&mut session.commands).await {
+                return input.text;
+            }
+        }
+    }
+
+    fn says(session: &SessionEnds, text: &str) {
+        session.emit(HarnessEvent::ItemStarted { native_id: text.into(), body: ItemBody::AssistantMessage { text: text.into() }, parent: None });
+        session.emit(HarnessEvent::ItemCompleted { native_id: text.into(), body: None, tool_result: None, status: ItemStatus::Completed });
+    }
+
+    impl Played {
+        fn requests(&self) -> Vec<RuntimeRequest> {
+            self.core.with_store(|store| store.requests(&self.id)).unwrap()
+        }
+
+        fn turns_ended(&self) -> usize {
+            let turns = self.core.with_store(|store| store.turns(&self.id)).unwrap();
+            turns.iter().filter(|turn| turn.status == TurnStatus::Completed).count()
+        }
+
+        async fn until_turns_ended(&self, count: usize) {
+            self.until(|_| self.turns_ended() == count).await;
+        }
+
+        fn answer(&self) -> Request {
+            let answers = vec![loft_protocol::QuestionAnswer { id: "q0".into(), answers: vec!["Blue".into()] }];
+            Request::RespondRequest {
+                thread_id: self.id.clone(),
+                request_id: self.requests().last().unwrap().id.clone(),
+                decision: DecisionKind::AllowOnce,
+                reply: Some(loft_protocol::RequestReply { answers, message: None }),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_not_stopped_for_outlives_its_turn_and_its_answer_starts_the_next() {
+        let mut played = Played::new().await;
+        let mut session = played.send("first").await;
+        asks_a_color(&session);
+        session.emit(completed());
+        played.until_turns_ended(1).await;
+        assert_eq!(played.thread().status, ThreadStatus::WaitingApproval);
+        played.ask(played.answer()).await;
+        assert_eq!(next_prompt(&mut session).await, "Which color?: Blue");
+        let question = played.requests().pop().unwrap();
+        assert_eq!((question.status, question.decision), (RequestStatus::Resolved, Some(DecisionKind::AllowOnce)));
+        assert_eq!(played.thread().status, ThreadStatus::Running);
+    }
+
+    #[tokio::test]
+    async fn a_question_not_stopped_for_expires_once_the_agent_or_the_user_goes_on() {
+        let mut played = Played::new().await;
+        let session = played.send("first").await;
+        asks_a_color(&session);
+        says(&session, "I took red.");
+        session.emit(completed());
+        played.until_turns_ended(1).await;
+        assert_eq!((played.requests()[0].status, played.thread().status), (RequestStatus::Expired, ThreadStatus::Idle));
+
+        played.ask(Request::SendMessage { thread_id: played.id.clone(), text: "again".into(), attachments: vec![] }).await;
+        asks_a_color(&session);
+        session.emit(completed());
+        played.until_turns_ended(2).await;
+        assert_eq!(played.thread().status, ThreadStatus::WaitingApproval);
+        played.ask(Request::SendMessage { thread_id: played.id.clone(), text: "never mind".into(), attachments: vec![] }).await;
+        assert!(played.requests().iter().all(|request| request.status == RequestStatus::Expired));
+        assert_eq!(played.thread().status, ThreadStatus::Running);
+    }
+
+    #[tokio::test]
+    async fn a_question_not_stopped_for_is_still_answered_after_the_host_restarts() {
+        let mut played = Played::new().await;
+        let session = played.send("first").await;
+        asks_a_color(&session);
+        session.emit(completed());
+        played.until_turns_ended(1).await;
+        played.core.shutdown().await;
+        played.core.recover().unwrap();
+        assert_eq!((played.requests()[0].status, played.thread().status), (RequestStatus::Open, ThreadStatus::WaitingApproval));
+        played.ask(played.answer()).await;
+        let mut session = tokio::time::timeout(Duration::from_secs(5), played.opened.recv()).await.unwrap().unwrap();
+        assert_eq!(next_prompt(&mut session).await, "Which color?: Blue");
+    }
+
+    #[tokio::test]
+    async fn an_approval_that_ends_leaves_a_question_not_stopped_for_open() {
+        let mut played = Played::new().await;
+        let session = played.send("first").await;
+        asks_a_color(&session);
+        session.emit(HarnessEvent::RequestResolved { native_id: "an approval already answered".into() });
+        session.emit(completed());
+        played.until_turns_ended(1).await;
+        assert_eq!(played.requests()[0].status, RequestStatus::Open);
     }
 
     #[tokio::test]

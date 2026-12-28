@@ -627,7 +627,7 @@ fn inside(path: &Path, root: &Path) -> bool {
 
 /// `path` made canonical, without Windows' `\\?\` prefix, as Git and the user spell it.
 fn canonical(path: &Path) -> Result<PathBuf> {
-    let path = std::fs::canonicalize(path)
+    let path = loft_config::canonicalize(path)
         .with_context(|| format!("No such folder: {}", path.display()))?;
     let text = path.to_string_lossy();
     Ok(match text.strip_prefix(r"\\?\") {

@@ -1,16 +1,25 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/suggestions.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 41ec1d3f: crates/loft-core/src/suggestions.rs, unchanged.
 //! The next message, guessed: after each completed turn the empty composer
 //! offers what the user will likely send next (`threads.suggest_next`).
-//! The thread's agent is asked once with the last exchange, the way thread
-//! titles are written: Claude on Haiku, others on the thread's model at low
-//! effort.
 //!
-//! Claude Code's own `--prompt-suggestions` isn't used: it backs off
-//! account-wide while its guesses go unused (`promptSuggestionUnusedStreak`
-//! in `~/.claude.json`), so it rarely answered, and each guess not taken
-//! here would have quietened it in the user's own Claude Code too.
+//! An agent that offers one itself is listened to first (Claude Code's
+//! prompt suggestions, `HarnessEvent::PromptSuggestion`). When it stays
+//! silent for [`NATIVE_WAIT`] (it skips a conversation's first turns, and
+//! those where it sees nothing obvious), and for agents without any, the
+//! thread's agent is asked once with the last exchange, the way thread titles
+//! are written: Claude on Haiku, others on the thread's model at low effort.
 
 use loft_protocol::HarnessId;
+use std::time::Duration;
+
+/// How long after a turn the agent's own suggestion may take. Claude's came
+/// within 1.5 s of the result (2.1.358).
+pub(crate) const NATIVE_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether the agent offers the next message by itself.
+pub(crate) fn native(harness: &HarnessId) -> bool {
+    harness.as_str() == HarnessId::CLAUDE
+}
 
 /// How much of the user's message the model sees.
 const MAX_PROMPT_CHARS: usize = 2_000;
@@ -19,17 +28,35 @@ const MAX_REPLY_CHARS: usize = 4_000;
 /// A longer answer is not a message someone would type next.
 const MAX_CHARS: usize = 300;
 
-const PROMPT: &str = "A user is working with a coding agent. Predict the next message the user will send.
+/// The model's role (Claude's system prompt). Without it Haiku answered as
+/// the agent it is: "Did it open okay? Can you play the full 60 seconds?"
+/// offered as the user's next message.
+pub(crate) const SYSTEM: &str = "You predict the next message a person will send to their coding agent, for the autocomplete of a chat app. You never talk to the person and never write as the agent.";
 
-Reply with that message only, written the way the user writes: short (usually under 12 words), concrete, and something they would actually want next, such as a follow-up the agent offered, a check of the work (run the tests, try it), or the obvious next step. No quotes, no label, no explanation.
+/// Comes after the exchange: what is read last is what the model follows.
+/// A reply that ends with a question comes first, with examples: told only to
+/// "answer it", Haiku gave the agent's own question back about one time in ten
+/// ("Should I release it now, or wait?").
+const PROMPT: &str = "Write the next message this person will send to the agent. The person decides and gives instructions; the agent does the work, reports back and asks for decisions. Write in the person's voice, never the agent's.
 
-If the agent asked the user a question, answer it the way the user most likely would. If there is no clear next step, reply with nothing at all.";
+If the agent's reply asks the person something, the message is their answer, not the question again: pick what they most likely want and say it as a decision.
+- Agent: \"Want me to add tests?\" Person: \"yes, add tests\"
+- Agent: \"Should I deploy now, or wait for the review?\" Person: \"deploy it now\"
+- Agent: \"Which port should it use?\" Person: \"use 8080\"
+
+Otherwise it asks the agent for something new: a follow-up the agent mentioned, a check of its work, or the obvious next step, like \"now make it faster\". Don't ask about something the reply already answers.
+
+Write it the way this person writes: short (usually under 12 words), concrete, in their language. Reply with the message only: no quotes, no label, no explanation. If there is no clear next step, reply with nothing at all.";
 
 /// Agents the core can ask for a one-off answer (`Core::ask_once`).
 pub(crate) fn can_ask(harness: &HarnessId) -> bool {
     matches!(
         harness.as_str(),
-        HarnessId::CLAUDE | HarnessId::CODEX | HarnessId::OPENCODE
+        HarnessId::CLAUDE
+            | HarnessId::CODEX
+            | HarnessId::OPENCODE
+            | HarnessId::ANTIGRAVITY
+            | HarnessId::KIRO
     )
 }
 
@@ -54,8 +81,22 @@ pub(crate) fn prompt(prompt: &str, reply: &str) -> String {
     } else {
         &prompt
     };
-    format!("{PROMPT}\n\n<user>\n{prompt}\n</user>\n\n<agent>\n{cut}{reply}\n</agent>")
+    format!(
+        "Here is the last exchange between a person and the coding agent working for them.\n\n<user>\n{prompt}\n</user>\n\n<agent>\n{cut}{reply}\n</agent>\n\n{PROMPT}"
+    )
 }
+
+/// How the agent speaks to the person, never the other way round. A
+/// suggestion that starts like this is the agent's question given back.
+const AGENT_OPENINGS: &[&str] = &[
+    "want me to",
+    "do you want me to",
+    "would you like",
+    "should i ",
+    "shall i ",
+    "let me know if",
+    "did that work for you",
+];
 
 /// The suggestion in an agent's reply, without quotes or a label; `None`
 /// when it gave none or something no one would type.
@@ -77,6 +118,9 @@ pub(crate) fn clean(reply: &str) -> Option<String> {
         _ => text,
     };
     let lower = text.to_lowercase();
+    if AGENT_OPENINGS.iter().any(|o| lower.starts_with(o)) {
+        return None;
+    }
     if text.is_empty()
         || text.chars().count() > MAX_CHARS
         || matches!(
@@ -116,21 +160,49 @@ mod tests {
     }
 
     #[test]
+    fn the_agents_own_question_is_not_a_suggestion() {
+        for echoed in [
+            "Want me to release it as 0.0.15 now, or hold it for more fixes?",
+            "\"Should I release it now as 0.0.15, or wait?\"",
+            "Would you like me to push it?",
+        ] {
+            assert_eq!(clean(echoed), None, "{echoed}");
+        }
+        for asked in [
+            "yes, release it as 0.0.15 now",
+            "I want you to push it",
+            "Can you push it and check CI?",
+        ] {
+            assert_eq!(clean(asked).as_deref(), Some(asked));
+        }
+    }
+
+    #[test]
     fn prompt_has_the_exchange_and_the_end_of_a_long_reply() {
         let p = prompt("  add a --verbose flag ", "Added it. No tests yet.");
         assert!(p.contains("<user>\nadd a --verbose flag\n</user>"));
-        assert!(p.ends_with("<agent>\nAdded it. No tests yet.\n</agent>"));
+        assert!(p.contains("<agent>\nAdded it. No tests yet.\n</agent>\n\n"));
+        assert!(p.ends_with(PROMPT));
         let long = format!("{}THE END", "x".repeat(10_000));
         let p = prompt("", &long);
         assert!(p.contains("(the agent went on by itself)"));
-        assert!(p.contains("<agent>\n…") && p.ends_with("THE END\n</agent>"));
+        assert!(p.contains("<agent>\n…") && p.contains("THE END\n</agent>"));
         assert!(p.len() < 6_000);
     }
 
     #[test]
     fn asks_agents_with_one_off_answers() {
         let codex = HarnessId(HarnessId::CODEX.into());
-        assert!(can_ask(&codex));
+        for id in [
+            HarnessId::CLAUDE,
+            HarnessId::CODEX,
+            HarnessId::OPENCODE,
+            HarnessId::ANTIGRAVITY,
+            HarnessId::KIRO,
+        ] {
+            assert!(can_ask(&HarnessId(id.into())), "{id}");
+        }
+        assert!(native(&HarnessId::claude()) && !native(&codex));
         assert!(!can_ask(&HarnessId(HarnessId::FAKE.into())));
         assert_eq!(
             model(&HarnessId::claude(), Some("opus")).as_deref(),
