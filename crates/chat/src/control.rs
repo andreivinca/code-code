@@ -149,6 +149,19 @@ pub async fn agent_info(link: ChatLink, chat: Chat, thread: Option<String>, kind
     .await
 }
 
+/// Use an early reset the account has with `agent`: `reset`, or the one the agent's service picks.
+pub async fn reset_limits(link: ChatLink, agent: String, reset: Option<String>) -> anyhow::Result<Value> {
+    runtime::run(async move {
+        let client = connect(link).await?;
+        let request = Request::ResetLimits { harness: HarnessId(agent), credit: reset, key: uuid::Uuid::new_v4().to_string() };
+        let Response::LimitReset { outcome } = client.request(request).await? else {
+            anyhow::bail!("The chat's host did not answer with what came of the reset");
+        };
+        Ok(json!({ "outcome": outcome }))
+    })
+    .await
+}
+
 /// The file at `path` (relative to the folder `dir`), to send with a message: a
 /// picture the agent sees for a PNG, JPEG, GIF or WebP, else a file it reads.
 pub fn attachment(dir: &str, path: &str) -> anyhow::Result<Attachment> {

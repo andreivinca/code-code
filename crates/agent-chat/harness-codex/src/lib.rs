@@ -1,4 +1,4 @@
-// From Agentloft 3a35dcf, unchanged adapter loop. See D-10.
+// From Agentloft 3a35dcf, unchanged adapter loop. See D-10 and D-12.
 //! Codex harness (ADR-0004): one `codex app-server` child per active thread,
 //! JSON-RPC over stdio. The Agentloft MCP server is attached through
 //! `-c mcp_servers.agentloft.*` overrides.
@@ -403,6 +403,41 @@ fn probe_plan_limits(
     binary: &std::path::Path,
     env: &std::collections::HashMap<String, String>,
 ) -> Result<serde_json::Value> {
+    let none = serde_json::json!({});
+    let [account, rate_limits] = ask_app_server(binary, env, [("account/read", none.clone()), ("account/rateLimits/read", none)])?;
+    let result = |answer: serde_json::Value| answer.get("result").cloned().unwrap_or(serde_json::Value::Null);
+    Ok(serde_json::json!({ "account": result(account), "rateLimits": result(rate_limits) }))
+}
+
+/// Use one of the early resets the account has earned: `credit`, or the one Codex's service
+/// picks. An attempt sent again with the same `key` uses no second reset. Blocking.
+pub fn reset_limits(
+    env: &std::collections::HashMap<String, String>,
+    binary: Option<PathBuf>,
+    credit: Option<&str>,
+    key: &str,
+) -> Result<loft_protocol::LimitReset> {
+    let binary = match binary {
+        Some(b) => b,
+        None => loft_config::which("codex", env.get("PATH").map(String::as_str).unwrap_or(""))
+            .context("`codex` not found on PATH")?,
+    };
+    let params = serde_json::json!({ "creditId": credit, "idempotencyKey": key });
+    let [answer] = ask_app_server(&binary, env, [("account/rateLimitResetCredit/consume", params)])?;
+    if let Some(message) = answer.pointer("/error/message").and_then(serde_json::Value::as_str) {
+        anyhow::bail!("{message}");
+    }
+    let outcome = answer.pointer("/result/outcome").context("Codex didn't say what came of the reset")?;
+    Ok(serde_json::from_value(outcome.clone())?)
+}
+
+/// The answers, whole, of a short-lived `codex app-server` to each of `questions`: a method
+/// and its parameters.
+fn ask_app_server<const N: usize>(
+    binary: &std::path::Path,
+    env: &std::collections::HashMap<String, String>,
+    questions: [(&str, serde_json::Value); N],
+) -> Result<[serde_json::Value; N]> {
     use std::io::{BufRead as _, Write as _};
     let mut cmd = std::process::Command::new(binary);
     cmd.arg("app-server")
@@ -458,26 +493,19 @@ fn probe_plan_limits(
             }
         }
         send(serde_json::json!({"method": "initialized"}))?;
-        send(serde_json::json!({"id": 2, "method": "account/read", "params": {}}))?;
-        send(serde_json::json!({"id": 3, "method": "account/rateLimits/read", "params": {}}))?;
-        let mut account = None;
-        let mut rate_limits = None;
-        while account.is_none() || rate_limits.is_none() {
+        let first = 2;
+        for (id, (method, params)) in (first..).zip(&questions) {
+            send(serde_json::json!({"id": id, "method": method, "params": params}))?;
+        }
+        let mut answers = [const { None }; N];
+        while answers.iter().any(Option::is_none) {
             let v = recv()?;
-            match v["id"].as_u64() {
-                Some(2) => {
-                    account = Some(v.get("result").cloned().unwrap_or(serde_json::Value::Null))
-                }
-                Some(3) => {
-                    rate_limits = Some(v.get("result").cloned().unwrap_or(serde_json::Value::Null))
-                }
-                _ => {}
+            let asked = v["id"].as_u64().and_then(|id| id.checked_sub(first));
+            if let Some(answer) = asked.and_then(|ix| answers.get_mut(ix as usize)) {
+                *answer = Some(v);
             }
         }
-        Ok(serde_json::json!({
-            "account": account.unwrap_or(serde_json::Value::Null),
-            "rateLimits": rate_limits.unwrap_or(serde_json::Value::Null),
-        }))
+        Ok(answers.map(Option::unwrap_or_default))
     })();
     drop(stdin);
     let pid = child.id();
@@ -596,6 +624,39 @@ echo '{"id":3,"result":{"rateLimits":{"primary":{"usedPercent":35,"windowDuratio
             info["rateLimits"]["rateLimits"]["primary"]["usedPercent"],
             35
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_early_reset_is_used_once_per_key() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = loft_config::private_temp_dir(&format!("agentloft-codex-reset-{}", std::process::id())).unwrap();
+        let (fake, asked) = (dir.join("codex"), dir.join("asked"));
+        let script = format!(
+            r#"#!/bin/sh
+read -r init
+echo '{{"id":1,"result":{{}}}}'
+read -r initialized
+read -r question
+printf '%s' "$question" > '{}'
+case "$question" in
+*refused*) echo '{{"id":2,"error":{{"code":-1,"message":"not signed in"}}}}' ;;
+*) echo '{{"id":2,"result":{{"outcome":"nothingToReset"}}}}' ;;
+esac
+"#,
+            asked.display()
+        );
+        std::fs::write(&fake, script).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let env: HashMap<String, String> = [("PATH".into(), "/usr/bin:/bin".into())].into();
+        let outcome = reset_limits(&env, Some(fake.clone()), Some("c1"), "attempt").unwrap();
+        assert_eq!(outcome, loft_protocol::LimitReset::NothingToReset);
+        let question: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&asked).unwrap()).unwrap();
+        assert_eq!(question["method"], "account/rateLimitResetCredit/consume");
+        assert_eq!(question["params"], serde_json::json!({ "creditId": "c1", "idempotencyKey": "attempt" }));
+        let refused = reset_limits(&env, Some(fake), None, "refused").unwrap_err();
+        assert_eq!(refused.to_string(), "not signed in");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

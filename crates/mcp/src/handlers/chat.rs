@@ -269,6 +269,11 @@ pub(super) async fn get_chat_agent_info(ide: &Model<Ide>, target: &Target, args:
     control::agent_info(open_here()?, chat, thread, kind).await
 }
 
+pub(super) async fn reset_chat_agent_limits(args: &ToolArgs) -> anyhow::Result<Value> {
+    let agent = args.required_text("agent")?.to_string();
+    control::reset_limits(open_here()?, agent, args.text("reset").map(str::to_string)).await
+}
+
 /// The model, effort and permission mode a call sets: "default" goes back to the
 /// default, and what it does not give stays.
 fn settings(args: &ToolArgs) -> anyhow::Result<Settings> {

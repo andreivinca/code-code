@@ -51,6 +51,7 @@ pub mod theme;
 // uses stay, so taking a newer version stays a copy.
 #[allow(dead_code)]
 mod thread_ref;
+mod usage;
 mod view;
 pub mod windows;
 mod work_in;

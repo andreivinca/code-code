@@ -135,6 +135,24 @@ impl Harness for ScriptedAgent {
         }])
     }
 
+    fn plan_limits(
+        &self,
+        _: &std::collections::HashMap<String, String>,
+        _: Option<std::path::PathBuf>,
+    ) -> anyhow::Result<Option<Value>> {
+        Ok(Some(json!({
+            "subscription_type": "max",
+            "rate_limits": {
+                "limits": [
+                    { "group": "session", "percent": 0, "resets_at": null, "severity": "normal" },
+                    { "group": "weekly", "percent": 42, "resets_at": "2027-01-03T21:00:00+00:00", "severity": "normal" },
+                    { "group": "weekly", "percent": 86, "resets_at": "2027-01-03T21:00:00+00:00", "severity": "normal", "scope": { "model": { "display_name": "Script" } } },
+                ],
+                "seven_day_breakdown": { "rows": [{ "display_name": "Code", "percent": 91 }, { "display_name": "Chats", "percent": 9 }] },
+            },
+        })))
+    }
+
     fn open_session(&self, cfg: SessionConfig) -> anyhow::Result<SessionHandle> {
         let (handle, ends) = SessionHandle::pair();
         let session_id = cfg.resume.or(cfg.new_session_id).unwrap_or_else(|| ID.to_owned());

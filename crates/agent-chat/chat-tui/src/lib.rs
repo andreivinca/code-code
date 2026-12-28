@@ -12,6 +12,7 @@ mod place;
 mod popup;
 mod store;
 mod transcript;
+mod usage;
 mod work;
 
 pub use action::{Action, PopupOf};

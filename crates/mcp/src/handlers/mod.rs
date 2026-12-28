@@ -256,6 +256,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::ManageChatQueue => chat::manage_chat_queue(ide, here()?, args).await,
         Tool::RetryChatTurn => chat::retry_chat_turn(ide, here()?, args).await,
         Tool::GetChatAgentInfo => chat::get_chat_agent_info(ide, here()?, args).await,
+        Tool::ResetChatAgentLimits => chat::reset_chat_agent_limits(args).await,
         Tool::ListProjectForms => Ok(projects::list_project_forms(ide)),
         Tool::TestProjectForm => projects::test_project_form(ide, args).await,
         Tool::CreateProject => projects::create_project(ide, args).await,

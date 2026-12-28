@@ -3,6 +3,7 @@
 
 use agent_chat_model::choice::{AgentChoice, Pick};
 use agent_chat_model::completion::bare_commands;
+use agent_chat_model::limits::{EarlyReset, PlanLimits, reset_outcome};
 use agent_chat_model::names::{COPILOT, harness_name, pretty_model};
 use loft_protocol::{DEFAULT_MODEL_SETTING, DefaultModel, ErrorCode, HarnessId, ModelInfo, Request, Response, SlashCommandInfo, Thread, ThreadId};
 
@@ -60,6 +61,36 @@ impl Store {
             Some(Ok(models)) if models.is_empty() => Err("The agent didn't list any models. It uses its own default.".into()),
             Some(Ok(models)) => Ok(models),
         }
+    }
+
+    /// Ask `harness` for its plan's limits, which the host keeps for a moment.
+    pub fn load_limits(&mut self, harness: HarnessId) {
+        self.request_result(Request::PlanLimits { harness: harness.clone(), refresh: false }, move |store, result| {
+            if let Ok(Response::AgentInfo { info }) = result {
+                store.limits.insert(harness, PlanLimits::read(&info));
+            }
+        });
+    }
+
+    /// The limits `harness` told last; `None` while it told none.
+    pub fn limits_of(&self, harness: &HarnessId) -> Option<&PlanLimits> {
+        self.limits.get(harness).filter(|limits| !limits.is_empty())
+    }
+
+    /// Use `reset`, an early reset of the limits of the agent of the thread `id`.
+    pub fn reset_limits(&mut self, id: &ThreadId, reset: EarlyReset) {
+        let Some(harness) = self.thread(id).map(|thread| thread.harness.clone()) else {
+            return;
+        };
+        let body = Request::ResetLimits { harness: harness.clone(), credit: reset.id, key: uuid::Uuid::new_v4().to_string() };
+        self.request_result(body, move |store, result| match result {
+            Ok(Response::LimitReset { outcome }) => {
+                store.say(reset_outcome(outcome));
+                store.load_limits(harness);
+            }
+            Ok(_) => {}
+            Err(error) => store.fail(format!("Couldn't reset the limits: {}", error.message)),
+        });
     }
 
     /// The model the thread runs with, as its agent describes it.
@@ -180,6 +211,14 @@ fn choice_for_new_thread(last: Option<AgentChoice>, agent: &HarnessId, default: 
     let last = last.filter(|choice| choice.agent == default.agent);
     let effort = last.as_ref().filter(|choice| choice.model.as_ref() == Some(&default.model)).and_then(|choice| choice.effort.clone());
     Some(AgentChoice { agent: default.agent, model: Some(default.model), effort, permission_mode: last.and_then(|choice| choice.permission_mode) })
+}
+
+#[cfg(test)]
+impl Store {
+    /// As if `harness` had told `limits`.
+    pub(crate) fn tell_limits(&mut self, harness: HarnessId, limits: PlanLimits) {
+        self.limits.insert(harness, limits);
+    }
 }
 
 #[cfg(test)]

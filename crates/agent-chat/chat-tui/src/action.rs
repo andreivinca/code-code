@@ -1,6 +1,7 @@
 //! What a click or a key does in the chat.
 
 use agent_chat_model::choice::Pick;
+use agent_chat_model::limits::EarlyReset;
 use loft_protocol::{DecisionKind, HarnessId, ItemId, ThreadId, TurnId, WorkIn};
 
 /// What a list open over the conversation chooses.
@@ -20,6 +21,10 @@ pub enum PopupOf {
     Artifacts,
     /// The agent of a thread that goes on from this one, as of the end of a turn.
     Fork(Option<TurnId>),
+    /// What the thread has used, and the limits of its agent's plan.
+    Usage,
+    /// Whether this early reset of the plan's limits is used now.
+    ResetLimits(EarlyReset),
     /// Whether the files go back to what they were before the turn.
     Revert(TurnId),
 }
@@ -83,6 +88,8 @@ pub enum Action {
     ShowQuestion(usize),
     Compose,
     ReconnectAgent,
+    /// Use this early reset of the plan's limits.
+    ResetLimits(EarlyReset),
     /// Connect to the host now.
     Reconnect,
 }

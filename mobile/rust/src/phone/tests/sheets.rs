@@ -140,6 +140,43 @@ fn the_model_sheet_sets_the_thread_s_permissions(cx: &mut TestAppContext) {
     assert_eq!(planned.thread.permission_mode, Some(PermissionMode::ReadOnly));
 }
 
+/// The ring beside the model opens what the thread has used, with the plan's limits, and
+/// what used the week unfolds under it.
+#[gpui_kit::test]
+fn the_composer_s_ring_opens_the_usage_sheet(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    fixture.runtime.block_on(watcher.until(ended));
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.wait("usage", false, cx);
+    fixture.finish_page_entrance(cx);
+    for width in [320., 412., 360.] {
+        cx.simulate_window_resize(fixture.window, size(px(width), px(780.)));
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let (model, usage, send) = (window.find("model-picker").bounds(), window.find("usage").bounds(), window.find("send").bounds());
+            assert!(model.right() < usage.left() && usage.right() < send.left());
+            assert_eq!(usage.center().y, model.center().y);
+            assert_eq!(window.find("usage").label(), Some("Context 9% full"));
+        }).unwrap();
+    }
+    fixture.tap("usage", cx);
+    fixture.check_sheet_header("Usage", cx);
+    fixture.wait("usage-week", false, cx);
+    let height = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("usage-week").bounds().size.height
+    }).unwrap();
+    let folded = height(cx);
+    fixture.tap("usage-week", cx);
+    assert!(height(cx) > folded);
+    assert!(fixture.back(cx));
+    fixture.wait("sheet-content", true, cx);
+}
+
 #[gpui_kit::test]
 fn dragging_an_agent_chip_dismisses_the_model_sheet_without_switching(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};

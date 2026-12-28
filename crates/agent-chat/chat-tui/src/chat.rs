@@ -26,6 +26,7 @@ use crate::place;
 use crate::popup::{NO_THREADS, Popup, dot};
 use crate::store::{ConnState, Delivery, News, Outgoing, Store, StoreEvent};
 use crate::transcript::Transcript;
+use crate::usage;
 use crate::work::Work;
 
 /// How long after the last key the draft is saved.
@@ -357,6 +358,7 @@ impl Chat {
             Action::ResumeAtReset(on) => self.store.resume_at_reset(id, on),
             Action::Stop if self.store.is_running(&id) => self.store.interrupt(id),
             Action::ReconnectAgent => self.store.reconnect_agent(id),
+            Action::ResetLimits(reset) => self.store.reset_limits(&id, reset),
             _ => {}
         }
     }
@@ -369,6 +371,11 @@ impl Chat {
             for agent in self.store.agents() {
                 self.store.ensure_models(agent);
             }
+        }
+        if of == PopupOf::Usage
+            && let Some(harness) = self.shown.as_ref().and_then(|id| self.store.thread(id)).map(|thread| thread.harness.clone())
+        {
+            self.store.load_limits(harness);
         }
         self.popup = Some(Popup::new(of));
     }
@@ -678,7 +685,7 @@ impl Chat {
         }
         let has_efforts = self.store.model_of(thread).is_some_and(|model| !model.efforts.is_empty());
         let effort = has_efforts.then(|| (thread.effort.clone().unwrap_or_else(|| "Default effort".into()), PopupOf::Effort));
-        let chips = [Some((self.store.model_label(thread), PopupOf::Model)), effort, Some((mode_label(thread.permission_mode).into(), PopupOf::Mode))];
+        let chips = [Some((self.store.model_label(thread), PopupOf::Model)), effort, Some((mode_label(thread.permission_mode).into(), PopupOf::Mode)), Some((usage::label(&self.store), PopupOf::Usage))];
         let mut x = line.x;
         for (label, of) in chips.into_iter().flatten() {
             let label = format!("{label} ▾");
@@ -747,7 +754,11 @@ mod tests {
 
     /// The rows of `chat` as it draws them.
     fn drawn(chat: &mut Chat) -> Vec<String> {
-        let area = Rect::new(0, 0, 60, 20);
+        drawn_across(chat, 60)
+    }
+
+    fn drawn_across(chat: &mut Chat, columns: u16) -> Vec<String> {
+        let area = Rect::new(0, 0, columns, 20);
         let mut buffer = Buffer::empty(area);
         chat.draw(&mut buffer, area, Position::new(99, 99), true);
         let row = |y: u16| (0..area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>().trim_end().to_string();
@@ -821,6 +832,37 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let mut chat = Chat::new(chat_showing(&runtime, conversation("completed", vec![said("1", "go")])));
         assert!(!drawn(&mut chat)[0].contains('▤'));
+    }
+
+    /// The chip below the message opens the usage, where using an early reset is asked about.
+    #[test]
+    fn the_usage_tells_the_context_and_the_plan_s_limits() {
+        use agent_chat_model::limits::PlanLimits;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut model = conversation("completed", vec![said("1", "go")]);
+        model.turns[0].context = Some(loft_protocol::ContextUse { tokens: 50_000, window: Some(200_000) });
+        let harness = model.thread.harness.clone();
+        let mut chat = Chat::new(chat_showing(&runtime, model));
+        let limits = PlanLimits::read(&serde_json::json!({ "rateLimits": {
+            "rateLimits": { "primary": { "usedPercent": 35, "windowDurationMins": 300 } },
+            "rateLimitResetCredits": { "availableCount": 1 },
+        } }));
+
+        let rows = drawn(&mut chat);
+        let (y, x) = rows.iter().enumerate().find_map(|(y, row)| Some((y, row.chars().position(|c| c == '◔')?))).expect("the chip");
+        assert!(rows[y].contains("◔ 25% ▾"), "{rows:#?}");
+        click(&mut chat, x as u16, y as u16);
+        assert!(!drawn(&mut chat).iter().any(|row| row.contains("Plan usage")));
+        chat.store.tell_limits(harness, limits);
+        let rows = drawn(&mut chat);
+        let row = |title: &str| rows.iter().position(|row| row.contains(title)).unwrap_or_else(|| panic!("no {title} in {rows:#?}"));
+        assert!(rows[row("Context window")].contains("25%") && rows[row("Context window")].contains("50k of 200k"), "{rows:#?}");
+        assert!(rows[row("5-hour limit")].contains("35%"));
+        assert!(drawn_across(&mut chat, 44).iter().any(|row| row.contains("5-hour limit") && row.contains("35%")));
+        drawn(&mut chat);
+
+        click(&mut chat, 8, row("↻ Limit reset") as u16);
+        assert!(drawn(&mut chat).iter().any(|row| row.contains("Reset the limits")));
     }
 
     /// A chat that shows a thread of a project on the branch `tui`, made with its commit

@@ -84,6 +84,11 @@ type FileIndex = (std::time::Instant, Arc<Vec<String>>);
 type CommandCache =
     HashMap<(String, String), (std::time::Instant, Vec<loft_protocol::SlashCommandInfo>)>;
 
+/// Uses an early reset of an agent's plan limits: the agent's environment and binary, which
+/// reset (its service picks when `None`) and the attempt's key. Blocking.
+pub type ResetLimits =
+    fn(&HashMap<String, String>, Option<PathBuf>, Option<&str>, &str) -> anyhow::Result<loft_protocol::LimitReset>;
+
 pub struct CoreOptions {
     /// Initial environment; callers inside `Core` must read [`Core::env`] or
     /// [`Core::env_async`] so background login-shell updates take effect.
@@ -104,6 +109,8 @@ pub struct CoreOptions {
     pub attachments_dir: PathBuf,
     /// Where the worktrees of code-code's project threads are made, one folder each.
     pub worktrees_dir: PathBuf,
+    /// How the agents that offer early resets of their limits use one, by agent.
+    pub limit_resets: HashMap<HarnessId, ResetLimits>,
     /// Signals when background login-shell env capture has populated `Core`'s
     /// live env (`None` when env is already ready at construction time).
     pub env_ready: Option<tokio::sync::watch::Receiver<bool>>,
@@ -130,6 +137,7 @@ impl Default for CoreOptions {
             env: Arc::new(loft_config::process_env()),
             config: loft_config::Config::default(),
             flush_interval: Duration::from_millis(250),
+            limit_resets: HashMap::new(),
             mcp_bridge: None,
             mcp_servers: Vec::new(),
             chats_dir: std::env::temp_dir().join("agent-chat-chats"),
@@ -163,6 +171,9 @@ pub struct Core {
     models_listed: Mutex<std::collections::HashSet<String>>,
     /// Slash commands per (harness, folder), with when they were asked.
     commands: Mutex<CommandCache>,
+    /// The plan limits each agent told (`PlanLimits`; `None` for one that doesn't
+    /// report any), with when it was asked.
+    plan_limits: Mutex<HashMap<String, (std::time::Instant, Option<serde_json::Value>)>>,
     /// File lists per directory for `FindFiles`, briefly cached.
     file_index: Mutex<HashMap<PathBuf, FileIndex>>,
     /// Held while a directory is walked for `file_index`, so that the key
@@ -253,6 +264,7 @@ impl Core {
             models: Mutex::new(HashMap::new()),
             models_listed: Mutex::new(Default::default()),
             commands: Mutex::new(HashMap::new()),
+            plan_limits: Mutex::new(HashMap::new()),
             file_index: Mutex::new(HashMap::new()),
             file_walk: tokio::sync::Mutex::new(()),
             pending_setup: Mutex::new(HashMap::new()),
@@ -638,6 +650,48 @@ impl Core {
             lock(&self.commands).insert(key, (std::time::Instant::now(), commands.clone()));
         }
         Ok(Response::Commands { commands })
+    }
+
+    /// The limits of the account's plan with `harness`, asked without a session and kept
+    /// for a minute unless `refresh`. Null for an agent that doesn't report any.
+    async fn plan_limits(&self, harness: &HarnessId, refresh: bool) -> CoreResult<Response> {
+        const FRESH_FOR: Duration = Duration::from_secs(60);
+        if !refresh
+            && let Some((at, limits)) = lock(&self.plan_limits).get(harness.as_str())
+            && at.elapsed() < FRESH_FOR
+        {
+            return Ok(Response::AgentInfo { info: limits.clone().unwrap_or_default() });
+        }
+        let h = self
+            .harness(harness)
+            .ok_or_else(|| ErrorBody::new(ErrorCode::BadRequest, format!("unknown harness `{harness}`")))?;
+        let base_env = self.env_async().await;
+        let hcfg = harness_config(&self.config(), harness);
+        let binary = (hcfg.path != "auto").then(|| PathBuf::from(&hcfg.path));
+        let env = agent_env(&base_env, &hcfg);
+        let limits = tokio::task::spawn_blocking(move || h.plan_limits(&env, binary))
+            .await
+            .map_err(internal)?
+            .map_err(|e| ErrorBody::new(ErrorCode::Harness, format!("{e:#}")))?;
+        lock(&self.plan_limits).insert(harness.as_str().to_owned(), (std::time::Instant::now(), limits.clone()));
+        Ok(Response::AgentInfo { info: limits.unwrap_or_default() })
+    }
+
+    /// Use an early reset of the plan's limits with `harness`, which are asked for again after.
+    async fn reset_limits(&self, harness: &HarnessId, credit: Option<String>, key: String) -> CoreResult<Response> {
+        let Some(reset) = self.opts().limit_resets.get(harness).copied() else {
+            return Err(ErrorBody::new(ErrorCode::Unsupported, "this agent has no early resets"));
+        };
+        let base_env = self.env_async().await;
+        let hcfg = harness_config(&self.config(), harness);
+        let binary = (hcfg.path != "auto").then(|| PathBuf::from(&hcfg.path));
+        let env = agent_env(&base_env, &hcfg);
+        let outcome = tokio::task::spawn_blocking(move || reset(&env, binary, credit.as_deref(), &key))
+            .await
+            .map_err(internal)?
+            .map_err(|e| ErrorBody::new(ErrorCode::Harness, format!("{e:#}")))?;
+        lock(&self.plan_limits).remove(harness.as_str());
+        Ok(Response::LimitReset { outcome })
     }
 
     /// Resolve the harness's CLI (config path or login PATH) and ask its
@@ -1186,6 +1240,8 @@ impl Core {
             Request::ThreadItems { thread_id, page } => self.thread_items(&thread_id, page),
             Request::ListModels { harness, refresh } => self.list_models(&harness, refresh).await,
             Request::ListCommands { harness, cwd } => self.list_commands(&harness, cwd).await,
+            Request::PlanLimits { harness, refresh } => self.plan_limits(&harness, refresh).await,
+            Request::ResetLimits { harness, credit, key } => self.reset_limits(&harness, credit, key).await,
             Request::ProbeHarness { harness } => self.probe_harness(&harness).await,
             Request::ReadPath {
                 path,
@@ -2175,6 +2231,69 @@ mod tests {
                 .collect();
             assert_eq!(ids.len(), 1);
         }
+    }
+
+    /// An agent that counts how often it was asked for its plan's limits.
+    struct Limited(Arc<std::sync::atomic::AtomicU64>);
+
+    impl loft_harness::Harness for Limited {
+        fn id(&self) -> HarnessId {
+            HarnessId("limited".into())
+        }
+
+        fn capabilities(&self) -> loft_harness::Capabilities {
+            Default::default()
+        }
+
+        fn open_session(&self, _: loft_harness::SessionConfig) -> anyhow::Result<loft_harness::SessionHandle> {
+            anyhow::bail!("asking for the limits starts no session")
+        }
+
+        fn plan_limits(
+            &self,
+            _: &std::collections::HashMap<String, String>,
+            _: Option<std::path::PathBuf>,
+        ) -> anyhow::Result<Option<serde_json::Value>> {
+            let asked = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            Ok(Some(serde_json::json!({ "asked": asked })))
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_limits_are_kept_for_a_while_unless_refreshed() {
+        let store = loft_store::Store::open_in_memory().unwrap();
+        let core = Core::new(store, vec![Arc::new(FakeHarness), Arc::new(Limited(Default::default()))], CoreOptions::default());
+        let ask = async |harness: &str, refresh| {
+            match core.handle(Request::PlanLimits { harness: HarnessId(harness.into()), refresh }).await {
+                Ok(Response::AgentInfo { info }) => info,
+                other => panic!("no limits: {other:?}"),
+            }
+        };
+        assert_eq!(ask("limited", false).await["asked"], 1);
+        assert_eq!(ask("limited", false).await["asked"], 1);
+        assert_eq!(ask("limited", true).await["asked"], 2);
+        assert!(ask(HarnessId::FAKE, false).await.is_null());
+    }
+
+    #[tokio::test]
+    async fn an_early_reset_makes_the_limits_be_asked_for_again() {
+        let store = loft_store::Store::open_in_memory().unwrap();
+        let limited = HarnessId("limited".into());
+        let reset: crate::ResetLimits = |_, _, credit, key| {
+            assert_eq!((credit, key), (Some("c1"), "attempt"));
+            Ok(loft_protocol::LimitReset::Reset)
+        };
+        let opts = CoreOptions { limit_resets: [(limited.clone(), reset)].into(), ..CoreOptions::default() };
+        let core = Core::new(store, vec![Arc::new(FakeHarness), Arc::new(Limited(Default::default()))], opts);
+        let ask = async || match core.handle(Request::PlanLimits { harness: limited.clone(), refresh: false }).await {
+            Ok(Response::AgentInfo { info }) => info["asked"].as_u64(),
+            other => panic!("no limits: {other:?}"),
+        };
+        let reset = async |harness: HarnessId| core.handle(Request::ResetLimits { harness, credit: Some("c1".into()), key: "attempt".into() }).await;
+        assert_eq!(ask().await, Some(1));
+        assert!(matches!(reset(limited.clone()).await, Ok(Response::LimitReset { outcome: loft_protocol::LimitReset::Reset })));
+        assert_eq!(ask().await, Some(2));
+        assert!(reset(HarnessId(HarnessId::FAKE.into())).await.is_err());
     }
 
     #[tokio::test]

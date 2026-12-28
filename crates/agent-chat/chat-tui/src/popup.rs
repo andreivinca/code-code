@@ -17,6 +17,7 @@ use crate::action::{Action, PopupOf};
 use crate::place;
 use crate::store::Store;
 use crate::transcript::{agent_title, time_of_agent};
+use crate::usage;
 use crate::work::Work;
 
 const MODES: [Option<PermissionMode>; 6] =
@@ -77,6 +78,8 @@ impl Popup {
             PopupOf::Branches => "Branch",
             PopupOf::Artifacts => "Artifacts",
             PopupOf::Fork(_) => "Fork with",
+            PopupOf::Usage => "Usage",
+            PopupOf::ResetLimits(_) => "Use this reset? Your limits start again now",
             PopupOf::Revert(_) => "Put the files back as they were before this turn?",
         }
     }
@@ -102,6 +105,11 @@ impl Popup {
                     Choice::new(harness_name(&agent), Action::Fork(agent, turn.clone())).detail(detail)
                 };
                 store.agents().into_iter().map(fork).collect()
+            }
+            (PopupOf::Usage, Some(thread)) => usage::choices(store, thread),
+            (PopupOf::ResetLimits(reset), Some(_)) => {
+                let detail = format!("uses “{}”, which can't be taken back", reset.title);
+                vec![Choice::new("Keep the reset", Action::Open(PopupOf::Usage)), Choice::new("Reset the limits", Action::ResetLimits(reset.clone())).detail(detail)]
             }
             (PopupOf::Revert(turn), Some(_)) => vec![Choice::new("Keep the files as they are", Action::Dismiss), Choice::new("Put them back", Action::Revert(turn.clone())).detail("changes made since are lost")],
         };

@@ -1870,7 +1870,7 @@ fn render_limit(
     let resets = limit
         .resets_at_ms
         .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(crate::info_cards::local_time);
+        .map(agent_chat_model::reports::local_time);
     let past = limit
         .resets_at_ms
         .is_some_and(|at| at <= chrono::Utc::now().timestamp_millis());

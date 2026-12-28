@@ -53,6 +53,11 @@ const VIEW_STEP: usize = 240;
 pub struct Translator {
     /// How full the main conversation's context is, as last reported.
     context: Option<ContextUse>,
+    /// The context window Claude works in, as it last answered. It can be smaller than the
+    /// model's own and change while a session runs, so each turn asks for it.
+    window: Option<u64>,
+    /// Our question for that window.
+    window_query: Option<String>,
     /// (api message id, block index) → (native item id, channel).
     open_blocks: HashMap<(String, u64), (String, DeltaChannel)>,
     /// Message ids whose text/thinking was streamed via `stream_event`.
@@ -190,6 +195,14 @@ impl Translator {
         json!({"type": "control_request", "request_id": id, "request": {"subtype": "initialize", "hooks": null}})
     }
 
+    /// Ask how full the context is, and of which window.
+    fn ask_context(id: &str) -> Out {
+        Out::Send(json!({
+            "type": "control_request", "request_id": id,
+            "request": {"subtype": "get_context_usage"}
+        }))
+    }
+
     /// Ask what the session has cost so far. Sent once, before the first
     /// prompt: Claude answers it before it runs anything. `skip_behaviors`
     /// skips the local transcript scan (we only need `session.total_cost_usd`).
@@ -225,11 +238,15 @@ impl Translator {
             blocks.push(json!({"type": "text", "text": text}));
             Value::Array(blocks)
         };
+        let window_query = self.next_request_id();
+        let ask_window = Self::ask_context(&window_query);
+        self.window_query = Some(window_query);
         vec![
             Out::Send(json!({
                 "type": "user",
                 "message": {"role": "user", "content": content},
             })),
+            ask_window,
             Out::Event(HarnessEvent::TurnStarted),
         ]
     }
@@ -472,7 +489,7 @@ impl Translator {
         let last = self.context.unwrap_or_default();
         let now = ContextUse {
             tokens: tokens.filter(|t| *t > 0).unwrap_or(last.tokens),
-            window: window.or(last.window),
+            window: self.window.or(window).or(last.window),
         };
         if now.tokens == 0 || Some(now) == self.context {
             return None;
@@ -666,11 +683,9 @@ impl Translator {
                     .pointer("/compact_metadata/pre_tokens")
                     .and_then(Value::as_u64);
                 let id = self.next_request_id();
-                self.compact_query = Some((id.clone(), before));
-                vec![Out::Send(json!({
-                    "type": "control_request", "request_id": id,
-                    "request": {"subtype": "get_context_usage"}
-                }))]
+                let ask = Self::ask_context(&id);
+                self.compact_query = Some((id, before));
+                vec![ask]
             }
             _ => vec![],
         }
@@ -1181,6 +1196,11 @@ impl Translator {
             }
             return vec![];
         }
+        if id.is_some() && id == self.window_query.as_deref() {
+            self.window_query = None;
+            self.window = window_of(v).or(self.window);
+            return self.context_now(None, None).into_iter().collect();
+        }
         if let Some((_, before)) = self
             .compact_query
             .take_if(|(ours, _)| Some(ours.as_str()) == id)
@@ -1201,7 +1221,8 @@ impl Translator {
                 };
                 out.extend(self.compacted(NoticeLevel::Info, text, ItemStatus::Completed));
             }
-            out.extend(self.context_now(after, tokens("maxTokens")));
+            self.window = window_of(v).or(self.window);
+            out.extend(self.context_now(after, None));
             if let Some(result) = self.held_result.take() {
                 out.extend(self.on_result(&result));
             }
@@ -1297,7 +1318,8 @@ impl Translator {
         }
         let mut out = Vec::new();
         // The model's context window, from its usage so far (the largest:
-        // a smaller model may have run a subagent).
+        // a smaller model may have run a subagent). It stands in for the
+        // window a CLI too old doesn't answer.
         let window = v
             .get("modelUsage")
             .and_then(Value::as_object)
@@ -1557,6 +1579,11 @@ fn tool_result_images(content: Option<&Value>) -> Vec<loft_harness::ToolImage> {
         .flatten()
         .filter_map(loft_harness::ToolImage::from_block)
         .collect()
+}
+
+/// The context window in Claude's answer to `get_context_usage`.
+fn window_of(answer: &Value) -> Option<u64> {
+    answer.pointer("/response/response/maxTokens")?.as_u64().filter(|window| *window > 0)
 }
 
 fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -2239,6 +2266,27 @@ mod tests {
         let out = t.on_line(result);
         assert_eq!(used(&out), [c(1102, Some(1_000_000))]);
         assert!(completed(&out));
+    }
+
+    /// The window Claude works in counts, not the larger one its model could have, and an
+    /// answer it can't give changes nothing.
+    #[test]
+    fn the_context_window_is_the_one_claude_works_in() {
+        let mut t = Translator::new();
+        let mut turn = |answer: &str| {
+            let id = t.start_turn("x").iter().find_map(|out| match out {
+                Out::Send(line) if line["request"]["subtype"] == "get_context_usage" => Some(line["request_id"].clone()),
+                _ => None,
+            });
+            let id = id.expect("the question for the window");
+            t.on_line(&format!(r#"{{"type":"control_response","response":{{"request_id":{id},{answer}}}}}"#));
+            t.on_line(r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"m","usage":{"input_tokens":1000}}}}"#);
+            t.on_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","modelUsage":{"claude-opus-5-6":{"contextWindow":1000000}}}"#);
+            t.context.and_then(|context| context.window)
+        };
+        assert_eq!(turn(r#""subtype":"error","error":"unsupported""#), Some(1_000_000));
+        assert_eq!(turn(r#""subtype":"success","response":{"maxTokens":400000}"#), Some(400_000));
+        assert_eq!(turn(r#""subtype":"error","error":"busy""#), Some(400_000));
     }
 
     #[test]

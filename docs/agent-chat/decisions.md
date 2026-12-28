@@ -91,3 +91,11 @@ check whether its adapter handles these transitions before dropping the copy.
 **Why.** With the effort on Auto the thread names none, so the footer could only say "Auto", which is not what ran. Reading it from Claude's session files would depend on a format nobody promises, and `HarnessEvent` has no place for it.
 
 **Cost.** An update of Agentloft needs a diff of the copied `translate.rs` against upstream. D-04 no longer holds for `loft-harness-claude`. The effort is the one at the start of the turn: a change while it runs shows on the next.
+
+## D-12: the plan's limits and their early resets (2026-12-28)
+
+**Decision.** The host answers `Request::PlanLimits`, which Agentloft's protocol had, from each harness's own report, asked without a session and kept for a minute. `Request::ResetLimits` is new: it uses one of the early resets an account has earned, which only Codex offers, through its app server's `account/rateLimitResetCredit/consume`. `Harness` (in `loft-harness`) has no place for that, so the host gives the core a function per agent (`CoreOptions::limit_resets`). The client names each attempt with a key, so one sent again uses no second reset. `agent-chat-model` reads the reports (`limits.rs`, `reports.rs`), for the desktop, the phone and the terminal alike.
+
+**Why.** Claude Code tells of its account's limits but not of its early resets or offers. They could only be had by calling claude.ai with the user's sign-in, an interface nobody promises, so the panel links to the page instead.
+
+**Cost.** An update of Agentloft needs a diff of `harness-codex/src/lib.rs` too, whose probe of the limits now shares its app server's conversation with the reset (`ask_app_server`).

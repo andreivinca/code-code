@@ -16,6 +16,7 @@ use std::time::Duration;
 use agent_chat_connect::Where;
 use agent_chat_model::active::{ActiveThread, ShownBefore, dots_of, history_of};
 use agent_chat_model::closing::{Closed, Closes};
+use agent_chat_model::limits::PlanLimits;
 use agent_chat_model::scope::{ChatScope, CreationState, NewThreadRequest, PendingCreation};
 use agent_chat_model::{active, choice, turns};
 use loft_client::model::{ThreadModel, WorkspaceModel};
@@ -171,6 +172,8 @@ pub struct Store {
     models: HashMap<HarnessId, Result<Vec<ModelInfo>, String>>,
     /// The agents whose models were asked for on this connection.
     models_asked: HashSet<HarnessId>,
+    /// The plan limits agents told last.
+    limits: HashMap<HarnessId, PlanLimits>,
     pub harness_status: HashMap<HarnessId, HarnessStatus>,
     /// The commands an agent offers in a folder; `None` while asking.
     commands: HashMap<(HarnessId, String), Option<Vec<SlashCommandInfo>>>,
@@ -233,6 +236,7 @@ impl Store {
             unsent: HashMap::new(),
             models: HashMap::new(),
             models_asked: HashSet::new(),
+            limits: HashMap::new(),
             harness_status: HashMap::new(),
             commands: HashMap::new(),
             looked_for: String::new(),

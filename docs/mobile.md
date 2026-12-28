@@ -64,6 +64,12 @@ opens from the composer or `/model`. It uses Material input chips with the
 agents' logos and grouped lists for models, effort and permissions. You can
 start a downward drag on a chip without selecting that agent.
 
+The ring beside the model opens the thread's usage
+([usage.rs](../crates/agent-chat/chat-ui/src/usage.rs)): the context window, the
+plan's limits and the thread's tokens and cost, the same panel the desktop
+shows in a popover. The host asks the agent for the limits without a session
+(`Request::PlanLimits`) and keeps the answer for a minute.
+
 Keep reusable composition in [touch-kit/src/controls](../crates/touch-kit/src/controls)
 and export it from [controls.rs](../crates/touch-kit/src/controls.rs).
 The shared tap targets use Material's ripple. Screens and chat sheets supply

@@ -303,6 +303,7 @@ version = "0.0.37"
 dependencies = [
  "agent-chat-connect",
  "anyhow",
+ "chrono",
  "loft-client",
  "loft-protocol",
  "serde_json",
@@ -324,6 +325,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

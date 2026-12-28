@@ -1,8 +1,7 @@
 //! Material controls for the phone's agent and model sheet. The shared
 //! bottom sheet handles scrolling and dragging on every page.
 
-use super::{MODES, ModelPicker, PickerEvent, Snapshot, effort_index, is_current, mode_icon};
-use crate::chat::{format_cost, short_tokens, thread_stats};
+use super::{MODES, ModelPicker, Snapshot, effort_index, is_current, mode_icon};
 use crate::theme::Palette;
 use crate::workspace::{effort_label, harness_name, mode_label};
 use code_code_touch_kit::{SheetHeader, sheet_body, sheet_detail, sheet_heading, sheet_list};
@@ -112,46 +111,7 @@ impl ModelPicker {
         );
         groups.push(sheet_heading("Settings", Some(IconName::Settings), cx).into_any_element());
         groups.push(sheet_list(settings, cx).into_any_element());
-        groups.extend(self.sheet_numbers(snap, cx));
         groups
-    }
-
-    fn sheet_numbers(&self, snap: &Snapshot, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let stats = thread_stats(&self.store, &self.thread_id, cx)?;
-        let mut rows = Vec::new();
-        let context = match (stats.context, stats.fraction()) {
-            (Some(c), Some(f)) => Some(format!(
-                "{}% · {} / {}",
-                (f * 100.).round() as i64,
-                short_tokens(c.tokens),
-                short_tokens(c.window.unwrap_or_default())
-            )),
-            (Some(c), None) => Some(format!("{} tokens", short_tokens(c.tokens))),
-            (None, _) => None,
-        };
-        if let Some(context) = context {
-            rows.push(ListItem::new("sheet-context", "Context").trailing_text(context));
-        }
-        if let Some(cost) = stats.cost {
-            let cost = if stats.estimated {
-                format!("~{}", format_cost(cost))
-            } else {
-                format_cost(cost)
-            };
-            rows.push(ListItem::new("sheet-cost", "Cost").trailing_text(cost));
-        }
-        if super::can_compact(&snap.harness) && !snap.running {
-            rows.push(
-                ListItem::new("sheet-compact", "Compact now")
-                    .leading(ListLeading::Icon(Icon::new(IconName::ChevronsDownUp.path())))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let id = this.thread_id.clone();
-                        this.store.update(cx, |s, cx| s.send_message(id, "/compact".into(), Vec::new(), cx));
-                        cx.emit(PickerEvent::Close);
-                    })),
-            );
-        }
-        (!rows.is_empty()).then(|| sheet_list(rows, cx).into_any_element())
     }
 
     fn sheet_efforts(&self, snap: &Snapshot, cx: &mut Context<Self>) -> AnyElement {

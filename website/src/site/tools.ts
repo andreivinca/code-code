@@ -134,6 +134,8 @@ export const tools: Groups = {
     retry_chat_turn: "Send what was asked in a failed turn again.",
     get_chat_agent_info:
       "Read the agent’s own report of its context, its usage or its status.",
+    reset_chat_agent_limits:
+      "Use an early reset of an agent’s plan limits, when the user asks.",
     get_agent_instructions: "Read the user’s suggestions for agents.",
     get_project_memory: "Read the notes the agents of a project share.",
     save_project_memory: "Keep a note for the project’s other agents.",

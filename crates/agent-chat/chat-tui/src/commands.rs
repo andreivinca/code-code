@@ -11,12 +11,13 @@ pub enum Command {
     Rename(String),
 }
 
-const COMMANDS: [(&str, &str); 10] = [
+const COMMANDS: [(&str, &str); 11] = [
     ("new", "Start a new thread"),
     ("threads", "Show another thread"),
     ("model", "Choose the agent and its model"),
     ("effort", "Choose how much the model thinks"),
     ("mode", "Choose what the agent may do without asking"),
+    ("usage", "Show how full the context is, the plan's limits and what the thread used"),
     ("rename", "Name this thread"),
     ("fork", "Go on in a new thread that knows this one"),
     ("diff", "Show what is changed"),
@@ -40,6 +41,7 @@ pub fn command_in(message: &str) -> Option<Command> {
         ("model", _) => Action::Open(PopupOf::Model),
         ("effort", _) => Action::Open(PopupOf::Effort),
         ("mode", _) => Action::Open(PopupOf::Mode),
+        ("usage", _) => Action::Open(PopupOf::Usage),
         ("fork", _) => Action::Open(PopupOf::Fork(None)),
         ("diff", _) => Action::ShowChanges,
         ("artifacts", _) => Action::Open(PopupOf::Artifacts),

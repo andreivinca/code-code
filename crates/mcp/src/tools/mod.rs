@@ -128,6 +128,7 @@ pub enum Tool {
     ManageChatQueue,
     RetryChatTurn,
     GetChatAgentInfo,
+    ResetChatAgentLimits,
     ListProjectForms,
     TestProjectForm,
     CreateProject,
@@ -179,7 +180,7 @@ impl Tool {
             Tool::MoveProject => Class::ENTRY.ui(),
             Tool::ListChatThreads | Tool::ListThreadWorkspaces | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat
             | Tool::CloseChatThread | Tool::SetChatThread | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
-            | Tool::GetChatAgentInfo | Tool::EditProject | Tool::GetProjectMemory | Tool::SaveProjectMemory | Tool::DeleteProjectMemory => Class::PROJECT,
+            | Tool::GetChatAgentInfo | Tool::ResetChatAgentLimits | Tool::EditProject | Tool::GetProjectMemory | Tool::SaveProjectMemory | Tool::DeleteProjectMemory => Class::PROJECT,
             Tool::ListWorktrees | Tool::SwitchWorktree => Class::CHECKOUTS,
             Tool::GetStatus | Tool::SaveFile | Tool::SaveAll | Tool::CloseFile | Tool::WaitForEvents | Tool::GetEditorContext => Class::WORKSPACE,
             Tool::OpenProjectMemory => Class::WORKSPACE.ui(),
@@ -314,7 +315,7 @@ mod tests {
             "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
             "get_agent_instructions", "open_agent_instructions", "get_project_memory", "save_project_memory", "delete_project_memory", "open_project_memory", "get_phone_notifications", "set_phone_notifications", "list_chat_threads", "list_thread_workspaces", "send_chat_message",
             "get_chat_thread", "report_result", "stop_chat", "close_chat_thread", "set_chat_thread", "list_chat_models", "answer_chat_request",
-            "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info", "list_project_forms", "test_project_form",
+            "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info", "reset_chat_agent_limits", "list_project_forms", "test_project_form",
             "create_project", "get_tree", "refresh_tree", "run_tree_action", "open_query", "run_query", "cancel_query",
             "list_query_contexts", "set_query_context", "get_query", "set_query_text", "close_query", "get_query_completions",
             "list_views", "get_view", "edit_view", "get_view_changes", "apply_view_changes", "refresh_view", "select_view", "close_view",

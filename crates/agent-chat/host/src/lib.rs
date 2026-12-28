@@ -10,11 +10,12 @@
 pub mod bridge;
 mod conn;
 
-use agent_chat_core::{Core, CoreOptions};
+use agent_chat_core::{Core, CoreOptions, ResetLimits};
 use anyhow::{Context as _, Result};
 use loft_client::local::Listener;
 use loft_config::Paths;
 use loft_harness::Harness;
+use loft_protocol::HarnessId;
 use std::fs::File;
 use std::sync::Arc;
 use std::time::Duration;
@@ -102,6 +103,7 @@ impl Host {
                 worktrees_dir: paths.worktrees_dir(),
                 env_ready: env_ready_rx,
                 mcp_servers: opts.mcp_servers,
+                limit_resets: [(HarnessId(HarnessId::CODEX.into()), loft_harness_codex::reset_limits as ResetLimits)].into(),
                 ..CoreOptions::default()
             },
         );

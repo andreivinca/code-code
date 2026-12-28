@@ -174,7 +174,14 @@ Open a nested folder separately to use its own Makefile.
   The host's
   connection shows only while it is being made or made again. Pick the agent and model
   below the composer; a new thread of the chat starts with the agent, model, effort and
-  permission mode you last picked in that chat, even after a restart. Attach files and images, type `/` for the agent's commands and `@` for
+  permission mode you last picked in that chat, even after a restart. The ring beside the model
+  fills as the agent's context does; click it for the thread's **Usage**: the context window (with
+  Claude and Kiro, unfold it for what fills it) and **Compact now**, the limits of your plan and
+  when they reset (shown for the agents that report them: Claude, Codex and Antigravity), and the thread's tokens and cost.
+  If your Codex account has early limit resets, **Reset** uses one after you confirm; Claude's
+  resets and offers are on claude.ai, which it links. In the terminal, `/usage` or the circle
+  after the permission mode opens the same.
+  Attach files and images, type `/` for the agent's commands and `@` for
   files; Enter sends, queued while the agent works, Ctrl+Enter steers the running turn,
   Ctrl+. stops it, Ctrl+F finds in the conversation. Approvals and questions come in the
   conversation. The agents run in agent-chat's host (`agent-chat-host`, beside code-code) on

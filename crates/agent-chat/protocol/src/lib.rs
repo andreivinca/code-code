@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` and `markdown` modules, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), `SetThreadWorkspace` may move a thread to a worktree made before (`path`), and requests checked against where a thread works (`ChooseThreadWorkspace`, `SendMessageAt`), and closing a thread may stop what it runs (`SetThreadActive::stop`), and requests that say who started a thread (`SetThreadParent`, `ListSpawnedThreads`) and what its agent reports of its task (`ReportResult`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` and `markdown` modules, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), `SetThreadWorkspace` may move a thread to a worktree made before (`path`), and requests checked against where a thread works (`ChooseThreadWorkspace`, `SendMessageAt`), and closing a thread may stop what it runs (`SetThreadActive::stop`), and one that uses an early reset of a plan's limits (`ResetLimits`), and requests that say who started a thread (`SetThreadParent`, `ListSpawnedThreads`) and what its agent reports of its task (`ReportResult`).
 //! Wire types shared by `agentloftd` and its clients (PLAN §1.6).
 //!
 //! Everything here is plain serde data: no I/O, no async, no GPUI. Frames are
@@ -420,6 +420,16 @@ pub enum Request {
         /// Skip the daemon's short cache and ask the agent again.
         #[serde(default)]
         refresh: bool,
+    },
+    /// Use one of the early resets the account has with an agent
+    /// (`Response::LimitReset`), so its plan's limits start again now.
+    ResetLimits {
+        harness: HarnessId,
+        /// Which one; the agent's service picks when unset.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        credit: Option<String>,
+        /// Names this attempt: sent again with the same key, it uses no second reset.
+        key: String,
     },
     /// Stop one running subagent (its Agent tool call item), leaving the
     /// rest of the turn alone.
@@ -1420,6 +1430,9 @@ pub enum Response {
     AgentInfo {
         info: serde_json::Value,
     },
+    LimitReset {
+        outcome: LimitReset,
+    },
     Project {
         project: Project,
     },
@@ -2107,6 +2120,20 @@ pub struct WebSession {
     /// Connections open right now.
     #[serde(default)]
     pub connections: u32,
+}
+
+/// What came of using an early reset (`Request::ResetLimits`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitReset {
+    /// The limits start again.
+    Reset,
+    /// No limit is used enough to be reset; nothing was spent.
+    NothingToReset,
+    /// The account has no reset left.
+    NoCredit,
+    /// The same attempt had already gone through.
+    AlreadyRedeemed,
 }
 
 /// A report an agent can give about itself.

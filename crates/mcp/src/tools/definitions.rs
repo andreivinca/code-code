@@ -979,13 +979,24 @@ impl Tool {
             Tool::GetChatAgentInfo => json!({
                 "name": name,
                 "title": "Get a chat agent's report",
-                "description": "What the agent of a thread reports about itself, as the Chat panel's context ring and usage card show: context (what fills its context window), usage (plan limits and the session's cost) status (account, limits and the thread's tokens; Codex) or session (the model and reasoning effort it runs with now, also when the thread leaves them to the agent). Its shape is the agent's own.",
+                "description": "What the agent of a thread reports about itself, as the Chat panel's Usage and report cards show: context (what fills its context window), usage (plan limits and the session's cost) status (account, limits and the thread's tokens; Codex) or session (the model and reasoning effort it runs with now, also when the thread leaves them to the agent). Its shape is the agent's own.",
                 "inputSchema": schema(json!({
                     "thread": chat_thread(),
                     "kind": { "type": "string", "enum": ["context", "usage", "status", "session"], "description": "Which report (default context).", "default": "context" },
                     "project": project(),
                 }), &[]),
                 "annotations": { "readOnlyHint": true, "openWorldHint": true },
+            }),
+            Tool::ResetChatAgentLimits => json!({
+                "name": name,
+                "title": "Reset a chat agent's plan limits early",
+                "description": "Use one of the early limit resets the user's account has with an agent, as Reset in the Chat panel's Usage does, so its plan's limits start again now. Only Codex offers them: get_chat_agent_info with kind usage lists them under rateLimits.rateLimitResetCredits. A used reset cannot be taken back and the account has few: call it only when the user asks for it. Returns outcome: reset, nothingToReset (none was used), noCredit or alreadyRedeemed.",
+                "inputSchema": schema(json!({
+                    "agent": { "type": "string", "description": "The agent (codex)." },
+                    "reset": { "type": "string", "description": "The id of the reset to use; the agent's service picks one by default." },
+                    "project": project(),
+                }), &["agent"]),
+                "annotations": { "destructiveHint": true, "openWorldHint": true },
             }),
             Tool::ListProjectForms => json!({
                 "name": name,

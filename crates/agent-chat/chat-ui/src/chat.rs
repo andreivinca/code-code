@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/workspace.rs (`render_thread`, `composer_for`, `submit`, `steer_or_approve`, `ask_forms_for`, `answer`, `round_button`, `composer_placeholder`, the composer's attachments, pastes, completion, model picker and context ring), and changed: one thread in its own window, without sidebar, panels, dictation, notes, the Prompt Library or the app's own commands, and its shortcuts in a key context of their own (`AgentChat`), and a header with an Artifacts menu of the thread's artifacts and subagents (`work.rs`), and a flat composer on desktop and a floating composer on phones, and the turn map's ticks within the conversation's height, and on a phone a composer row of only a round attach button, a pill of the model that opens its sheet, and send, which takes stop's place while the agent works once a message is typed, to queue it, and the thread switch in a desktop program's title bar instead of the header (`active.rs`), and where the thread works beside its title (`destination.rs`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/workspace.rs (`render_thread`, `composer_for`, `submit`, `steer_or_approve`, `ask_forms_for`, `answer`, `round_button`, `composer_placeholder`, the composer's attachments, pastes, completion, model picker), and changed: one thread in its own window, without sidebar, panels, dictation, notes, the Prompt Library or the app's own commands, and its shortcuts in a key context of their own (`AgentChat`), and a header with an Artifacts menu of the thread's artifacts and subagents (`work.rs`), and a flat composer on desktop and a floating composer on phones, and the turn map's ticks within the conversation's height, and on a phone a composer row of only a round attach button, a pill of the model that opens its sheet, and send, which takes stop's place while the agent works once a message is typed, to queue it, and the thread switch in a desktop program's title bar instead of the header (`active.rs`), and where the thread works beside its title (`destination.rs`).
 //! The chat window: the thread's timeline, the approvals and questions
 //! waiting for you, and the composer under them.
 
@@ -18,6 +18,8 @@ use crate::press::ClaimsPress as _;
 use crate::spinner::Spinner;
 use crate::store::{AppStore, ConnState, StoreEvent, ThreadState};
 use crate::theme::Palette;
+use crate::usage::UsagePanel;
+use agent_chat_model::stats::ThreadStats;
 use crate::workspace::{
     ApproveOnce, ApproveSession, DenyRequest, FindInThread, Interrupt, SteerMessage, harness_name,
     pretty_model,
@@ -52,7 +54,7 @@ type HeaderStart = Box<dyn Fn(&Palette, &mut gpui_kit::App) -> AnyElement + 'sta
 /// The key context the conversation's shortcuts are bound in.
 const CONTEXT: &str = "AgentChat";
 
-/// Preferred height of the phone's model list and settings below the fixed header.
+/// Preferred height of the phone's model list and settings, and of its usage, below the fixed header.
 const PICKER_BODY_HEIGHT: f32 = 524.;
 
 /// The room at the sides of the model's pill in a phone's composer.
@@ -105,6 +107,8 @@ pub struct ChatView {
     /// The model picker of each thread, with its subscription.
     model_pickers: HashMap<ThreadId, (Entity<crate::model_picker::ModelPicker>, Subscription)>,
     picker_open: bool,
+    /// What the thread shown has used, while it is open (`usage.rs`).
+    usage: Option<(Entity<UsagePanel>, Subscription)>,
     /// The menu of where the thread shown works, while it is open (`chat/destination.rs`).
     work_in: Option<(Entity<crate::work_in::WorkInPicker>, Subscription)>,
     /// The `/` or `@` completions showing over the composer.
@@ -245,6 +249,7 @@ impl ChatView {
             composing: Default::default(),
             model_pickers: HashMap::new(),
             picker_open: false,
+            usage: None,
             work_in: None,
             completion: None,
             completion_seq: 0,
@@ -852,216 +857,99 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// A small ring by the model chip, filled as far as the agent's context
-    /// is; it opens the thread's numbers (context, tokens used, cost) and
-    /// the compact-when-idle switch. Nothing until a turn has reported any.
-    fn context_button(
-        &self,
+    /// The ring by the model chip, colored as far as the agent's context is; it
+    /// opens the thread's usage (`usage.rs`), in a sheet on a phone.
+    fn usage_button(
+        &mut self,
         thread_id: &ThreadId,
         harness: &HarnessId,
         p: &Palette,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        use gpui_kit::component::Disableable as _;
-        use gpui_kit::component::button::{Button, ButtonVariants as _};
+    ) -> AnyElement {
         use gpui_kit::component::popover::Popover;
-        let store = self.store.clone();
-        let id = thread_id.clone();
-        let stats = thread_stats(&store, &id, cx)?;
-        let fraction = stats.fraction();
-        let tip = match (fraction, stats.context) {
-            (Some(f), _) => format!("Context {}% full", (f * 100.).round() as i64),
-            (None, Some(c)) => format!("Context {} tokens", short_tokens(c.tokens)),
-            (None, None) => format!("{} tokens used", short_tokens(stats.total())),
-        };
-        let trigger = Button::new("context-ring")
+        let (id, harness) = (thread_id.clone(), harness.clone());
+        let summary = crate::usage::context_summary(&self.store, thread_id, cx);
+        if p.phone {
+            let button = h_flex()
+                .id("usage")
+                .flex_none()
+                .size(p.composer_button)
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .aria_label(summary)
+                .child(crate::usage::context_ring(&self.store, thread_id, px(20.), p, cx))
+                .claims_press()
+                .on_click(cx.listener(move |this, _, window, cx| this.open_usage_sheet(&id, &harness, window, cx)))
+                .test_support();
+            return gpui_kit_material::components::Ripple::new("usage-ripple", button)
+                .round()
+                .ink(p.foreground.into())
+                .into_any_element();
+        }
+        let panel = self
+            .usage
+            .as_ref()
+            .map(|(panel, _)| panel.clone())
+            .filter(|panel| panel.read(cx).thread_id() == thread_id);
+        let trigger = Button::new("usage")
             .cursor_pointer()
             .custom(p.ghost)
             .xsmall()
             .compact()
-            .tooltip(tip)
-            .child(context_ring(
-                fraction.unwrap_or(0.),
-                context_color(fraction, p),
-                p.faint_foreground.opacity(0.45),
-            ));
-        let agent = harness_name(harness);
-        let compacts = crate::model_picker::can_compact(harness);
-        Some(
-            Popover::new("context-popover")
-                .anchor(gpui_kit::Anchor::BottomLeft)
-                .offset(px(8.))
-                .p_0()
-                .trigger(trigger)
-                .content(move |_, _, cx| {
-                    let p = Palette::of(cx);
-                    let stats = thread_stats(&store, &id, cx).unwrap_or_default();
-                    let fraction = stats.fraction();
-                    let color = context_color(fraction, &p);
-                    let numbers = match (stats.context, fraction) {
-                        (Some(c), Some(f)) => format!(
-                            "{}% · {} / {}",
-                            (f * 100.).round() as i64,
-                            short_tokens(c.tokens),
-                            short_tokens(c.window.unwrap_or_default())
-                        ),
-                        (Some(c), None) => format!("{} tokens", short_tokens(c.tokens)),
-                        (None, _) => "Not reported yet".into(),
-                    };
-                    let row = |label: &'static str, value: String, p: &Palette| {
-                        h_flex()
-                            .items_center()
-                            .text_xs()
-                            .child(div().flex_1().text_color(p.muted_foreground).child(label))
-                            .child(div().text_color(p.foreground).child(value))
-                    };
-                    let total = stats.total();
-                    let split = [
-                        (stats.input, "input"),
-                        (stats.cache_read, "cached"),
-                        (stats.cache_write, "cache write"),
-                        (stats.output, "output"),
-                    ]
-                    .iter()
-                    .filter(|(n, _)| *n > 0)
-                    .map(|(n, what)| format!("{} {what}", short_tokens(*n)))
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                    v_flex()
-                        .w(px(340.))
-                        .rounded(px(12.))
-                        .overflow_hidden()
-                        .child(
-                            v_flex()
-                                .gap_2()
-                                .px_3()
-                                .py_2p5()
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .text_sm()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .child("Context window"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(p.muted_foreground)
-                                                .child(numbers),
-                                        ),
-                                )
-                                .when_some(fraction, |d, f| {
-                                    d.child(
-                                        div().h(px(6.)).w_full().rounded_full().bg(p.muted).child(
-                                            div()
-                                                .h_full()
-                                                .rounded_full()
-                                                .w(gpui_kit::relative(f.clamp(0., 1.)))
-                                                .bg(color),
-                                        ),
-                                    )
-                                })
-                                .when(compacts, |d| {
-                                    let busy = store
-                                        .read(cx)
-                                        .threads
-                                        .get(&id)
-                                        .and_then(|t| t.read(cx).model.as_ref())
-                                        .is_some_and(|m| {
-                                            m.thread.status != loft_protocol::ThreadStatus::Idle
-                                        });
-                                    let (store, id) = (store.clone(), id.clone());
-                                    let popover = cx.entity().downgrade();
-                                    d.child(
-                                        h_flex()
-                                            .gap_3()
-                                            .items_center()
-                                            .child(
-                                                // Wraps, so the button
-                                                // beside it keeps its room.
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_xs()
-                                                    .text_color(p.muted_foreground)
-                                                    .child(format!(
-                                                        "{agent} also compacts by itself when the context fills up."
-                                                    )),
-                                            )
-                                            .child(
-                                                Button::new("context-compact-now")
-                                                    .flex_none()
-                                                    .cursor_pointer()
-                                                    .outline()
-                                                    .xsmall()
-                                                    .icon(IconName::FoldVertical)
-                                                    .label("Compact now")
-                                                    .disabled(busy)
-                                                    .tooltip(if busy {
-                                                        "Waits for the running turn to end"
-                                                    } else {
-                                                        "Summarize the conversation so far (/compact)"
-                                                    })
-                                                    .on_click(move |_, window, cx| {
-                                                        let id = id.clone();
-                                                        store.update(cx, |s, cx| {
-                                                            s.send_message(
-                                                                id,
-                                                                "/compact".into(),
-                                                                Vec::new(),
-                                                                cx,
-                                                            )
-                                                        });
-                                                        // Done here: close the popover.
-                                                        let _ = popover.update(cx, |s, cx| {
-                                                            s.dismiss(window, cx)
-                                                        });
-                                                    }),
-                                            ),
-                                    )
-                                }),
-                        )
-                        // What the thread has cost so far.
-                        .when(total > 0 || stats.cost.is_some(), |d| {
-                            d.child(
-                                v_flex()
-                                    .gap_1()
-                                    .px_3()
-                                    .py_2()
-                                    .border_t_1()
-                                    .border_color(p.border)
-                                    .when(total > 0, |d| {
-                                        d.child(row(
-                                            "Tokens used in this thread",
-                                            short_tokens(total),
-                                            &p,
-                                        ))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(p.faint_foreground)
-                                                .child(split),
-                                        )
-                                    })
-                                    .when_some(stats.cost, |d, cost| {
-                                        d.child(row(
-                                            if stats.estimated {
-                                                "Cost (API estimate)"
-                                            } else {
-                                                "Cost"
-                                            },
-                                            format_cost(cost),
-                                            &p,
-                                        ))
-                                    })
-                            )
-                        })
-                })
-                .into_any_element(),
-        )
+            .tooltip(summary)
+            .child(crate::usage::context_ring(&self.store, thread_id, px(14.), p, cx));
+        Popover::new("usage-popover")
+            .anchor(gpui_kit::Anchor::BottomLeft)
+            .offset(px(8.))
+            .p_0()
+            .open(panel.is_some())
+            .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
+                this.usage = open.then(|| this.usage_panel(&id, &harness, window, cx));
+                cx.notify();
+            }))
+            .trigger(trigger)
+            .content(move |_, _, _| div().children(panel.clone()))
+            .into_any_element()
+    }
+
+    /// What `thread_id` has used, asked for now, closed by what is done in it.
+    fn usage_panel(
+        &self,
+        thread_id: &ThreadId,
+        harness: &HarnessId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<UsagePanel>, Subscription) {
+        let (store, id, harness) = (self.store.clone(), thread_id.clone(), harness.clone());
+        let panel = cx.new(|cx| UsagePanel::new(store, id, harness, cx));
+        let closes = cx.subscribe_in(&panel, window, |this, _, _: &crate::usage::Close, window, cx| {
+            if crate::layout::Layout::of(cx).is_phone() {
+                code_code_touch_kit::close_bottom_sheet(window, cx);
+            }
+            this.usage = None;
+            cx.notify();
+        });
+        (panel, closes)
+    }
+
+    fn open_usage_sheet(
+        &mut self,
+        thread_id: &ThreadId,
+        harness: &HarnessId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (panel, closes) = self.usage_panel(thread_id, harness, window, cx);
+        self.usage = Some((panel.clone(), closes));
+        let view = cx.entity().downgrade();
+        code_code_touch_kit::bottom_sheet(window, cx, move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.usage = None;
+                cx.notify();
+            });
+        }, move |_, cx| (panel.read(cx).sheet_title(), px(PICKER_BODY_HEIGHT), panel.clone()));
+        cx.notify();
     }
 
     /// Chips for large pastes waiting in the composer.
@@ -2449,11 +2337,7 @@ impl ChatView {
                                                         window,
                                                         cx,
                                                     ))
-                                                    .children(if p.phone {
-                                                        None
-                                                    } else {
-                                                        self.context_button(&thread_id, &harness, p, cx)
-                                                    }),
+                                                    .child(self.usage_button(&thread_id, &harness, p, cx)),
                                             )
                                             .child(
                                                 h_flex()
@@ -2818,31 +2702,6 @@ fn placeholder_for(h: &HarnessId, phone: bool) -> String {
         harness_name(h)
     )
 }
-/// A thread's numbers over all its turns: how full the context is now,
-/// the tokens it has used, and what it has cost (when the agent says).
-#[derive(Default)]
-pub(crate) struct ThreadStats {
-    pub(crate) context: Option<loft_protocol::ContextUse>,
-    input: u64,
-    cache_read: u64,
-    cache_write: u64,
-    output: u64,
-    pub(crate) cost: Option<f64>,
-    /// Some of the cost is an estimate at API prices.
-    pub(crate) estimated: bool,
-}
-
-impl ThreadStats {
-    fn total(&self) -> u64 {
-        self.input + self.cache_read + self.cache_write + self.output
-    }
-
-    pub(crate) fn fraction(&self) -> Option<f32> {
-        let c = self.context?;
-        Some(c.tokens as f32 / c.window?.max(1) as f32)
-    }
-}
-
 pub(crate) fn thread_stats(
     store: &Entity<AppStore>,
     id: &ThreadId,
@@ -2852,54 +2711,20 @@ pub(crate) fn thread_stats(
     let catalog = store.read(cx).price_catalog.clone();
     let thread = store.read(cx).threads.get(id)?.read(cx);
     let model = thread.model.as_ref()?;
-    let turns = &model.turns;
-    let mut stats = ThreadStats {
-        context: turns
-            .iter()
-            .rev()
-            .filter(|t| {
-                t.harness.as_ref().unwrap_or(&model.thread.harness) == &model.thread.harness
-            })
-            .find_map(|t| t.context),
-        ..Default::default()
+    // The tokens at the model's API price, for a turn whose agent told no cost.
+    let estimate = |turn: &loft_protocol::Turn, u: &loft_protocol::Usage| {
+        let name = turn.model.as_deref().or(model.thread.model.as_deref())?;
+        let context = turn.context.map(|c| c.tokens);
+        let p = loft_config::pricing::price(name, context, prices, catalog.as_deref())?;
+        Some(
+            (u.input_tokens as f64 * p.input
+                + u.cache_read_tokens as f64 * p.cache_read
+                + u.cache_write_tokens as f64 * p.cache_write
+                + u.output_tokens as f64 * p.output)
+                / 1e6,
+        )
     };
-    // A window said once (Claude says it at a turn's end) still holds.
-    if let Some(c) = stats.context.as_mut()
-        && c.window.is_none()
-    {
-        c.window = turns
-            .iter()
-            .rev()
-            .filter(|t| {
-                t.harness.as_ref().unwrap_or(&model.thread.harness) == &model.thread.harness
-            })
-            .find_map(|t| t.context?.window);
-    }
-    for turn in turns {
-        let Some(u) = &turn.usage else { continue };
-        stats.input += u.input_tokens;
-        stats.cache_read += u.cache_read_tokens;
-        stats.cache_write += u.cache_write_tokens;
-        stats.output += u.output_tokens;
-        // The agent's own figure, else the tokens at the model's API price.
-        let estimate = || {
-            let name = turn.model.as_deref().or(model.thread.model.as_deref())?;
-            let context = turn.context.map(|c| c.tokens);
-            let p = loft_config::pricing::price(name, context, prices, catalog.as_deref())?;
-            stats.estimated = true;
-            Some(
-                (u.input_tokens as f64 * p.input
-                    + u.cache_read_tokens as f64 * p.cache_read
-                    + u.cache_write_tokens as f64 * p.cache_write
-                    + u.output_tokens as f64 * p.output)
-                    / 1e6,
-            )
-        };
-        if let Some(c) = u.cost_usd.or_else(estimate) {
-            *stats.cost.get_or_insert(0.) += c;
-        }
-    }
-    (stats.context.is_some() || stats.total() > 0 || stats.cost.is_some()).then_some(stats)
+    Some(ThreadStats::of(model, estimate)).filter(|stats| !stats.is_empty())
 }
 
 /// "$0.42", "$12.30", "<$0.01".
@@ -2911,16 +2736,6 @@ pub(crate) fn format_cost(usd: f64) -> String {
     }
 }
 
-/// The accent, amber past 75%, red past 90% (as when the agent is about
-/// to compact by itself).
-fn context_color(fraction: Option<f32>, p: &Palette) -> gpui_kit::Hsla {
-    match fraction {
-        Some(f) if f >= 0.9 => p.danger,
-        Some(f) if f >= 0.75 => p.warning,
-        _ => p.accent,
-    }
-}
-
 pub(crate) fn short_tokens(n: u64) -> String {
     match n {
         n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),
@@ -2928,42 +2743,6 @@ pub(crate) fn short_tokens(n: u64) -> String {
         n if n >= 1_000 => format!("{:.1}K", n as f64 / 1e3),
         n => n.to_string(),
     }
-}
-
-/// A 14 px ring: the track, and an arc clockwise from the top to `fraction`.
-fn context_ring(fraction: f32, color: gpui_kit::Hsla, track: gpui_kit::Hsla) -> AnyElement {
-    use gpui_kit::{PathBuilder, point};
-    let fraction = fraction.clamp(0., 1.);
-    gpui_kit::canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let center = bounds.center();
-            let r = (bounds.size.width.min(bounds.size.height) / 2.) - px(1.5);
-            let at = |turn: f32| {
-                let a = turn * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-                point(center.x + r * a.cos(), center.y + r * a.sin())
-            };
-            let arc = |from: f32, to: f32| {
-                let steps = ((to - from) * 64.).ceil().max(1.) as usize;
-                let mut b = PathBuilder::stroke(px(2.));
-                b.move_to(at(from));
-                for i in 1..=steps {
-                    b.line_to(at(from + (to - from) * i as f32 / steps as f32));
-                }
-                b.build().ok()
-            };
-            if let Some(path) = arc(0., 1.) {
-                window.paint_path(path, track);
-            }
-            if fraction > 0.
-                && let Some(path) = arc(0., fraction.max(0.02))
-            {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .size(px(14.))
-    .into_any_element()
 }
 
 /// Big enough to show as a chip rather than inline text.
