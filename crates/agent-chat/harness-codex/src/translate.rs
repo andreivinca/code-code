@@ -120,6 +120,9 @@ pub struct Translator {
     pub model: Option<String>,
     /// Reasoning effort, sent with every `turn/start`.
     pub effort: Option<String>,
+    /// The effort Codex runs with while none is sent: the one it said the thread has, then
+    /// the last one sent, which it keeps.
+    kept_effort: Option<String>,
     pub mode: Option<PermissionMode>,
     resume: Option<String>,
     thread_id: Option<String>,
@@ -595,6 +598,23 @@ impl Translator {
         (query, self.query_requests(query))
     }
 
+    /// Say what the session runs with, which takes no question to Codex.
+    pub fn query_session(&mut self) -> (u64, Vec<Out>) {
+        self.next_query += 1;
+        let result = Ok(json!({ "session": self.session() }));
+        (self.next_query, vec![Out::Reply { query: self.next_query, result }])
+    }
+
+    /// What the session runs with.
+    fn session(&self) -> Value {
+        json!({
+            "model": self.model,
+            "effort": self.effort.as_ref().or(self.kept_effort.as_ref()),
+            "cwd": self.cwd,
+            "threadId": self.thread_id,
+        })
+    }
+
     fn query_requests(&mut self, query: u64) -> Vec<Out> {
         QueryPart::ALL
             .iter()
@@ -620,12 +640,7 @@ impl Translator {
         );
         parts.insert(
             "session".into(),
-            json!({
-                "model": self.model,
-                "effort": self.effort,
-                "cwd": self.cwd,
-                "threadId": self.thread_id,
-            }),
+            self.session(),
         );
         vec![Out::Reply {
             query,
@@ -869,6 +884,7 @@ impl Translator {
         }
         if let Some(effort) = &self.effort {
             params["effort"] = json!(effort);
+            self.kept_effort = Some(effort.clone());
         }
         if let Some(mode) = self.mode {
             let (approval, sandbox) = turn_policy(mode);
@@ -1256,6 +1272,7 @@ impl Translator {
                     .unwrap_or_default()
                     .to_owned();
                 self.thread_id = Some(thread.clone());
+                self.kept_effort = result.get("reasoningEffort").and_then(Value::as_str).map(str::to_owned);
                 let mut out = vec![Out::Event(HarnessEvent::SessionReady {
                     models: vec![],
                     native_session_id: thread.clone(),
@@ -2540,6 +2557,24 @@ mod tests {
             panic!()
         };
         assert_eq!(turn["params"]["effort"], "high");
+    }
+
+    #[test]
+    fn the_session_says_the_effort_codex_picked_or_was_sent() {
+        let mut t = Translator::new("/tmp/probe".into(), None, None, None);
+        let said = |t: &mut Translator| match t.query_session().1.pop() {
+            Some(Out::Reply { result: Ok(info), .. }) => info["session"]["effort"].clone(),
+            _ => panic!("no reply"),
+        };
+        assert_eq!(said(&mut t), Value::Null);
+        t.initialize();
+        t.on_line(r#"{"id":1,"result":{}}"#);
+        t.on_line(r#"{"id":2,"result":{"thread":{"id":"T1"},"reasoningEffort":"medium"}}"#);
+        assert_eq!(said(&mut t), "medium");
+        t.effort = Some("high".into());
+        t.start_turn("x");
+        t.effort = None;
+        assert_eq!(said(&mut t), "high");
     }
 
     #[test]

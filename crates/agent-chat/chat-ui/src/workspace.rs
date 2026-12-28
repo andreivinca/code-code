@@ -4,7 +4,7 @@
 //! queued message being dragged.
 
 pub use agent_chat_model::names::{COPILOT, harness_name};
-pub(crate) use agent_chat_model::names::{mode_label, pretty_model};
+pub(crate) use agent_chat_model::names::{effort_label, mode_label, pretty_model};
 
 use crate::theme::Palette;
 use gpui_kit::{

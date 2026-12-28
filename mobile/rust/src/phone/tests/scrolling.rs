@@ -31,6 +31,30 @@ fn back_to_threads_keeps_the_list_position_and_ignores_chat_momentum(cx: &mut Te
     assert!(fixture.thread_list_top(cx) < scrolled, "a fresh swipe must work immediately");
 }
 
+/// Under an answer, what ran it is on one row and what it took on the next, neither wider
+/// than a phone.
+#[gpui_kit::test]
+fn the_footer_of_an_answer_fits_a_phone_in_two_rows(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let fixture = Fixture::for_navigation(cx);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: fixture.the_project_named(PROJECT) }, cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.tap("stop", cx);
+    let turn = fixture.runtime.block_on(watcher.until(|model| model.turns.last().is_some_and(|turn| turn.status.is_terminal()))).turns.last().unwrap().clone();
+    assert_eq!(turn.effort.as_deref(), Some("medium"), "the thread is on Auto, and the agent said what that is");
+    let (ended, took) = (SharedString::from(format!("turn-ended-{}", turn.id)), SharedString::from(format!("turn-took-{}", turn.id)));
+    fixture.wait(took.clone(), false, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let (ended, took) = (window.find(ended).bounds(), window.find(took).bounds());
+        assert!(took.top() >= ended.bottom(), "{took:?} is beside {ended:?}");
+        assert!(ended.right() <= px(360.) && took.right() <= px(360.));
+    }).unwrap();
+}
+
 /// A project's list adds its older threads as its end comes near, where the finger left it.
 #[gpui_kit::test]
 fn the_list_of_threads_shows_the_older_ones_as_it_scrolls(cx: &mut TestAppContext) {

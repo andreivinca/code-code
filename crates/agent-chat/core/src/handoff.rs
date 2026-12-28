@@ -681,6 +681,7 @@ mod tests {
             changes: None,
             context: None,
             model: Some("model-a".into()),
+            effort: None,
             permission_mode: None,
             harness: Some(harness),
             result: None,

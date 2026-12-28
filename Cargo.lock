@@ -5790,8 +5790,7 @@ dependencies = [
 
 [[package]]
 name = "loft-harness-claude"
-version = "0.0.11"
-source = "git+https://github.com/agentloft/agentloft?rev=2413b70#2413b703d42263d6563a2308e043969d425b5934"
+version = "0.0.37"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5802,7 +5801,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
- "workspace-hack",
 ]
 
 [[package]]

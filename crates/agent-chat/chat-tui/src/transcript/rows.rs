@@ -5,7 +5,7 @@ use std::ops::Range;
 use agent_chat_model::active::now_ms;
 use agent_chat_model::artifacts::published;
 use agent_chat_model::items::{compact_count, human_duration, in_background, relative_to, summarize, tool_label};
-use agent_chat_model::names::{harness_name, pretty_model};
+use agent_chat_model::names::{effort_label, harness_name, pretty_model};
 use code_code_tui_kit::markdown::{self, Line, width_of};
 use code_code_tui_kit::text;
 use code_code_tui_kit::theme::{self, rgb};
@@ -402,16 +402,20 @@ impl Look<'_> {
             TurnStatus::Interrupted => ("Stopped", theme::MUTED),
             _ => ("Done", theme::MUTED),
         };
-        let mut facts = String::new();
-        for fact in facts_of(turn) {
-            facts.push_str(" · ");
-            facts.push_str(&fact);
-        }
+        let after = |facts: Vec<String>| facts.into_iter().map(|fact| format!(" · {fact}")).collect::<String>();
+        let ran = Row::of(color, says).and(theme::FAINT, after(ran_with(turn)));
+        let took = after(took(turn));
         let mut rows = Vec::new();
         if let Some(error) = turn.error.as_ref().filter(|_| turn.status == TurnStatus::Failed) {
             rows.extend(text::wrap(error, self.columns).into_iter().map(|line| Row::of(theme::ERROR, line)));
         }
-        rows.push(Row::of(color, says).and(theme::FAINT, facts).fit(self.columns));
+        // What the turn took goes on a row of its own when one is too narrow for both.
+        if width_of(&ran.line) + text::width(&took) <= self.columns {
+            rows.push(ran.and(theme::FAINT, took));
+        } else {
+            rows.push(ran.fit(self.columns));
+            rows.push(Row::of(theme::FAINT, took.trim_start_matches(" · ")).fit(self.columns));
+        }
         let mut buttons = Row::default();
         let mut add = |label: &str, action: Action| buttons = std::mem::take(&mut buttons).button(label, theme::MUTED, action);
         let reply = self.reply_of(turn);
@@ -522,9 +526,15 @@ fn status_color(item: &Item) -> Color {
     }
 }
 
-/// What the footer of `turn` says after how it ended.
-fn facts_of(turn: &Turn) -> Vec<String> {
-    let mut facts: Vec<String> = turn.model.as_deref().map(pretty_model).into_iter().collect();
+/// What ran `turn`: the model and its effort.
+fn ran_with(turn: &Turn) -> Vec<String> {
+    let effort = turn.effort.as_deref().map(|effort| effort_label(effort).to_owned());
+    turn.model.as_deref().map(pretty_model).into_iter().chain(effort).collect()
+}
+
+/// What `turn` took: its time, tokens and cost.
+fn took(turn: &Turn) -> Vec<String> {
+    let mut facts = Vec::new();
     let Some(usage) = &turn.usage else {
         return facts;
     };

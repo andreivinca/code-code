@@ -979,10 +979,10 @@ impl Tool {
             Tool::GetChatAgentInfo => json!({
                 "name": name,
                 "title": "Get a chat agent's report",
-                "description": "What the agent of a thread reports about itself, as the Chat panel's context ring and usage card show: context (what fills its context window), usage (plan limits and the session's cost) or status (account, limits and the thread's tokens; Codex). Its shape is the agent's own.",
+                "description": "What the agent of a thread reports about itself, as the Chat panel's context ring and usage card show: context (what fills its context window), usage (plan limits and the session's cost) status (account, limits and the thread's tokens; Codex) or session (the model and reasoning effort it runs with now, also when the thread leaves them to the agent). Its shape is the agent's own.",
                 "inputSchema": schema(json!({
                     "thread": chat_thread(),
-                    "kind": { "type": "string", "enum": ["context", "usage", "status"], "description": "Which report (default context).", "default": "context" },
+                    "kind": { "type": "string", "enum": ["context", "usage", "status", "session"], "description": "Which report (default context).", "default": "context" },
                     "project": project(),
                 }), &[]),
                 "annotations": { "readOnlyHint": true, "openWorldHint": true },

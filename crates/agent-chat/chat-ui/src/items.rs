@@ -3503,6 +3503,7 @@ fn render_turn_footer(
         .or_else(|| {
             multi_harness.then(|| crate::workspace::harness_name(&turn_harness).to_owned())
         });
+    let effort = turn.effort.as_deref().map(|effort| crate::workspace::effort_label(effort).to_owned());
     let fork = idle.then(|| {
         let (store, thread_id, turn_id) = (store.clone(), model.thread.id.clone(), turn.id.clone());
         let current = turn_harness.clone();
@@ -3581,11 +3582,11 @@ fn render_turn_footer(
                 )
             })
     });
-    h_flex()
+    let ended = h_flex()
+        .id(SharedString::from(format!("turn-ended-{}", turn.id)))
+        .test_support()
         .gap_1p5()
         .items_center()
-        .text_xs()
-        .text_color(color)
         .child(Icon::new(icon).xsmall())
         .child(
             h_flex()
@@ -3602,7 +3603,7 @@ fn render_turn_footer(
                         })
                         .child(who)
                 })
-                .children(parts.into_iter().flat_map(|part| ["·".to_owned(), part])),
+                .children(effort.into_iter().flat_map(|effort| ["·".to_owned(), effort])),
         )
         .child(
             h_flex()
@@ -3614,7 +3615,23 @@ fn render_turn_footer(
                 .children(copy)
                 .children(fork)
                 .children(undo),
-        )
+        );
+    // What the turn took is on a row of its own, under the words above: one row of both is
+    // wider than a phone.
+    v_flex()
+        .text_xs()
+        .text_color(color)
+        .child(ended)
+        .when(!parts.is_empty(), |footer| {
+            footer.child(
+                h_flex()
+                    .id(SharedString::from(format!("turn-took-{}", turn.id)))
+                    .test_support()
+                    .gap_1p5()
+                    .child(div().flex_none().size_3())
+                    .child(div().min_w_0().truncate().child(parts.join(" · "))),
+            )
+        })
         .into_any_element()
 }
 

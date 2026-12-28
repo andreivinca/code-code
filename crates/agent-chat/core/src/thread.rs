@@ -118,6 +118,11 @@ pub(crate) enum ThreadCmd {
         effort: Option<String>,
         reply: Reply,
     },
+    /// The agent said which effort it runs the turn with.
+    TurnEffort {
+        turn_id: TurnId,
+        effort: Option<String>,
+    },
     SetHarness {
         harness: HarnessId,
         model: Option<String>,
@@ -556,6 +561,11 @@ impl ThreadActor {
                 let _ = reply.send(self.resume_at_reset(on));
             }
             ThreadCmd::LimitReset => self.on_limit_reset(),
+            ThreadCmd::TurnEffort { turn_id, effort } => {
+                if let Err(err) = self.set_turn_effort(&turn_id, effort) {
+                    tracing::error!(thread = %self.thread.id, %err, "failed to keep a turn's effort");
+                }
+            }
             ThreadCmd::Interrupt { reply } if self.pending_start.is_some() => {
                 // The prompt never reached the agent; just end the turn.
                 self.pending_start = None;
@@ -1352,6 +1362,7 @@ impl ThreadActor {
             changes: None,
             context: None,
             model: None,
+            effort: None,
             permission_mode: Some(self.thread.permission_mode),
             harness: Some(self.thread.harness.clone()),
             result: None,
@@ -2327,6 +2338,44 @@ impl ThreadActor {
         stored
     }
 
+    /// Ask the agent which effort it runs the running turn with; one that doesn't say
+    /// leaves the turn without.
+    fn ask_effort(&self) {
+        let (Some(session), Some(turn)) = (&self.session, &self.turn) else {
+            return;
+        };
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let _ = session.commands.send(SessionCommand::Query { kind: loft_protocol::AgentInfoKind::Session, reply });
+        let (tx, turn_id) = (self.self_tx.clone(), turn.id.clone());
+        tokio::spawn(async move {
+            let Ok(Ok(info)) = answer.await else {
+                return;
+            };
+            let effort = info.pointer("/session/effort").and_then(|effort| effort.as_str()).map(str::to_owned);
+            if let Some(tx) = tx.upgrade() {
+                let _ = tx.send(ThreadCmd::TurnEffort { turn_id, effort });
+            }
+        });
+    }
+
+    /// Keep `effort` as what the turn `id` ran with; it may have ended since it was asked.
+    fn set_turn_effort(&mut self, id: &TurnId, effort: Option<String>) -> CoreResult<()> {
+        let turn = match self.turn.as_mut().filter(|turn| turn.id == *id) {
+            Some(turn) => {
+                turn.effort = effort;
+                Some(turn.clone())
+            }
+            None => {
+                let turns = self.core.with_store(|s| s.turns(&self.thread.id))?;
+                turns.into_iter().find(|turn| turn.id == *id).map(|turn| Turn { effort, ..turn })
+            }
+        };
+        match turn {
+            Some(turn) if turn.effort.is_some() => self.core.commit(vec![Event::TurnUpdated { turn }]).map(|_| ()),
+            _ => Ok(()),
+        }
+    }
+
     async fn on_harness_event(&mut self, event: HarnessEvent) {
         // A harness may initiate a turn on its own, without a send command.
         if matches!(event, HarnessEvent::TurnStarted)
@@ -2448,6 +2497,7 @@ impl ThreadActor {
                     changes: None,
                     context: None,
                     model: None,
+                    effort: None,
                     permission_mode: Some(match self.thread.harness.as_str() {
                         HarnessId::CODEX => self.codex_mode,
                         _ => self.thread.permission_mode,
@@ -2465,9 +2515,11 @@ impl ThreadActor {
                 self.thread = thread;
                 self.turn = Some(turn);
                 self.turn_started = true;
+                self.ask_effort();
             }
             HarnessEvent::TurnStarted => {
                 self.turn_started = true;
+                self.ask_effort();
             }
             HarnessEvent::HandoffDelivered { injected } => {
                 if let Some((handoff_id, _)) = &self.active_handoff
@@ -3996,7 +4048,23 @@ mod permission_tests {
     }
 
     pub(super) async fn next(commands: &mut mpsc::UnboundedReceiver<SessionCommand>) -> SessionCommand {
-        tokio::time::timeout(Duration::from_secs(5), commands.recv()).await.unwrap().unwrap()
+        tokio::time::timeout(Duration::from_secs(5), told(commands)).await.unwrap().unwrap()
+    }
+
+    /// Whether the agent was told nothing for a moment.
+    pub(super) async fn left_alone(commands: &mut mpsc::UnboundedReceiver<SessionCommand>) -> bool {
+        tokio::time::timeout(Duration::from_millis(200), told(commands)).await.is_err()
+    }
+
+    /// What the agent is told next, besides the question every turn asks of its session,
+    /// which this one doesn't answer.
+    async fn told(commands: &mut mpsc::UnboundedReceiver<SessionCommand>) -> Option<SessionCommand> {
+        loop {
+            match commands.recv().await {
+                Some(SessionCommand::Query { kind: loft_protocol::AgentInfoKind::Session, .. }) => {}
+                command => return command,
+            }
+        }
     }
 
     #[tokio::test]
@@ -4030,7 +4098,7 @@ mod permission_tests {
         core.handle(Request::Enqueue { thread_id: id.clone(), text: "second".into(), attachments: vec![] })
             .await
             .unwrap();
-        assert!(session.commands.is_empty());
+        assert!(left_alone(&mut session.commands).await);
         session.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None });
         assert!(matches!(
             next(&mut session.commands).await,
@@ -4057,7 +4125,7 @@ mod permission_tests {
 
 #[cfg(test)]
 mod closing_tests {
-    use super::permission_tests::{Codex, next};
+    use super::permission_tests::{Codex, left_alone, next};
     use super::*;
     use loft_harness::{Harness as _, SessionEnds};
     use loft_protocol::{Request, ThreadActivity, ThreadId};
@@ -4123,9 +4191,41 @@ mod closing_tests {
         HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None }
     }
 
-    /// Whether the agent was told nothing for a moment.
-    async fn left_alone(session: &mut SessionEnds) -> bool {
-        tokio::time::timeout(Duration::from_millis(200), session.commands.recv()).await.is_err()
+    /// What the agent is asked of its session once a turn started.
+    async fn asked_of_session(session: &mut SessionEnds) -> tokio::sync::oneshot::Sender<Result<serde_json::Value, String>> {
+        let asked = tokio::time::timeout(Duration::from_secs(5), session.commands.recv()).await.unwrap();
+        let Some(SessionCommand::Query { kind: loft_protocol::AgentInfoKind::Session, reply }) = asked else {
+            panic!("the agent was not asked what it runs with");
+        };
+        reply
+    }
+
+    #[tokio::test]
+    async fn a_turn_keeps_the_effort_the_agent_says_even_once_it_ended() {
+        let mut played = Played::new().await;
+        let effort = |played: &Played, turn: usize| played.core.with_store(|store| store.turns(&played.id)).unwrap()[turn].effort.clone();
+        let says = |effort: &str| Ok(serde_json::json!({ "session": { "model": "m", "effort": effort } }));
+        let mut session = played.send("first").await;
+        asked_of_session(&mut session).await.send(says("medium")).unwrap();
+        while effort(&played, 0).is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        session.emit(completed());
+        played.until(|thread| thread.status == ThreadStatus::Idle).await;
+        assert_eq!((effort(&played, 0).as_deref(), played.thread().effort), (Some("medium"), None));
+
+        played.core.handle(Request::SendMessage { thread_id: played.id.clone(), text: "second".into(), attachments: vec![] }).await.unwrap();
+        while !matches!(next(&mut session.commands).await, SessionCommand::StartTurn(_)) {}
+        session.emit(HarnessEvent::TurnStarted);
+        let reply = asked_of_session(&mut session).await;
+        session.emit(completed());
+        played.until(|thread| thread.status == ThreadStatus::Idle).await;
+        assert_eq!(effort(&played, 1), None);
+        reply.send(says("high")).unwrap();
+        while effort(&played, 1).is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!((effort(&played, 0).as_deref(), effort(&played, 1).as_deref()), (Some("medium"), Some("high")));
     }
 
     #[tokio::test]
@@ -4146,11 +4246,11 @@ mod closing_tests {
         let mut played = Played::new().await;
         let mut session = played.send("first").await;
         played.set_active(ThreadActivity::Close, false).await;
-        assert!(left_alone(&mut session).await, "the turn goes on");
+        assert!(left_alone(&mut session.commands).await, "the turn goes on");
         session.emit(HarnessEvent::BackgroundTasks(vec!["a dev server".into()]));
         session.emit(completed());
         played.until(Thread::is_waiting).await;
-        assert!(left_alone(&mut session).await, "what the agent left running goes on");
+        assert!(left_alone(&mut session.commands).await, "what the agent left running goes on");
         session.emit(HarnessEvent::BackgroundTasks(Vec::new()));
         assert!(matches!(next(&mut session.commands).await, SessionCommand::Shutdown));
         drop(session);
@@ -4177,7 +4277,7 @@ mod closing_tests {
         played.set_active(ThreadActivity::Open, false).await;
         session.emit(completed());
         played.until(|thread| thread.status == ThreadStatus::Idle).await;
-        assert!(left_alone(&mut session).await);
+        assert!(left_alone(&mut session.commands).await);
     }
 
     #[tokio::test]
@@ -4189,11 +4289,11 @@ mod closing_tests {
         played.until(Thread::is_waiting).await;
         tokio::time::pause();
         tokio::time::advance(AGENT_IDLE * 2).await;
-        assert!(left_alone(&mut session).await);
+        assert!(left_alone(&mut session.commands).await);
         session.emit(HarnessEvent::BackgroundTasks(Vec::new()));
         played.until(|thread| thread.waiting_on.is_empty()).await;
         tokio::time::advance(AGENT_IDLE / 2).await;
-        assert!(left_alone(&mut session).await);
+        assert!(left_alone(&mut session.commands).await);
         tokio::time::advance(AGENT_IDLE).await;
         assert!(matches!(next(&mut session.commands).await, SessionCommand::Shutdown));
     }
@@ -4201,7 +4301,7 @@ mod closing_tests {
 
 #[cfg(test)]
 mod spawned_tests {
-    use super::permission_tests::{Codex, next};
+    use super::permission_tests::{Codex, left_alone, next};
     use super::*;
     use loft_harness::{Harness as _, SessionEnds};
     use loft_protocol::{Request, TaskOutcome};
@@ -4276,7 +4376,7 @@ mod spawned_tests {
 
         agents.core.handle(Request::Interrupt { thread_id: lead }).await.unwrap();
         assert!(matches!(next(&mut working.commands).await, SessionCommand::Interrupt));
-        assert!(tokio::time::timeout(Duration::from_millis(200), apart.commands.recv()).await.is_err());
+        assert!(left_alone(&mut apart.commands).await);
     }
 
     #[tokio::test]

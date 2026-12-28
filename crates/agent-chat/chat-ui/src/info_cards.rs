@@ -1199,7 +1199,7 @@ fn card_text(kind: AgentInfoKind, info: &Value) -> String {
                 out.push_str(&format!("Session cost: ${:.2}\n", num(s, "total_cost_usd")));
             }
         }
-        AgentInfoKind::Status => {
+        AgentInfoKind::Status | AgentInfoKind::Session => {
             let limits = info
                 .pointer("/rateLimits/rateLimits")
                 .unwrap_or(&Value::Null);
@@ -1251,7 +1251,7 @@ pub(crate) fn render(
     let (title, command, icon) = match kind {
         AgentInfoKind::Context => ("Context window", "/context", IconName::Gauge),
         AgentInfoKind::Usage => ("Usage", "/usage", IconName::ChartPie),
-        AgentInfoKind::Status => ("Status", "/status", IconName::ChartPie),
+        AgentInfoKind::Status | AgentInfoKind::Session => ("Status", "/status", IconName::ChartPie),
     };
     let (summary, body): (String, Vec<AnyElement>) = match &card.state {
         CardState::Loading => (
@@ -1279,7 +1279,7 @@ pub(crate) fn render(
         CardState::Ready(info) => match kind {
             AgentInfoKind::Context => context_body(info, card, thread, ix, p),
             AgentInfoKind::Usage => usage_body(info, card, thread, ix, p),
-            AgentInfoKind::Status => status_body(info, p),
+            AgentInfoKind::Status | AgentInfoKind::Session => status_body(info, p),
         },
     };
     let ready = match &card.state {

@@ -29,6 +29,21 @@ fn capitalize(word: &str) -> String {
     }
 }
 
+/// What the reasoning effort `effort` is called.
+pub fn effort_label(effort: &str) -> &str {
+    match effort {
+        "none" => "None",
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra high",
+        "max" => "Max",
+        "ultra" => "Ultra",
+        other => other,
+    }
+}
+
 pub fn pretty_model(id: &str) -> String {
     // Provider-qualified ids (ACP agents): `opencode/iceman-free` → `iceman-free`.
     if let Some((_, name)) = id.rsplit_once('/') {
@@ -72,7 +87,7 @@ pub fn mode_label(mode: Option<loft_protocol::PermissionMode>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::pretty_model;
+    use super::{effort_label, pretty_model};
 
     #[test]
     fn model_labels_accept_empty_and_unicode_names_from_agents() {
@@ -82,5 +97,11 @@ mod tests {
         assert_eq!(pretty_model("claude-sonnet-4-5-20250929"), "Sonnet 4.5");
         assert_eq!(pretty_model("gpt-5.1-codex"), "GPT-5.1 Codex");
         assert_eq!(pretty_model("provider/模型"), "模型");
+    }
+
+    #[test]
+    fn effort_labels() {
+        assert_eq!(effort_label("xhigh"), "Extra high");
+        assert_eq!(effort_label("turbo"), "turbo");
     }
 }

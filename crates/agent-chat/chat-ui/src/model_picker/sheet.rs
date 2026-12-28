@@ -1,10 +1,10 @@
 //! Material controls for the phone's agent and model sheet. The shared
 //! bottom sheet handles scrolling and dragging on every page.
 
-use super::{MODES, ModelPicker, PickerEvent, Snapshot, effort_index, effort_label, is_current, mode_icon};
+use super::{MODES, ModelPicker, PickerEvent, Snapshot, effort_index, is_current, mode_icon};
 use crate::chat::{format_cost, short_tokens, thread_stats};
 use crate::theme::Palette;
-use crate::workspace::{harness_name, mode_label};
+use crate::workspace::{effort_label, harness_name, mode_label};
 use code_code_touch_kit::{SheetHeader, sheet_body, sheet_detail, sheet_heading, sheet_list};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};

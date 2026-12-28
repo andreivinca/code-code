@@ -151,6 +151,11 @@ enum Stop {
     Closed,
 }
 
+/// Answer what the session runs with, as agents that say it do.
+fn say_session(reply: tokio::sync::oneshot::Sender<Result<Value, String>>) {
+    let _ = reply.send(Ok(json!({ "session": { "model": MODEL, "effort": "medium" } })));
+}
+
 /// One conversation with the agent.
 struct Session {
     ends: SessionEnds,
@@ -164,6 +169,7 @@ impl Session {
         let mut turn = 0;
         while let Some(command) = self.ends.commands.recv().await {
             match command {
+                SessionCommand::Query { reply, .. } => say_session(reply),
                 #[cfg(test)]
                 SessionCommand::StartTurn(input) if input.text == "Publish a test artifact" => {
                     let publish = tool("mcp__code-code__publish_artifact", ToolKind::Mcp, "Publish", json!({"title": "Session report"}));
@@ -224,6 +230,7 @@ impl Session {
                 }
                 SessionCommand::StartTurn(_) => {
                     turn += 1;
+                    self.ends.emit(HarnessEvent::TurnStarted);
                     match self.play(turn).await {
                         Ok(()) => {
                             self.finish(TurnStatus::Completed);
@@ -333,6 +340,7 @@ impl Session {
                 Some(SessionCommand::Shutdown) | None => {
                     return Err(Stop::Closed);
                 }
+                Some(SessionCommand::Query { reply, .. }) => say_session(reply),
                 Some(_) => {}
             }
         }
@@ -354,6 +362,7 @@ impl Session {
                     Some(SessionCommand::Shutdown) | None => {
                         return Err(Stop::Closed);
                     }
+                    Some(SessionCommand::Query { reply, .. }) => say_session(reply),
                     Some(_) => {}
                 },
             }
@@ -368,7 +377,7 @@ impl Session {
     /// The turn ends as `status`, with what it used.
     fn finish(&self, status: TurnStatus) {
         self.ends.emit(HarnessEvent::ContextUsed(ContextUse { tokens: 18_400, window: Some(200_000) }));
-        let usage = Usage { input_tokens: 12_800, output_tokens: 1_150, cache_read_tokens: 4_450, cache_write_tokens: 0, cost_usd: None, duration_ms: None };
+        let usage = Usage { input_tokens: 12_800, output_tokens: 1_150, cache_read_tokens: 4_450, cache_write_tokens: 0, cost_usd: Some(0.412), duration_ms: Some(187_400) };
         self.ends.emit(HarnessEvent::TurnCompleted { status, usage: Some(usage), error: None });
     }
 }

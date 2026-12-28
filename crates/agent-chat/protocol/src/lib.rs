@@ -2119,4 +2119,6 @@ pub enum AgentInfoKind {
     Usage,
     /// Account, limits and this thread's tokens (Codex's `/status`).
     Status,
+    /// What the session runs with now: `session`, with its `model` and `effort`.
+    Session,
 }

@@ -83,3 +83,11 @@ Codex can also retain a previous reviewer across process restarts. On resume
 or fork in Default, read the configured reviewer for the working directory
 and fall back to manual review if unavailable. When updating Agentloft,
 check whether its adapter handles these transitions before dropping the copy.
+
+## D-11: each turn keeps the effort its agent says (2026-12-28)
+
+**Decision.** When a turn starts, the host asks its agent what the session runs with (`AgentInfoKind::Session`) and keeps the effort in the turn, for the footer under the answer. Each agent is asked in its own protocol: Claude Code with the control request `get_settings`, of which only the applied model and effort leave the harness, the rest being the user's settings; Codex says it when the thread starts, and keeps what `turn/start` sent since; ACP agents have it as their `thought_level` option. An agent that doesn't say leaves the turn without one. For this `crates/agent-chat/harness-claude` copies `loft-harness-claude` at `2413b70` and changes `translate.rs`.
+
+**Why.** With the effort on Auto the thread names none, so the footer could only say "Auto", which is not what ran. Reading it from Claude's session files would depend on a format nobody promises, and `HarnessEvent` has no place for it.
+
+**Cost.** An update of Agentloft needs a diff of the copied `translate.rs` against upstream. D-04 no longer holds for `loft-harness-claude`. The effort is the one at the start of the turn: a change while it runs shows on the next.

@@ -200,8 +200,11 @@ async fn run(
                     }
                     Some(SessionCommand::Interrupt) => t.interrupt(),
                     Some(SessionCommand::StopSubagent(_)) => vec![],
-                    Some(SessionCommand::Query { reply, .. }) => {
-                        let (query, outs) = t.query();
+                    Some(SessionCommand::Query { kind, reply }) => {
+                        let (query, outs) = match kind {
+                            loft_protocol::AgentInfoKind::Session => t.query_session(),
+                            _ => t.query(),
+                        };
                         waiting.insert(query, reply);
                         outs
                     }

@@ -589,7 +589,7 @@ impl ModelPicker {
         for level in 0..=total {
             let label = match level {
                 0 => "Auto",
-                _ => effort_label(&model.efforts[level - 1]),
+                _ => crate::workspace::effort_label(&model.efforts[level - 1]),
             };
             let is_default = level > 0 && default_level == Some(level);
             let active = level == selected;
@@ -885,20 +885,6 @@ fn effort_index(model: &ModelInfo, snap: &Snapshot) -> usize {
         .map_or(0, |i| i + 1)
 }
 
-pub fn effort_label(effort: &str) -> &str {
-    match effort {
-        "none" => "None",
-        "minimal" => "Minimal",
-        "low" => "Low",
-        "medium" => "Medium",
-        "high" => "High",
-        "xhigh" => "Extra high",
-        "max" => "Max",
-        "ultra" => "Ultra",
-        other => other,
-    }
-}
-
 /// Rising bars, `level` of `total` lit. Auto (0) lights none but tints
 /// the model's default level, when it has one.
 pub fn meter(level: usize, total: usize, default: Option<usize>, p: &Palette) -> AnyElement {
@@ -997,11 +983,5 @@ mod tests {
         assert_eq!(composer_permissions(&codex, full, Some(&turn)), (full, None));
         assert_eq!(composer_permissions(&codex, None, Some(&turn)), (full, Some("Full access now · Default permissions next turn".into())));
         assert_eq!(composer_permissions(&HarnessId::claude(), None, Some(&turn)), (None, None));
-    }
-
-    #[test]
-    fn effort_labels() {
-        assert_eq!(effort_label("xhigh"), "Extra high");
-        assert_eq!(effort_label("turbo"), "turbo");
     }
 }

@@ -969,6 +969,10 @@ pub struct Turn {
     /// don't have it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The reasoning effort the turn ran with, as the agent said it, also when the thread
+    /// leaves it to the agent (`None` when it didn't say, and for older turns).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// The harness that ran the turn (older turns don't have it; fall back
     /// to the thread's harness).
     #[serde(default, skip_serializing_if = "Option::is_none")]

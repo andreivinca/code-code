@@ -911,6 +911,9 @@ async fn run(
                         } else if kind == loft_protocol::AgentInfoKind::Context && t.is_kiro {
                             context_waiters.push(reply);
                             t.query_context()
+                        } else if kind == loft_protocol::AgentInfoKind::Session {
+                            let _ = reply.send(Ok(t.session()));
+                            vec![]
                         } else {
                             vec![]
                         }

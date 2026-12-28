@@ -2038,7 +2038,7 @@ impl ChatView {
             .thread
             .effort
             .as_deref()
-            .map(|e| crate::model_picker::effort_label(e).to_owned());
+            .map(|e| crate::workspace::effort_label(e).to_owned());
         let (current_mode, permission_note) = crate::model_picker::composer_permissions(
             &model.thread.harness,
             model.thread.permission_mode,

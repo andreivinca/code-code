@@ -377,6 +377,8 @@ fn turn_stats(t: &Turn, now: i64) -> serde_json::Value {
     serde_json::json!({
         "turn_id": t.id,
         "status": t.status,
+        "model": t.model,
+        "effort": t.effort,
         "error": t.error,
         "started_at": utc(t.started_at_ms),
         "ended_at": t.ended_at_ms.map(utc),

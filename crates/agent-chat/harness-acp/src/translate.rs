@@ -862,6 +862,12 @@ impl Translator {
         })]
     }
 
+    /// What the session runs with, as the agent's own settings say.
+    pub fn session(&self) -> Value {
+        let current = |setting: &Option<Setting>| setting.as_ref().map(|setting| setting.current().to_owned());
+        json!({ "session": { "model": current(&self.model_setting), "effort": current(&self.effort_setting) } })
+    }
+
     /// Ask the agent for `self.effort` (or, asked explicitly for none, its
     /// `default`), if the current model offers it.
     fn apply_effort(&mut self, explicit: bool) -> Vec<Out> {
