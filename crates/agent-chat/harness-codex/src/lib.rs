@@ -589,17 +589,37 @@ mod tests {
         assert!(args.contains(&"mcp_servers.agentloft.tool_timeout_sec=3600".to_owned()));
     }
 
+    /// Write the program `script` to `path`, for the test to run. A program of its own
+    /// writes it: were the file open here, a process that another test starts just then
+    /// would hold it open too, and Linux runs no file that is open for writing.
+    #[cfg(unix)]
+    fn write_program(path: &std::path::Path, script: impl AsRef<[u8]>) {
+        use std::io::Write as _;
+        let mut writer = std::process::Command::new("sh")
+            .args(["-c", r#"cat > "$0" && chmod 755 "$0""#])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        writer
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_ref())
+            .unwrap();
+        assert!(writer.wait().unwrap().success());
+    }
+
     #[cfg(unix)]
     #[test]
     fn plan_limits_reads_account_and_rate_limits() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = loft_config::private_temp_dir(&format!(
             "agentloft-codex-limits-{}",
             std::process::id()
         ))
         .unwrap();
         let fake = dir.join("codex");
-        std::fs::write(
+        write_program(
             &fake,
             r#"#!/bin/sh
 [ "$1" = app-server ] || exit 1
@@ -611,9 +631,7 @@ echo '{"id":2,"result":{"account":{"planType":"plus"}}}'
 read -r req3
 echo '{"id":3,"result":{"rateLimits":{"primary":{"usedPercent":35,"windowDurationMins":300}}}}'
 "#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let env: HashMap<String, String> = [("PATH".into(), "/usr/bin:/bin".into())].into();
         let info = CodexHarness
             .plan_limits(&env, Some(fake))
@@ -630,7 +648,6 @@ echo '{"id":3,"result":{"rateLimits":{"primary":{"usedPercent":35,"windowDuratio
     #[cfg(unix)]
     #[test]
     fn an_early_reset_is_used_once_per_key() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = loft_config::private_temp_dir(&format!("agentloft-codex-reset-{}", std::process::id())).unwrap();
         let (fake, asked) = (dir.join("codex"), dir.join("asked"));
         let script = format!(
@@ -647,8 +664,7 @@ esac
 "#,
             asked.display()
         );
-        std::fs::write(&fake, script).unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&fake, script);
         let env: HashMap<String, String> = [("PATH".into(), "/usr/bin:/bin".into())].into();
         let outcome = reset_limits(&env, Some(fake.clone()), Some("c1"), "attempt").unwrap();
         assert_eq!(outcome, loft_protocol::LimitReset::NothingToReset);
