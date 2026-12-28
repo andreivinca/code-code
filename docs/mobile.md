@@ -154,8 +154,8 @@ thread on screen stays as it was opened. The current
 thread comes first. The header shows up to six dots and counts the rest
 as +N. While the conversation's machine is being reached, directly or through another one,
 the button stays, with a spinner in place of that machine's dots, and the drawer starts with a loading row
-for each machine being reached. The button of Projects does so for all the machines, except
-one that was not reached when tried again. Tap the dots to open the drawer. In the flat list the first rows
+for each machine being reached, except one that was not reached when tried again. The button of
+Projects does so for the same machines. Tap the dots to open the drawer. In the flat list the first rows
 match the dots from left to right, followed by the threads counted in +N. A thread an agent
 started is on a branch under the thread that started it instead, as a project is under its machine; so it is
 on the list of threads of its project. It stands alone when that thread is not in the same list.

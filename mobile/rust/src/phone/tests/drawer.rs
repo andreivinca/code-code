@@ -811,6 +811,26 @@ fn the_dots_button_and_the_drawer_load_while_the_machine_is_reached_again(cx: &m
     assert!(fixture.drawer_open(cx));
 }
 
+/// The drawer stops saying that it connects to a machine that stays off, and says so no more
+/// while it is tried again now and then.
+#[gpui_kit::test]
+fn the_drawer_loads_until_the_machine_stays_away(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let loading = ElementId::from(("drawer-loading", 0usize));
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait("thread-drawer-panel", false, cx);
+    fixture.machine.set_off(true);
+    fixture.wait(loading.clone(), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    fixture.wait(loading.clone(), true, cx);
+    for _ in 0..10 {
+        cx.executor().advance_clock(Duration::from_secs(4));
+        cx.run_until_parked();
+        assert!(!fixture.shows(&loading, cx), "it connects again to a machine that stays off");
+    }
+    assert!(fixture.drawer_open(cx));
+}
+
 /// The phone lists no machine behind one it lost, while the chat there is still being reached.
 #[gpui_kit::test]
 fn the_dots_button_loads_while_the_machine_its_chat_is_reached_through_is_lost(cx: &mut TestAppContext) {

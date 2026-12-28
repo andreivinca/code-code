@@ -181,10 +181,10 @@ impl Phone {
             let loading = self.agents.read(cx).loading(cx).any(|loading| loading.id() == machine);
             chat.update(cx, |chat, cx| chat.set_drawer_dots(dots, loading, cx));
         }
+        let loading: Vec<_> = self.agents.read(cx).loading(cx).filter(|machine| !machine.stays_away()).map(|machine| SharedString::from(machine.name())).collect();
         if let Some(home) = &home {
             let dots = active.iter().map(|row| row.thread.state).collect();
-            let loading = self.agents.read(cx).loading(cx).any(|machine| !machine.stays_away());
-            home.update(cx, |home, cx| home.set_thread_dots(dots, loading, cx));
+            home.update(cx, |home, cx| home.set_thread_dots(dots, !loading.is_empty(), cx));
         }
         if !listed {
             return;
@@ -195,7 +195,7 @@ impl Phone {
         self.watch_git(&active, cx);
         self.drawer.active = sections(active, self.drawer.grouping);
         self.drawer.closed = closed;
-        self.drawer.loading = self.agents.read(cx).loading(cx).map(|machine| SharedString::from(machine.name())).collect();
+        self.drawer.loading = loading;
         cx.notify();
     }
 
