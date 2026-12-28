@@ -17,7 +17,7 @@ pub enum PopupOf {
     Worktrees,
     /// The branches it may work on.
     Branches,
-    /// What the thread published and changed, and its subagents.
+    /// What the thread published and changed, its subagents and the threads it started.
     Artifacts,
     /// The agent of a thread that goes on from this one, as of the end of a turn.
     Fork(Option<TurnId>),
@@ -53,6 +53,10 @@ pub enum Action {
     /// List more of the closed threads.
     LoadMore,
     SelectThread(ThreadId),
+    /// Show the thread in the chat of its project.
+    OpenThread(ThreadId),
+    /// Make the closed thread shown active again.
+    Reopen,
     CloseThread(ThreadId),
     CloseIdle,
     NewThread,

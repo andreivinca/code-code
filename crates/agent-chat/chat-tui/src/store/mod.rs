@@ -18,6 +18,7 @@ use agent_chat_model::active::{ActiveThread, ShownBefore, dots_of, history_of};
 use agent_chat_model::closing::{Closed, Closes};
 use agent_chat_model::limits::PlanLimits;
 use agent_chat_model::scope::{ChatScope, CreationState, NewThreadRequest, PendingCreation};
+use agent_chat_model::threads::started_by;
 use agent_chat_model::{active, choice, turns};
 use loft_client::model::{ThreadModel, WorkspaceModel};
 use loft_client::{Client, ClientEvent};
@@ -79,6 +80,9 @@ pub enum StoreEvent {
     SwitchBranch { thread: ThreadId, revision: u64, branch: String },
     /// Open the artifact with this title, which the thread published.
     OpenArtifact { thread: ThreadId, title: String },
+    /// Show the thread, of the project at `project_path` on the chat's machine, in that
+    /// project's chat.
+    OpenThread { thread: ThreadId, project_path: String },
     /// Tell the user.
     Notify { message: String, error: bool },
     /// A message could not be sent: it waits in [`Store::take_unsent`].
@@ -505,6 +509,10 @@ impl Store {
         }
         match &event.event {
             Event::ThreadUpdated { thread } | Event::ThreadCreated { thread } => {
+                // The conversation of the one that started it shows how it stands.
+                if let Some(conversation) = started_by(thread).and_then(|parent| self.conversations.get_mut(parent)) {
+                    conversation.revision += 1;
+                }
                 let moved = before.as_ref().is_none_or(|before| before.revision != thread.workspace_revision || before.workspace != thread.workspace);
                 if moved && self.requested_thread() == Some(&thread.id) {
                     self.refresh_selection();
@@ -519,6 +527,7 @@ impl Store {
     }
 
     fn on_thread_updated(&mut self, thread: &Thread, before: Option<Before>) {
+        let was_active = self.is_active(&thread.id);
         let status = before.as_ref().map(|before| before.status);
         let activity = before.as_ref().and_then(|before| before.active_at_ms) != thread.active_at_ms;
         let closed = thread.active_at_ms == Some(0) && self.closes.told(&thread.id) != Closed::Reopened;
@@ -531,6 +540,10 @@ impl Store {
         if activity || (thread.active_at_ms.is_none() && status != Some(thread.status)) {
             self.follow_host_threads();
         }
+        // Another client opened it again, or its agent works: its workspace can show.
+        if !was_active && self.is_active(&thread.id) && self.requested_thread() == Some(&thread.id) {
+            self.refresh_selection();
+        }
     }
 
     /// The host's threads came: those it no longer has go, and the open ones are followed.
@@ -542,9 +555,11 @@ impl Store {
         }
         self.knows_threads = true;
         self.resume_creation();
+        // One closed already when it was shown stays, to be read.
+        let was_active = self.selected.as_ref().is_some_and(|id| self.is_active(id));
         self.follow_host_threads();
         let closed = |id: &ThreadId| self.workspace.thread(id).is_some_and(|thread| thread.active_at_ms == Some(0));
-        if self.selected.as_ref().is_some_and(closed) {
+        if was_active && self.selected.as_ref().is_some_and(closed) {
             self.follow_close();
         }
         self.keep_selection_listed();
@@ -578,6 +593,24 @@ impl Store {
     pub fn lists(&self, thread: &Thread) -> bool {
         let in_folder = self.folder.as_ref() == Some(&thread.project_id);
         (in_folder || (self.kept.elsewhere)().contains(&thread.id.0)) && self.scope.holds(thread)
+    }
+
+    /// Whether [`Self::open_thread`] shows `thread`: one this chat lists, or one of a project.
+    pub fn opens_thread(&self, thread: &Thread) -> bool {
+        self.lists(thread) || thread.ide_binding.is_some()
+    }
+
+    /// Show the thread `id`: here when this chat lists it, else in its own project's chat.
+    pub fn open_thread(&mut self, id: ThreadId) {
+        let Some(thread) = self.workspace.thread(&id) else {
+            return;
+        };
+        if self.lists(thread) {
+            self.select_thread(id);
+        } else if let Some(binding) = &thread.ide_binding {
+            let project_path = binding.project_path.clone();
+            self.ask(StoreEvent::OpenThread { thread: id, project_path });
+        }
     }
 
     pub fn listed_threads(&self) -> impl Iterator<Item = &Thread> {

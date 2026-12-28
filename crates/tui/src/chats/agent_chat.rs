@@ -118,10 +118,12 @@ impl AgentChat {
     }
 }
 
-/// Where the thread `id` of the chat of `store` works.
+/// Where the thread `id` of the chat of `store` works; a closed one has no workspace of its
+/// own loaded, and shows with the project's original.
 pub fn shown_thread(store: &Store, id: &ThreadId) -> ShownThread {
     match store.selection_loading(id) {
         true => ShownThread::Loading,
+        false if store.is_closed(id) => ShownThread::Original,
         false => ShownThread::of(store.listed_threads().find(|thread| thread.id == *id)),
     }
 }

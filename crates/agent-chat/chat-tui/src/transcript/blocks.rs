@@ -3,8 +3,9 @@
 
 use agent_chat_model::artifacts::published;
 use agent_chat_model::items::is_noise;
+use agent_chat_model::spawned::starts_thread;
 use loft_client::model::ThreadModel;
-use loft_protocol::{Item, ItemBody, ToolKind};
+use loft_protocol::{Item, ItemBody, ItemStatus, ToolKind};
 
 /// The tools whose calls are what the agent asked, rather than a step of its work.
 pub const QUESTION_TOOL: &str = "AskUserQuestion";
@@ -56,11 +57,17 @@ pub fn is_subagent(item: &Item) -> bool {
     matches!(&item.body, ItemBody::ToolCall { tool_kind: ToolKind::Subagent, .. })
 }
 
+/// Whether the item is the agent starting another thread.
+pub fn is_started_thread(item: &Item) -> bool {
+    let went_well = !matches!(item.status, ItemStatus::Failed | ItemStatus::Declined);
+    matches!(&item.body, ItemBody::ToolCall { tool, title, input, is_error: false, .. } if went_well && starts_thread(tool, title, input))
+}
+
 /// Whether the item is a step that folds with those beside it.
 fn is_step(item: &Item) -> bool {
     match &item.body {
         ItemBody::Reasoning { .. } => true,
-        ItemBody::ToolCall { .. } => !is_subagent(item) && !is_record(item) && published(item).is_none(),
+        ItemBody::ToolCall { .. } => !is_subagent(item) && !is_started_thread(item) && !is_record(item) && published(item).is_none(),
         _ => false,
     }
 }

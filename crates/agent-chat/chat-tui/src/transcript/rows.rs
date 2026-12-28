@@ -6,16 +6,18 @@ use agent_chat_model::active::now_ms;
 use agent_chat_model::artifacts::published;
 use agent_chat_model::items::{compact_count, human_duration, in_background, relative_to, summarize, tool_label};
 use agent_chat_model::names::{effort_label, harness_name, pretty_model};
+use agent_chat_model::spawned::spawned_thread_id;
+use agent_chat_model::threads::row_title;
 use code_code_tui_kit::markdown::{self, Line, width_of};
 use code_code_tui_kit::text;
 use code_code_tui_kit::theme::{self, rgb};
 use loft_client::model::ThreadModel;
-use loft_protocol::{AttachmentRef, Item, ItemBody, ItemStatus, NoticeLevel, QueuedMessage, ToolKind, Turn, TurnStatus, split_cut_output};
+use loft_protocol::{AttachmentRef, Item, ItemBody, ItemStatus, NoticeLevel, QueuedMessage, Thread, ThreadStatus, ToolKind, Turn, TurnStatus, split_cut_output};
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::Value;
 
 use super::MARGIN;
-use super::blocks::{Block, PLAN_TOOL, QUESTION_TOOL, What, is_said, is_subagent};
+use super::blocks::{Block, PLAN_TOOL, QUESTION_TOOL, What, is_said, is_started_thread, is_subagent};
 use crate::action::{Action, PopupOf};
 
 const TEXT: Color = rgb(0xe4e4e4);
@@ -108,6 +110,8 @@ impl Row {
 /// What the rows are made of besides the conversation.
 pub struct Look<'a> {
     pub model: &'a ThreadModel,
+    /// The threads of the chat's host.
+    pub threads: &'a [Thread],
     /// How many columns there are.
     pub columns: usize,
     /// Whether the part with a key is unfolded, given whether it is until the user folds it.
@@ -142,6 +146,7 @@ impl Look<'_> {
                 QUESTION_TOOL => self.question(item, input, output.as_deref()),
                 PLAN_TOOL => self.plan(input),
                 _ if is_subagent(item) => self.subagent(item),
+                _ if is_started_thread(item) => self.started_thread(item, input, output.as_deref()),
                 _ => self.step(item),
             },
             ItemBody::Notice { level, text } => {
@@ -289,6 +294,29 @@ impl Look<'_> {
             head = head.button("Stop", theme::ERROR, Action::StopAgent(item.id.clone()));
         }
         vec![head.does(toggle.clone()), Row::of(STEP, format!("  {says}")).fit(self.columns).does(toggle), Row::default()]
+    }
+
+    /// A thread the agent started: how it stands and what runs it. Choosing it shows it.
+    fn started_thread(&self, item: &Item, input: &Value, output: Option<&str>) -> Vec<Row> {
+        let name = Style::new().fg(TEXT).add_modifier(Modifier::BOLD);
+        let started = output.and_then(spawned_thread_id).and_then(|id| self.threads.iter().find(|thread| thread.id == id));
+        let Some(thread) = started else {
+            let asked = |key: &str| input.get(key).and_then(Value::as_str).filter(|says| !says.is_empty());
+            let title = asked("title").or(asked("prompt")).or(asked("text")).map_or_else(|| "New agent".into(), first_line);
+            let says = match (item.status, asked("machine")) {
+                (ItemStatus::InProgress, _) => "Starting…".into(),
+                (_, Some(machine)) => format!("On {machine}"),
+                (_, None) => "No longer listed here".into(),
+            };
+            return vec![Row::of(status_color(item), "◈ ").and(name, title).fit(self.columns), Row::of(STEP, format!("  {says}")).fit(self.columns), Row::default()];
+        };
+        let (says, color) = standing(thread);
+        let model = thread.model.as_deref().map(pretty_model);
+        let effort = thread.effort.as_deref().map(|effort| effort_label(effort).to_owned());
+        let facts: Vec<String> = [says.to_string(), harness_name(&thread.harness).to_string()].into_iter().chain(model).chain(effort).collect();
+        let open = Action::OpenThread(thread.id.clone());
+        let head = Row::of(color, "◈ ").and(name, text::fit(row_title(thread), self.columns.saturating_sub(12))).and(theme::MUTED, "  thread ↗");
+        vec![head.does(open.clone()), Row::of(STEP, format!("  {}", facts.join(" · "))).fit(self.columns).does(open), Row::default()]
     }
 
     fn step(&self, item: &Item) -> Vec<Row> {
@@ -532,6 +560,17 @@ fn status_color(item: &Item) -> Color {
         ItemStatus::Declined => theme::WARNING,
         ItemStatus::InProgress => theme::ACCENT,
         ItemStatus::Completed => theme::MUTED,
+    }
+}
+
+/// What is said of how `thread`, which an agent started, stands, and its color.
+fn standing(thread: &Thread) -> (&'static str, Color) {
+    match thread.status {
+        _ if thread.is_waiting() => ("Waiting on background work", theme::ACCENT),
+        ThreadStatus::Running => ("Working", theme::ACCENT),
+        ThreadStatus::WaitingApproval => ("Needs you", theme::WARNING),
+        ThreadStatus::Error => ("Failed", theme::ERROR),
+        _ => ("Done", theme::RUNNING),
     }
 }
 

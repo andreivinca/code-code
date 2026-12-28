@@ -4,7 +4,7 @@ use agent_chat_model::active::{DotState, is_working};
 use agent_chat_model::artifacts::{Published, ReplyImage};
 use agent_chat_model::choice::Pick;
 use agent_chat_model::names::{harness_name, mode_label};
-use agent_chat_model::threads::{in_history, row_title};
+use agent_chat_model::threads::{in_history, row_title, started_by};
 use code_code_tui_kit::{ChoiceList, theme};
 use loft_client::model::ThreadModel;
 use loft_protocol::{Item, ItemStatus, PermissionMode, Thread, ThreadStatus, ThreadWorkspace};
@@ -14,6 +14,7 @@ use ratatui::style::{Color, Modifier, Style};
 
 use crate::Painter;
 use crate::action::{Action, PopupOf};
+use crate::branches;
 use crate::place;
 use crate::store::Store;
 use crate::transcript::{agent_title, time_of_agent};
@@ -124,17 +125,18 @@ impl Popup {
             _ => harness_name(&thread.harness).to_string(),
         };
         let row = |thread: &Thread| Choice::new(row_title(thread), Action::SelectThread(thread.id.clone())).detail(detail(thread));
-        let open = active.iter().map(|(entry, thread)| {
+        let has_idle = active.iter().any(|(_, thread)| store.selected() != Some(&thread.id) && !is_working(thread.status));
+        let is_active = |thread: &Thread| active.iter().any(|(entry, _)| entry.id == thread.id);
+        let mut closed: Vec<&Thread> = store.listed_threads().filter(|thread| in_history(thread) && !is_active(thread)).collect();
+        closed.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at_ms));
+        let open = branches::listed(active, self.list.is_searching(), |(_, thread)| (&thread.id, started_by(thread))).into_iter().map(|(branch, (entry, thread))| {
             let shown = store.selected() == Some(&thread.id);
-            row(thread).under("Active threads").marked(dot(thread.status, entry.unread && !shown)).deletes(Action::CloseThread(thread.id.clone()))
+            row(thread).under("Active threads").branched(branch).marked(dot(thread.status, entry.unread && !shown)).deletes(Action::CloseThread(thread.id.clone()))
         });
         let mut choices = self.list.found(open.collect());
-        let has_idle = active.iter().any(|(_, thread)| store.selected() != Some(&thread.id) && !is_working(thread.status));
         if has_idle && !self.list.is_searching() {
             choices.push(Choice::new("Close idle", Action::CloseIdle).under("Active threads").marked(("×", theme::MUTED)));
         }
-        let mut closed: Vec<&Thread> = store.listed_threads().filter(|thread| in_history(thread) && !active.iter().any(|(entry, _)| entry.id == thread.id)).collect();
-        closed.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at_ms));
         choices.extend(self.list.first_found(closed.into_iter().map(|thread| row(thread).under("Closed threads")).collect(), Action::LoadMore));
         if choices.is_empty() {
             choices.push(Choice::says("No threads found"));
@@ -184,19 +186,25 @@ impl Popup {
     }
 }
 
-/// The files changed where the thread shown works, its artifacts, the images its agent's
-/// replies show and its subagents.
+/// The files changed where the thread shown works, then its artifacts, the images its
+/// agent's replies show, its subagents and the threads it started, each counted.
 fn work(store: &Store) -> Vec<Choice> {
-    let Work { changed_files, artifacts, images, subagents } = Work::shown(store);
+    let Work { changed_files, artifacts, images, subagents, threads } = Work::shown(store);
+    let counted = |section: &str, count: usize| format!("{section} · {count}");
     let mut choices = Vec::new();
     if changed_files > 0 {
         choices.push(Choice::new("Changed files", Action::ShowChanges).detail(changed_files.to_string()).marked(("±", theme::MUTED)));
     }
-    choices.extend(artifacts.into_iter().map(|published| artifact(published).under("Artifacts")));
-    choices.extend(images.into_iter().map(|shown| image(shown).under("Images")));
+    let section = counted("Artifacts", artifacts.len());
+    choices.extend(artifacts.into_iter().map(|published| artifact(published).under(section.clone())));
+    let section = counted("Images", images.len());
+    choices.extend(images.into_iter().map(|shown| image(shown).under(section.clone())));
     if let Some(model) = store.shown_model() {
-        choices.extend(subagents.into_iter().map(|item| subagent(model, item).under("Subagents")));
+        let section = counted("Subagents", subagents.len());
+        choices.extend(subagents.into_iter().map(|item| subagent(model, item).under(section.clone())));
     }
+    let section = counted("Threads", threads.len());
+    choices.extend(threads.into_iter().map(|thread| started(thread).under(section.clone())));
     if choices.is_empty() {
         choices.push(Choice::says("No artifacts, subagents or changed files yet"));
     }
@@ -209,6 +217,11 @@ fn subagent(model: &ThreadModel, item: &Item) -> Choice {
         false => theme::MUTED,
     };
     Choice::new(agent_title(item), Action::ShowAgent(item.id.clone())).detail(time_of_agent(model, item).unwrap_or_default()).marked(("◈", color))
+}
+
+/// A thread the agent started, closed or not.
+fn started(thread: &Thread) -> Choice {
+    Choice::new(row_title(thread), Action::OpenThread(thread.id.clone())).detail(harness_name(&thread.harness)).marked(dot(thread.status, false))
 }
 
 fn artifact(Published { title, version, .. }: Published) -> Choice {

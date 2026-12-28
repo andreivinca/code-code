@@ -14,6 +14,7 @@ pub mod names;
 pub mod recall;
 pub mod reports;
 pub mod scope;
+pub mod spawned;
 pub mod stats;
 pub mod threads;
 pub mod turns;

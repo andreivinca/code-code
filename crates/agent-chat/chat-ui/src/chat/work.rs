@@ -20,6 +20,7 @@ use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _, px,
 };
+use agent_chat_model::threads::started_threads as started_threads_of;
 use code_code_touch_kit::{MenuSection, SheetHeader, count_tag, sheet_detail, with_rem_size};
 use gpui_kit_material::components::{Badge, BadgeColor, IconButton};
 use gpui_kit_material::icons::Icon as MaterialIcon;
@@ -28,7 +29,7 @@ use loft_client::model::ThreadModel;
 use loft_protocol::{ItemBody, ItemId, ThreadId, ThreadStatus, ToolKind};
 
 use super::ChatView;
-use super::threads::{row_title, started_by};
+use super::threads::row_title;
 use crate::artifacts::{Published, ReplyImage};
 use crate::image_preview::{Pic, open_gallery};
 use crate::items::subagent_status;
@@ -262,10 +263,8 @@ fn subagents(model: &ThreadModel) -> Vec<Subagent> {
 /// The threads the agent of `thread` started that the chat of `store` opens, in the order
 /// it started them.
 fn started_threads(store: &AppStore, thread: &ThreadId) -> Vec<StartedThread> {
-    let threads = store.workspace.threads.iter();
-    let mut started: Vec<_> = threads.filter(|started| started.status != ThreadStatus::Archived && started_by(started) == Some(thread) && store.opens_thread(started)).collect();
-    started.sort_by_key(|started| started.created_at_ms);
-    started.into_iter().map(|started| StartedThread { id: started.id.clone(), title: row_title(started).to_owned(), status: started.status }).collect()
+    let started = started_threads_of(store.workspace.threads.iter(), thread).into_iter().filter(|started| store.opens_thread(started));
+    started.map(|started| StartedThread { id: started.id.clone(), title: row_title(started).to_owned(), status: started.status }).collect()
 }
 
 /// What `subagents`, `artifacts`, `images` and `threads` are, for telling what the user has

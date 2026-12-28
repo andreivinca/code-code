@@ -33,6 +33,13 @@ pub fn started_by(thread: &Thread) -> Option<&ThreadId> {
     thread.parent.as_ref().filter(|parent| parent.kind == ForkKind::Spawned).map(|parent| &parent.thread_id)
 }
 
+/// Those of `threads` the agent of `parent` started, closed or not, in the order it did.
+pub fn started_threads<'a>(threads: impl Iterator<Item = &'a Thread>, parent: &ThreadId) -> Vec<&'a Thread> {
+    let mut started: Vec<_> = threads.filter(|thread| thread.status != ThreadStatus::Archived && started_by(thread) == Some(parent)).collect();
+    started.sort_by_key(|thread| thread.created_at_ms);
+    started
+}
+
 /// A row of a list of threads, with the rows of the threads its agent started.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Family<T> {

@@ -25,11 +25,10 @@ mod timeline;
 mod workspace_events;
 
 pub use timeline::{CardState, InfoCard, Row, ThreadState, WorkStats, is_steer};
-pub(crate) use timeline::{
-    agent_running, agentloft_mcp_op, is_agent, push_runs, spawned_thread_id, starts_thread,
-};
+pub(crate) use timeline::{agent_running, is_agent, push_runs};
 
 pub(crate) use agent_chat_model::items::is_noise;
+pub(crate) use agent_chat_model::spawned::{agentloft_mcp_op, spawned_thread_id, starts_thread};
 
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
 

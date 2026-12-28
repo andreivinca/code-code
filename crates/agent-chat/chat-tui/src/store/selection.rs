@@ -1,6 +1,6 @@
 //! Which thread the chat shows, which are active, and making new ones.
 
-use agent_chat_model::active::{ActiveThread, is_working, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
+use agent_chat_model::active::{ActiveThread, is_closed, is_working, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
 use agent_chat_model::scope::{ChatScope, CreationState, Making, NewThreadRequest, PendingCreation};
 use agent_chat_model::threads::{in_closing_order, started_by};
 use loft_protocol::{DEFAULT_MODEL_SETTING, DefaultModel, HarnessId, IdeBinding, Request, Response, Thread, ThreadActivity, ThreadId, ThreadStatus, ThreadWorkspace, WorkIn};
@@ -111,7 +111,7 @@ impl Store {
         if let Some(id) = &id {
             self.start_when_empty = true;
             self.open_conversation(id);
-            if self.knows_threads {
+            if self.knows_threads && !self.is_closed(id) {
                 self.publish_active(id, ThreadActivity::Open);
             }
         }
@@ -181,6 +181,26 @@ impl Store {
         with_records(self.kept.active.list(), &self.workspace.threads).filter(|(_, thread)| self.lists(thread)).collect()
     }
 
+    /// Whether the thread `id` is closed: the chat shows its conversation, without a
+    /// composer, till [`Self::reopen`].
+    pub fn is_closed(&self, id: &ThreadId) -> bool {
+        self.workspace.thread(id).is_some_and(|thread| is_closed(thread, now_ms())) && !self.is_active(id)
+    }
+
+    pub(super) fn is_active(&self, id: &ThreadId) -> bool {
+        self.kept.active.list().iter().any(|entry| entry.id == *id)
+    }
+
+    /// Make the closed thread shown active again, in the workspace it works in.
+    pub fn reopen(&mut self) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        self.kept.active.set(opened(self.kept.active.list(), &id, now_ms()));
+        self.publish_active(&id, ThreadActivity::Open);
+        self.refresh_selection();
+    }
+
     /// The active thread the chat lists used last, besides `closed`.
     pub fn used_last(&self, closed: &ThreadId) -> Option<ThreadId> {
         self.shown_before.used_last(self.active_threads().into_iter().map(|(active, _)| active), closed)
@@ -214,7 +234,7 @@ impl Store {
     }
 
     /// The thread `left` was shown until now: it was seen, or closes when nothing was ever
-    /// written in it. The one selected becomes active and read.
+    /// written in it. The one selected becomes active and read, unless it is closed.
     fn follow_selection(&mut self, left: Option<ThreadId>) {
         let now = now_ms();
         let mut active = self.kept.active.list();
@@ -228,7 +248,8 @@ impl Store {
                 entry.touched_at_ms = now;
             }
         }
-        if let Some(selected) = &self.selected {
+        // Until the host's threads come, one that was not active can be a closed one.
+        if let Some(selected) = self.selected.as_ref().filter(|id| self.is_active(id) || (self.knows_threads && !self.is_closed(id))) {
             active = opened(active, selected, now);
         }
         // Until the host's threads come, none can be told gone or idle.
@@ -512,6 +533,21 @@ pub(crate) mod tests {
         store.knows_threads = true;
         store.fill_when_empty();
         assert_eq!(store.selected(), Some(&ThreadId("unused".into())));
+    }
+
+    #[test]
+    fn a_closed_thread_chosen_stays_closed_till_it_is_reopened() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut store = chat_of(&runtime, vec![thread("closed", |thread| {
+            thread.started_at_ms = Some(1);
+            thread.active_at_ms = Some(0);
+        })]);
+        let id = ThreadId("closed".into());
+        store.select_thread(id.clone());
+        store.on_threads_listed();
+        assert_eq!((store.selected(), store.is_closed(&id), store.active_threads().len()), (Some(&id), true, 0));
+        store.reopen();
+        assert_eq!((store.is_closed(&id), store.active_threads().len()), (false, 1));
     }
 
     #[test]

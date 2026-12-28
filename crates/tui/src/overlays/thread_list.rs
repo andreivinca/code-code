@@ -1,6 +1,7 @@
-//! The threads of every project and Lead, to go to one: the active ones, then those closed.
+//! The threads of every project and Lead, to go to one: the active ones, each
+//! over those its agent started, then those closed.
 
-use agent_chat_tui::dot_of;
+use agent_chat_tui::{branches, dot_of};
 use code_code_tui_kit::theme;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -36,7 +37,8 @@ impl ThreadList {
 
     fn rows(&self, active: Vec<ThreadRow>, closed: Vec<ThreadRow>) -> Vec<Choice> {
         let has_idle = active.iter().any(|row| row.dot.state.can_close_as_idle());
-        let mut rows = self.list.found(active.into_iter().map(active_row).collect());
+        let active = branches::listed(active, self.list.is_searching(), |row| (&row.dot.id, row.dot.started_by.as_ref()));
+        let mut rows = self.list.found(active.into_iter().map(|(branch, row)| active_row(row).branched(branch)).collect());
         if has_idle && !self.list.is_searching() {
             rows.push(Choice::new("Close idle", Action::CloseIdleThreads).under(ACTIVE).marked(("×", theme::MUTED)));
         }

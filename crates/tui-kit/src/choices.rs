@@ -1,6 +1,8 @@
 //! A list to choose from: the rows that have what is typed over them, under their headings,
 //! and what choosing each does.
 
+use std::borrow::Cow;
+
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::Color;
@@ -17,7 +19,9 @@ const SEARCH_ROWS: u16 = 2;
 /// A row of a list; `A` says what choosing it does.
 pub struct Choice<A> {
     /// The heading it is under; a new one is drawn before it.
-    section: &'static str,
+    section: Cow<'static, str>,
+    /// The lines that lead to it from the row it is under.
+    branch: String,
     mark: (&'static str, Color),
     label: String,
     detail: String,
@@ -38,11 +42,15 @@ impl<A> Choice<A> {
 
     /// A row that only says something.
     pub fn says(label: impl Into<String>) -> Self {
-        Self { section: "", mark: (" ", theme::MUTED), label: label.into(), detail: String::new(), action: None, delete: None, is_chosen: false, is_note: true }
+        Self { section: "".into(), branch: String::new(), mark: (" ", theme::MUTED), label: label.into(), detail: String::new(), action: None, delete: None, is_chosen: false, is_note: true }
     }
 
-    pub fn under(self, section: &'static str) -> Self {
-        Self { section, ..self }
+    pub fn under(self, section: impl Into<Cow<'static, str>>) -> Self {
+        Self { section: section.into(), ..self }
+    }
+
+    pub fn branched(self, branch: String) -> Self {
+        Self { branch, ..self }
     }
 
     pub fn marked(self, mark: (&'static str, Color)) -> Self {
@@ -76,8 +84,8 @@ impl<A> Choice<A> {
 }
 
 /// A line of the list drawn.
-enum Line {
-    Heading(&'static str),
+enum Line<'a> {
+    Heading(&'a str),
     /// The choice at this index.
     Choice(usize),
 }
@@ -116,7 +124,7 @@ impl ChoiceList {
     pub fn first_found<A>(&self, choices: Vec<Choice<A>>, more: A) -> Vec<Choice<A>> {
         let mut found = self.found(choices);
         if found.len() > self.limit {
-            let section = found[self.limit].section;
+            let section = found[self.limit].section.clone();
             found.truncate(self.limit);
             found.push(Choice::new("Load more", more).under(section).marked(("↓", theme::ACCENT)));
         }
@@ -226,14 +234,14 @@ impl ChoiceList {
 }
 
 /// The lines of `choices`, each section after its heading.
-fn lines_of<A>(choices: &[Choice<A>]) -> Vec<Line> {
+fn lines_of<A>(choices: &[Choice<A>]) -> Vec<Line<'_>> {
     let mut lines = Vec::new();
     let mut section = "";
     for (ix, choice) in choices.iter().enumerate() {
         if choice.section != section && !choice.section.is_empty() {
-            lines.push(Line::Heading(choice.section));
+            lines.push(Line::Heading(&choice.section));
         }
-        section = choice.section;
+        section = &choice.section;
         lines.push(Line::Choice(ix));
     }
     lines
@@ -257,12 +265,13 @@ impl<A: Clone> Choice<A> {
                 painter.fill(row, theme::ACTIVE);
             }
         }
-        painter.text(row.x + 1, row.y, 1, self.mark.0, self.mark.1);
+        let mark = row.x + 1 + painter.text(row.x + 1, row.y, row.width.saturating_sub(4), &self.branch, theme::FAINT);
+        painter.text(mark, row.y, 1, self.mark.0, self.mark.1);
         let mut right = row.right().saturating_sub(1);
         if let Some(delete) = &self.delete {
             right = painter.button_before(row.right(), row.y, " × ", theme::MUTED, delete.clone());
         }
-        let x = row.x + 3;
+        let x = mark + 2;
         let room = right.saturating_sub(x);
         let detail = text::fit(&self.detail, usize::from(room / 2));
         let taken = match text::width(&detail) as u16 {

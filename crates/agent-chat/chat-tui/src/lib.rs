@@ -5,6 +5,7 @@
 
 mod action;
 mod ask;
+pub mod branches;
 mod chat;
 mod commands;
 mod composer;

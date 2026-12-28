@@ -3,7 +3,7 @@
 //! each project with its threads, and around each machine, while they all fit.
 
 use agent_chat_model::active::{ActiveDot, DotState};
-use agent_chat_tui::dot;
+use agent_chat_tui::{branches, dot};
 use code_code_core::Ide;
 use code_code_core::ide::{ProjectEntry, ProjectRef};
 use code_code_core::machine_name::{is_under, own_name, reached_through};
@@ -97,8 +97,8 @@ struct Thread {
     dot: ActiveDot,
     /// Whether its project is the one shown.
     active: bool,
-    /// Whether it is the last one under its project.
-    last: bool,
+    /// The lines that lead to it from the thread whose agent started it.
+    branch: String,
 }
 
 struct Machine {
@@ -247,9 +247,8 @@ impl ProjectsPanel {
                 false => Gap::None,
             };
             self.rows.push(Row { gap, depth, what: What::Project(project) });
-            let count = threads.len();
-            let listed = threads.into_iter().enumerate().filter(|_| !folded);
-            self.rows.extend(listed.map(|(at, dot)| Row { gap: Gap::None, depth, what: What::Thread(Thread { of: of.clone(), dot, active, last: at + 1 == count }) }));
+            let listed = branches::listed(threads, false, |dot| (&dot.id, dot.started_by.as_ref())).into_iter().filter(|_| !folded);
+            self.rows.extend(listed.map(|(branch, dot)| Row { gap: Gap::None, depth, what: What::Thread(Thread { of: of.clone(), dot, active, branch }) }));
         }
         if self.rows.len() == before && !searching {
             let connection = match machine {
@@ -405,17 +404,14 @@ impl Thread {
     fn draw(&self, painter: &mut Painter, line: Rect, at: Rect, selected: bool) {
         painter.hits.add(line, Action::ShowThread(self.of.clone(), self.dot.id.clone()));
         let (mark, color) = dot(self.dot.state.status, self.dot.state.unread());
-        let branch = match self.last {
-            true => "╰",
-            false => "├",
-        };
-        painter.text(at.x + 3, at.y, 1, branch, theme::FAINT);
-        painter.text(at.x + 5, at.y, 1, mark, color);
+        let start = at.x + 3;
+        let dot_at = start + painter.text(start, at.y, line.right().saturating_sub(start + 3), &self.branch, theme::FAINT);
+        painter.text(dot_at, at.y, 1, mark, color);
         let mut right = line.right();
         if selected || painter.is_hovered(line) {
             right = painter.button_before(right, line.y, " × ", theme::MUTED, Action::CloseThread(self.of.clone(), self.dot.id.clone()));
         }
-        let x = at.x + 7;
+        let x = dot_at + 2;
         if let Some(word) = self.dot.state.word() {
             // The dot's color tells it too: the title comes first, unless the user is needed.
             let is_needed = matches!(self.dot.state.status, ThreadStatus::WaitingApproval | ThreadStatus::Error);

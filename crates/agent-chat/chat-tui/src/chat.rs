@@ -33,6 +33,8 @@ use crate::work::Work;
 const SAVE_DRAFT_AFTER: Duration = Duration::from_millis(800);
 /// How often what shows how long it takes is drawn.
 const TICK: Duration = Duration::from_secs(1);
+/// The rows under the conversation of a closed thread, in place of the composer.
+const CLOSED_ROWS: u16 = 3;
 
 /// What has the keyboard in the chat, when no list is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +132,7 @@ impl Chat {
         if self.store.selected() != self.shown.as_ref() {
             self.follow_thread();
         }
-        let asked = self.store.shown_model().and_then(|model| model.open_requests().next());
+        let asked = self.store.shown_model().filter(|_| !self.is_closed()).and_then(|model| model.open_requests().next());
         if asked.map(|request| &request.id) != self.ask.as_ref().map(|ask| &ask.request.id) {
             self.ask = asked.cloned().map(Ask::new);
             // Keys meant for a message being typed must not answer what just came.
@@ -142,6 +144,12 @@ impl Chat {
         if self.edited.is_some_and(|edited| edited.elapsed() >= SAVE_DRAFT_AFTER) {
             self.save_draft();
         }
+    }
+
+    /// Whether the thread shown is closed: there is only its conversation to read, till the
+    /// user opens it again.
+    fn is_closed(&self) -> bool {
+        self.shown.as_ref().is_some_and(|id| self.store.is_closed(id))
     }
 
     fn follow_thread(&mut self) {
@@ -199,8 +207,18 @@ impl Chat {
             KeyCode::End if ctrl => self.transcript.follow_end(),
             KeyCode::Char('t') if ctrl => self.perform(Action::Open(PopupOf::Threads)),
             KeyCode::BackTab => self.perform(Action::Open(PopupOf::Mode)),
+            _ if self.is_closed() => return self.key_of_closed(key),
             _ if self.focus == Focus::Ask => self.key_of_ask(key),
             _ => return self.key_of_composer(key),
+        }
+        true
+    }
+
+    fn key_of_closed(&mut self, key: KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Enter => self.perform(Action::Reopen),
+            KeyCode::Tab => return false,
+            _ => return self.key_beside_composer(key),
         }
         true
     }
@@ -255,6 +273,9 @@ impl Chat {
         if let Some(popup) = &mut self.popup {
             return popup.paste(pasted);
         }
+        if self.is_closed() {
+            return;
+        }
         if self.focus == Focus::Ask
             && let Some(ask) = &mut self.ask
         {
@@ -298,6 +319,11 @@ impl Chat {
                 }
             }
             Action::SelectThread(id) => self.store.select_thread(id),
+            Action::OpenThread(id) => self.store.open_thread(id),
+            Action::Reopen => {
+                self.store.reopen();
+                self.focus = Focus::Composer;
+            }
             Action::CloseThread(id) => self.store.ask(StoreEvent::CloseThread(id)),
             Action::CloseIdle => self.store.close_idle(),
             Action::NewThread => self.store.new_thread(),
@@ -456,7 +482,7 @@ impl Chat {
         } else if self.transcript.holds(position) {
             self.transcript.press(position, clicks == 2);
             self.drag = Some(Drag::Transcript(target));
-        } else if self.composer.press(position, clicks) {
+        } else if !self.is_closed() && self.composer.press(position, clicks) {
             self.focus = Focus::Composer;
             self.drag = Some(Drag::Composer);
         } else if let Some(action) = target {
@@ -601,6 +627,9 @@ impl Chat {
     }
 
     fn draw_thread(&mut self, painter: &mut Painter, body: Rect, thread: &Thread, has_keyboard: bool) {
+        if self.is_closed() {
+            return self.draw_closed(painter, body, thread);
+        }
         let has_keyboard = has_keyboard && self.popup.is_none();
         let composer = (self.composer.height(body.width.saturating_sub(6)) + 3).min(body.height);
         let composer = Rect { x: body.x + 1, y: body.bottom() - composer, width: body.width - 2, height: composer };
@@ -618,6 +647,16 @@ impl Chat {
         self.composer.draw_completions(painter, over, composer.y);
     }
 
+    /// Draw the conversation of the closed `thread`, over what opens it again.
+    fn draw_closed(&mut self, painter: &mut Painter, body: Rect, thread: &Thread) {
+        let bar = Rect { y: body.bottom() - CLOSED_ROWS.min(body.height), height: CLOSED_ROWS.min(body.height), ..body };
+        self.draw_conversation(painter, Rect { height: bar.y - body.y, ..body }, thread);
+        painter.fill(bar, theme::INPUT);
+        let line = Rect { y: bar.y + bar.height / 2, height: 1, ..bar };
+        let right = painter.button_before(line.right() - 1, line.y, " Reopen (Enter) ", Style::new().fg(theme::BRIGHT).bg(theme::STATUS), Action::Reopen);
+        painter.text(line.x + 2, line.y, right.saturating_sub(line.x + 3), "This thread is closed", theme::MUTED);
+    }
+
     fn draw_conversation(&mut self, painter: &mut Painter, area: Rect, thread: &Thread) {
         let conversation = self.store.conversation(&thread.id);
         let Some((model, revision)) = conversation.and_then(|conversation| Some((conversation.model.as_ref()?, conversation.revision))) else {
@@ -627,7 +666,7 @@ impl Chat {
             return self.draw_welcome(painter, area, thread);
         }
         let older = model.older;
-        self.transcript.update(model, revision, area);
+        self.transcript.update(model, revision, &self.store.workspace.threads, area);
         if let Some(agent) = self.transcript.reach_wanted() {
             self.store.load_steps(&agent);
         }
@@ -750,7 +789,7 @@ mod tests {
     use crate::store::ShownGit;
     use crate::store::places::tests::list_branches;
     use crate::store::selection::tests::chat_showing;
-    use crate::transcript::tests::{conversation, published, said, subagent, wrote};
+    use crate::transcript::tests::{conversation, published, said, starting, subagent, wrote};
 
     /// The rows of `chat` as it draws them.
     fn drawn(chat: &mut Chat) -> Vec<String> {
@@ -825,6 +864,64 @@ mod tests {
         let row = rows.iter().position(|row| row.contains("▨ New header")).unwrap();
         click(&mut chat, 8, row as u16);
         assert!(matches!(chat.take_events().as_slice(), [StoreEvent::Copy(path)] if path == "/tmp/header.png"));
+    }
+
+    /// A chat whose thread started the thread `tests`, of the project at `/other` when it is
+    /// `elsewhere`.
+    fn chat_that_started(runtime: &tokio::runtime::Runtime, elsewhere: bool) -> Chat {
+        let model = conversation("running", vec![said("1", "go"), starting("2", "tests")]);
+        let mut tests = model.thread.clone();
+        tests.id = ThreadId("tests".into());
+        tests.title = "Write the tests".into();
+        tests.status = loft_protocol::ThreadStatus::Running;
+        tests.parent = serde_json::from_value(serde_json::json!({ "thread_id": "t", "kind": "spawned" })).unwrap();
+        if elsewhere {
+            tests.project_id = loft_protocol::ProjectId("other".into());
+            tests.ide_binding = serde_json::from_value(serde_json::json!({ "project_path": "/other", "project_kind": "folder", "choice": "local", "provisioning": "reuse_original", "request_id": "asked" })).unwrap();
+        }
+        let mut store = chat_showing(runtime, model);
+        store.workspace.threads.push(tests);
+        Chat::new(store)
+    }
+
+    #[test]
+    fn a_thread_the_agent_started_is_a_row_that_shows_it() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut chat = chat_that_started(&runtime, false);
+        let rows = drawn(&mut chat);
+        let row = rows.iter().position(|row| row.contains("◈ Write the tests")).unwrap_or_else(|| panic!("{rows:#?}"));
+        assert!(rows[row + 1].contains("Working · Claude"), "{rows:#?}");
+        click(&mut chat, 6, row as u16);
+        assert_eq!(chat.store.selected(), Some(&ThreadId("tests".into())));
+    }
+
+    #[test]
+    fn the_list_has_the_threads_the_agent_started_counted() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut chat = chat_that_started(&runtime, true);
+        assert!(drawn(&mut chat)[0].contains("▤ 1 ▾"));
+        chat.perform(Action::Open(PopupOf::Artifacts));
+        let rows = drawn(&mut chat);
+        let heading = rows.iter().position(|row| row.contains("Threads · 1")).unwrap_or_else(|| panic!("{rows:#?}"));
+        click(&mut chat, 8, heading as u16 + 1);
+        assert!(matches!(chat.take_events().as_slice(), [StoreEvent::OpenThread { project_path, .. }] if project_path == "/other"));
+    }
+
+    #[test]
+    fn a_closed_thread_is_read_until_it_is_reopened() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut model = conversation("completed", vec![said("1", "go"), wrote("2", "All done")]);
+        model.thread.started_at_ms = Some(1);
+        model.thread.active_at_ms = Some(0);
+        let mut chat = Chat::new(chat_showing(&runtime, model));
+        let rows = drawn(&mut chat);
+        assert!(rows.iter().any(|row| row.contains("All done")) && rows.iter().any(|row| row.contains("Reopen")), "{rows:#?}");
+        assert!(!rows.iter().any(|row| row.contains("Message Claude")), "{rows:#?}");
+        press(&mut chat, KeyCode::Char('x'));
+        chat.paste("typed");
+        press(&mut chat, KeyCode::Enter);
+        let rows = drawn(&mut chat);
+        assert!(rows.iter().any(|row| row.contains("Message Claude")) && !rows.iter().any(|row| row.contains("Reopen")), "{rows:#?}");
     }
 
     #[test]

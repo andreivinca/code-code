@@ -681,11 +681,14 @@ copied may not reach the clipboard from the older console window.
 - **Threads of every project:** the dots in the title bar stand for the active threads of all
   projects and Leads, the one used last first and those over six counted (`+4`). A ring in gold is
   a Lead's. Click them, or press Alt+S, to list the active threads and under them the closed ones,
-  search both and go to one. **Load more** shows older closed threads, Delete or × closes an
+  search both and go to one. A thread an agent started is on a branch under the one that started
+  it. A closed one only shows its conversation, till **Reopen** under it, or Enter, opens it again.
+  **Load more** shows older closed threads, Delete or × closes an
   active one, asking first when something of it still runs, and **Close idle** closes all that
   are neither shown nor at work and run nothing. **+** starts a
   thread in the project shown. How many agents work is said before the dots.
-- **Projects:** each project's active threads hang under it, and a machine's projects under the
+- **Projects:** each project's active threads hang under it, those an agent started under the one
+  that started them, and a machine's projects under the
   machine. A free line sets the projects apart while they all fit. Enter shows one, Delete closes
   it, N on a project starts a thread, Left folds its threads into a count, and / searches the
   projects. The row under the pointer, or selected, has **▾** (fold) and **+** (new thread). `*`
@@ -711,10 +714,11 @@ copied may not reach the clipboard from the older console window.
   branch of the project's files, or its worktree. Click it to switch the branch while the agent
   does not work and, until the first message, to choose a worktree or the project's files. In a
   list opened from there, Esc goes back. **▤** with a number, or `/artifacts`, lists the changed
-  files, the artifacts, the images of the agent's replies and the subagents, as the window's
-  Artifacts button does: choosing an artifact copies its address, to open in the browser of your
-  computer, choosing an image copies its path, and choosing a subagent shows it in the
-  conversation.
+  files, the artifacts, the images of the agent's replies, the subagents and the threads the agent
+  started, each counted, as the window's Artifacts button does: choosing an artifact copies its address, to open in the browser of your
+  computer, choosing an image copies its path, choosing a subagent shows it in the
+  conversation, and choosing a thread shows it in its project's chat, as its row in the
+  conversation does.
 - **Copying** asks the terminal to do it (OSC 52), which some must be told to allow. A middle or
   right click pastes what was copied in code-code; your terminal's own paste works too.
 - **Beside the desktop** on the same machine, both show the same projects, texts, terminals and

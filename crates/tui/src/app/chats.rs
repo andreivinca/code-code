@@ -90,6 +90,10 @@ impl App {
             }
             StoreEvent::SwitchBranch { thread, revision, branch } => self.switch_branch(&of, thread, revision, branch),
             StoreEvent::OpenArtifact { thread, title } => self.offer_artifact(&of, &thread, &title),
+            StoreEvent::OpenThread { thread, project_path } => {
+                let project = ProjectRef { path: project_path.into(), machine: of.machine().clone() };
+                self.show_thread(ChatOf::Project(project), thread);
+            }
             StoreEvent::Notify { message, error: true } => self.tell("The chat reports a problem", message),
             StoreEvent::Notify { message, error: false } => self.tell("Chat", message),
             StoreEvent::Copy(text) => self.copy(text),

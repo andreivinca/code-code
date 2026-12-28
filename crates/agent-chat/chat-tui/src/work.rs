@@ -1,10 +1,11 @@
 //! What the thread shown leaves besides its conversation, which a list in its header has:
 //! the files changed where it works, its artifacts, the images its agent's replies show
-//! and its subagents, as the desktop's.
+//! its subagents and the threads it started, as the desktop's.
 
 use agent_chat_model::artifacts::{Published, ReplyImage, of_thread, reply_images, work_items};
+use agent_chat_model::threads::started_threads;
 use loft_client::model::ThreadModel;
-use loft_protocol::Item;
+use loft_protocol::{Item, Thread};
 
 use crate::store::Store;
 use crate::transcript::is_subagent;
@@ -19,6 +20,8 @@ pub struct Work<'a> {
     pub images: Vec<ReplyImage>,
     /// In the order the thread started them.
     pub subagents: Vec<&'a Item>,
+    /// Closed or not, in the order the thread's agent started them.
+    pub threads: Vec<&'a Thread>,
 }
 
 impl<'a> Work<'a> {
@@ -27,12 +30,13 @@ impl<'a> Work<'a> {
         let Some(model) = store.shown_model() else {
             return Self::default();
         };
-        Self { changed_files: store.git.changed_files, artifacts: of_thread(model), images: reply_images(model), subagents: subagents(model) }
+        let threads = started_threads(store.workspace.threads.iter(), &model.thread.id).into_iter().filter(|thread| store.opens_thread(thread)).collect();
+        Self { changed_files: store.git.changed_files, artifacts: of_thread(model), images: reply_images(model), subagents: subagents(model), threads }
     }
 
     /// How many rows list it: the changed files have one together.
     pub fn len(&self) -> usize {
-        usize::from(self.changed_files > 0) + self.artifacts.len() + self.images.len() + self.subagents.len()
+        usize::from(self.changed_files > 0) + self.artifacts.len() + self.images.len() + self.subagents.len() + self.threads.len()
     }
 }
 

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use agent_chat_model::active::now_ms;
 use code_code_tui_kit::{text, theme};
 use loft_client::model::ThreadModel;
-use loft_protocol::{Item, ItemId, ThreadId};
+use loft_protocol::{Item, ItemId, Thread, ThreadId};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 
@@ -230,8 +230,9 @@ impl Transcript {
 
     // Drawing.
 
-    /// Follow the conversation `model`, which counts `revision` changes, in `area`.
-    pub fn update(&mut self, model: &ThreadModel, revision: u64, area: Rect) {
+    /// Follow the conversation `model`, which counts `revision` changes, those of how the
+    /// ones of `threads` its agent started stand included, in `area`.
+    pub fn update(&mut self, model: &ThreadModel, revision: u64, threads: &[Thread], area: Rect) {
         self.area = area;
         if self.thread.as_ref() != Some(&model.thread.id) {
             *self = Self { thread: Some(model.thread.id.clone()), folds: std::mem::take(&mut self.folds), area, ..Self::default() };
@@ -249,7 +250,7 @@ impl Transcript {
             let block = self.placed.iter().rfind(|block| block.start <= top)?;
             Some((block.key.clone(), top - block.start))
         });
-        self.place(model, area.width);
+        self.place(model, threads, area.width);
         // What shows stays where it is when rows come before it.
         if let Some((key, offset)) = shown
             && let Some(block) = self.placed.iter().find(|block| block.key == key)
@@ -258,10 +259,10 @@ impl Transcript {
         }
     }
 
-    fn place(&mut self, model: &ThreadModel, columns: u16) {
+    fn place(&mut self, model: &ThreadModel, threads: &[Thread], columns: u16) {
         let folds = &self.folds;
         let is_open = |key: &str, default: bool| folds.get(key).copied().unwrap_or(default);
-        let look = Look { model, columns: columns.into(), is_open: &is_open };
+        let look = Look { model, threads, columns: columns.into(), is_open: &is_open };
         let mut cache = HashMap::new();
         let mut start = 0;
         self.placed.clear();
@@ -335,14 +336,14 @@ impl Transcript {
     }
 }
 
-/// The item `block` shows, when nothing else changes its rows: not the clock, its steps or
-/// the user's answer.
+/// The item `block` shows, when nothing else changes its rows: not the clock, its steps, the
+/// thread it started or the user's answer.
 fn lasting_item<'a>(model: &'a ThreadModel, block: &Block) -> Option<&'a Item> {
     let What::Item(ix) = block.what else {
         return None;
     };
     let item = &model.items[ix];
-    (!blocks::is_subagent(item) && !blocks::is_record(item)).then_some(item)
+    (!blocks::is_subagent(item) && !blocks::is_started_thread(item) && !blocks::is_record(item)).then_some(item)
 }
 
 fn draw_row(painter: &mut Painter, line: Rect, row: &Row) {
@@ -402,6 +403,12 @@ pub(crate) mod tests {
         item(id, json!({ "kind": "tool_call", "tool": "Agent", "tool_kind": "subagent", "title": title, "input": {}, "output": "Fine", "is_error": false }))
     }
 
+    /// The agent starting the thread `id`.
+    pub fn starting(of: &str, id: &str) -> Item {
+        let answer = json!({ "thread_id": id }).to_string();
+        item(of, json!({ "kind": "tool_call", "tool": "mcp__code-code__send_chat_message", "tool_kind": "mcp", "title": "Send", "input": { "text": "Write the tests", "new_thread": true }, "output": answer, "is_error": false }))
+    }
+
     pub fn conversation(status: &str, items: Vec<Item>) -> ThreadModel {
         ThreadModel {
             seq: 0,
@@ -429,7 +436,7 @@ pub(crate) mod tests {
         let model = conversation("running", vec![said("1", "go"), step("2")]);
         let mut transcript = Transcript::default();
         let area = Rect::new(0, 0, 30, 12);
-        transcript.update(&model, 1, area);
+        transcript.update(&model, 1, &[], area);
         let (lines, hits) = drawn(&mut transcript);
         assert_eq!(lines[1], " ┃ go");
         assert_eq!(lines[4], " $ ls");
@@ -437,7 +444,7 @@ pub(crate) mod tests {
             panic!("the step takes no click");
         };
         assert!(transcript.toggle(&key, default));
-        transcript.update(&model, 1, area);
+        transcript.update(&model, 1, &[], area);
         assert_eq!(drawn(&mut transcript).0[4..7], [" $ ls", "   a", "   b"]);
     }
 
@@ -447,14 +454,14 @@ pub(crate) mod tests {
         let mut model = conversation("completed", vec![said("5", "go"), wrote("6", &long)]);
         let mut transcript = Transcript::default();
         let area = Rect::new(0, 0, 30, 10);
-        transcript.update(&model, 1, area);
+        transcript.update(&model, 1, &[], area);
         transcript.scroll(-20);
         let before = drawn(&mut transcript).0;
         model.items.insert(0, said("1", "earlier"));
         model.items.push(wrote("7", "more"));
         // The turn's last message is its answer now, and the long one folds: keep it open.
         transcript.toggle("work:turn", false);
-        transcript.update(&model, 2, area);
+        transcript.update(&model, 2, &[], area);
         let said = |lines: &[String]| -> Vec<String> { lines[1..8].iter().map(|line| line.trim_matches([' ', '▐']).to_string()).collect() };
         assert_eq!(said(&drawn(&mut transcript).0), said(&before));
     }
@@ -463,7 +470,7 @@ pub(crate) mod tests {
     fn selected_text_is_what_the_pointer_went_over() {
         let model = conversation("completed", vec![wrote("1", "one two\n\nthree")]);
         let mut transcript = Transcript::default();
-        transcript.update(&model, 1, Rect::new(0, 0, 30, 10));
+        transcript.update(&model, 1, &[], Rect::new(0, 0, 30, 10));
         transcript.press(Position::new(5, 0), false);
         assert_eq!(transcript.selected_text(), None);
         transcript.drag(Position::new(3, 2));
@@ -477,10 +484,10 @@ pub(crate) mod tests {
         let mut model = conversation("running", vec![wrote("1", "one")]);
         let mut transcript = Transcript::default();
         let area = Rect::new(0, 0, 30, 10);
-        transcript.update(&model, 1, area);
+        transcript.update(&model, 1, &[], area);
         model.items[0].body = ItemBody::AssistantMessage { text: "one two".into() };
         model.items[0].status = ItemStatus::InProgress;
-        transcript.update(&model, 2, area);
+        transcript.update(&model, 2, &[], area);
         assert_eq!(drawn(&mut transcript).0[0], " one two");
     }
 }
