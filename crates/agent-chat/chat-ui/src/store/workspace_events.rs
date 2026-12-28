@@ -67,6 +67,7 @@ impl AppStore {
     }
 
     fn on_thread_updated(&mut self, thread: &Thread, changes: ThreadChanges, cx: &mut Context<Self>) {
+        let was_active = self.is_active(&thread.id);
         let closed = (thread.active_at_ms == Some(0)).then(|| self.closes.told(&thread.id));
         if changes.activity && self.selected.as_ref() == Some(&thread.id) {
             match closed {
@@ -80,6 +81,10 @@ impl AppStore {
         }
         if changes.activity || (thread.active_at_ms.is_none() && changes.previous != Some(thread.status)) {
             self.follow_host_threads(cx);
+        }
+        // Another client opened it again, or its agent works: its workspace can show.
+        if !was_active && self.is_active(&thread.id) && self.requested_thread() == Some(&thread.id) {
+            self.refresh_selection(cx);
         }
         // A first session may have told the daemon which
         // models this agent offers (ACP).
@@ -106,8 +111,10 @@ impl AppStore {
         }
         self.ws_ready = true;
         self.resume_creation(cx);
+        // One closed already when it was shown stays, to be read.
+        let was_active = self.selected.as_ref().is_some_and(|id| self.is_active(id));
         self.follow_host_threads(cx);
-        if let Some(id) = self.selected.as_ref()
+        if let Some(id) = self.selected.as_ref().filter(|_| was_active)
             && self.workspace.threads.iter().any(|t| &t.id == id && t.active_at_ms == Some(0))
         {
             self.follow_close(false, cx);

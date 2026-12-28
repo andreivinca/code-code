@@ -23,6 +23,7 @@ use crate::workspace::{
     pretty_model,
 };
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -155,6 +156,8 @@ pub struct ChatView {
     drawer_loading: bool,
     /// How the drop-down of the active threads is open (`chat/active.rs`).
     active_list: active::ActiveList,
+    /// How many threads the list shows besides the active ones (`chat/threads.rs`).
+    listed: usize,
     /// How many files the listed threads changed (`chat/threads.rs`).
     listed_changes: threads::ListedChanges,
     /// Has those counted again while the list shows.
@@ -268,6 +271,7 @@ impl ChatView {
             drawer_dots: None,
             drawer_loading: false,
             active_list: Default::default(),
+            listed: threads::LIST_PAGE,
             listed_changes: Default::default(),
             _changes_poll: changes_poll,
             switch_in_title_bar: false,
@@ -2160,7 +2164,7 @@ impl ChatView {
             )
         };
 
-        v_flex()
+        let page = v_flex()
             .relative()
             .flex_1()
             .min_h_0()
@@ -2207,7 +2211,11 @@ impl ChatView {
                         .absolute()
                         .size_full()
                     }),
-            )
+            );
+        if self.store.read(cx).is_closed(&thread_id) {
+            return page.child(self.reopen_bar(p, cx)).into_any_element();
+        }
+        page
             .child(
                 v_flex()
                     .child(
@@ -2477,6 +2485,29 @@ impl ChatView {
                             ),
                     ),
             )
+            .into_any_element()
+    }
+
+    /// What stands in place of the composer under a closed thread: the button that opens it
+    /// again.
+    fn reopen_bar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let button = Button::new("reopen-thread")
+            .label("Reopen")
+            .primary()
+            .cursor_pointer()
+            .when(p.phone, |button| button.w_full().h(p.touch).rounded(code_code_touch_kit::GROUP_RADIUS))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.store.update(cx, |store, cx| store.reopen(cx));
+                // On a phone the keyboard would cover the conversation being read.
+                if !this.palette(cx).phone {
+                    this.focus_composer(window, cx);
+                }
+            }));
+        h_flex()
+            .justify_center()
+            .when(!p.phone, |bar| bar.p_2().border_t_1().border_color(p.border))
+            .when(p.phone, |bar| bar.px(px(8.)).py(px(12.)))
+            .child(button)
             .into_any_element()
     }
 

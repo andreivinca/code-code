@@ -13,7 +13,7 @@ pub enum ShownThread {
     Loading,
     /// The ID is missing or belongs to a different owner.
     Missing,
-    /// An unbound legacy conversation.
+    /// An unbound legacy conversation, or a closed one.
     Original,
     /// A verified destination, including Local.
     Bound(ThreadBinding),

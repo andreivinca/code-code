@@ -18,7 +18,7 @@ impl Fixture {
     }
 
     /// Press the × of the thread `id` among the active ones.
-    fn press_close(&self, id: &ThreadId, cx: &mut TestAppContext) {
+    pub(super) fn press_close(&self, id: &ThreadId, cx: &mut TestAppContext) {
         if !self.shows(format!("active-{id}"), cx) {
             self.show_active_threads(cx);
         }
@@ -95,6 +95,7 @@ fn a_thread_closes_with_the_workspace_of_its_own(cx: &mut TestAppContext) {
     assert!(worktree.join("lib.rs").exists(), "closing a thread deleted its files");
 
     cx.update(|cx| fixture.store(&fixture.app, cx).unwrap().update(cx, |store, cx| store.select_thread(first.clone(), cx)));
+    fixture.reopen_shown(&first, cx);
     fixture.until_both_show(&first, &worktree, cx);
     assert!(fixture.loaded().contains(&worktree));
 }

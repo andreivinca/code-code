@@ -277,6 +277,7 @@ impl ProjectThreads {
         cx.notify();
     }
 
+    /// A closed thread has only its conversation to show: the Chat panel comes with it.
     fn select_of_project(&mut self, owner: &ProjectRef, id: ThreadId, cx: &mut Context<Self>) -> anyhow::Result<()> {
         let (ix, active) = {
             let ide = self.ide.read();
@@ -285,6 +286,9 @@ impl ProjectThreads {
             };
             (ix, ide.active())
         };
+        if self.agents.store(&owner.machine).is_some_and(|store| store.read(cx).is_closed(&id)) {
+            return self.ide.update(|ide| ide.show_chat(Some(ix), Some(id.0)));
+        }
         let shown = self.chats.read(cx).chats.get(owner).filter(|_| active == Some(ix)).map(|chat| chat.view.clone());
         if let Some(view) = shown {
             view.update(cx, |view, cx| view.open_listed(id, cx));

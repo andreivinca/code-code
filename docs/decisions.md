@@ -827,8 +827,9 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Alternatives:** the host alone cannot end what the core runs, nor the core the agent without
   the host. Asking in each UI from what it knows would have missed what runs in a workspace that
   UI does not show.
-- **Consequences:** the files and the conversation stay, and opening the thread again loads its
-  workspace and starts its agent. A UI that showed the workspace shows the project's original
+- **Consequences:** the files and the conversation stay. Choosing a closed thread only shows its
+  conversation, beside the project's original; **Reopen** under it loads its workspace, and its
+  next message starts its agent (the terminal UI reopens it at once). A UI that showed the workspace shows the project's original
   in its place (`Closed` with `for_good`). A close reaches the host through the core and an open
   directly, so a UI that opens a thread again while it closes tells the host once the close was
   answered, and then asks for its workspace anew. What runs in the project's original checkout is

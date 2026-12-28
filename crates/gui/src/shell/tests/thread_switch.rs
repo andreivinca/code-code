@@ -200,8 +200,8 @@ fn the_global_switch_closes_background_and_last_threads_without_showing_history(
     });
     assert_eq!(cx.update(notes_threads), before + 1);
     fixture.click(fixture.project_row(&fixture.app), cx);
+    fixture.reopen_shown(&first, cx);
     fixture.until_both_show(&first, &fixture.app, cx);
-    fixture.until("the closed thread reopens", cx, |this, _| this.thread(&first).active_at_ms.is_some_and(|at| at > 0));
 }
 
 #[gpui_kit::test]
@@ -370,10 +370,26 @@ fn the_title_switch_pages_searches_and_reopens_closed_threads(cx: &mut TestAppCo
     });
     fixture.click(oldest, cx);
     fixture.until("the closed thread opens in notes", cx, |this, cx| this.chat_thread(&this.notes, cx).as_ref() == Some(&ids[0]));
+    fixture.click("reopen-thread", cx);
     fixture.show_active_threads(cx);
     fixture.until("the reopened thread is active", cx, |this, cx| cx.update_window(this.window, |_, window, _| window.try_find(format!("active-{}", ids[0])).is_some()).unwrap());
     assert!(!fixture.shows(format!("closed-{}", ids[0]), cx));
     assert!(fixture.shows(format!("active-{active}"), cx));
+}
+
+#[gpui_kit::test]
+fn a_closed_thread_chosen_with_the_chat_hidden_shows_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, _) = fixture.two_threads(cx);
+    fixture.press_close(&first, cx);
+    fixture.until("the thread closed", cx, |this, _| this.thread(&first).active_at_ms == Some(0));
+    fixture.update(cx, |shell, cx| shell.show_chat(None, cx));
+    fixture.until("the chat hides", cx, |this, _| this.ide.read().chat_shown().is_none());
+    fixture.show_active_threads(cx);
+    fixture.click(format!("closed-{first}"), cx);
+    fixture.until("the chat shows", cx, |this, _| this.ide.read().chat_shown().is_some());
+    fixture.reopen_shown(&first, cx);
+    fixture.until_both_show(&first, &worktree, cx);
 }
 
 #[gpui_kit::test]

@@ -263,6 +263,13 @@ pub fn touched(mut active: Vec<ActiveThread>, id: &ThreadId, unread: bool, now_m
     active
 }
 
+/// Whether `thread`, worked in or drafted, was closed, by the user or for being idle: it
+/// shows as it was left until the user opens it again. One its host never heard opened,
+/// as a fork just made, is not.
+pub fn is_closed(thread: &Thread, now: i64) -> bool {
+    (thread.is_started() || thread.draft_text().is_some()) && thread.shared_activity(now) == Some(false)
+}
+
 /// Merge host membership with local read markers. A recorded close wins
 /// over cached membership even if the agent is still running.
 pub fn shared_threads<'a>(mut active: Vec<ActiveThread>, threads: impl Iterator<Item = &'a Thread>, shown: Option<&ThreadId>, now: i64) -> Vec<ActiveThread> {
@@ -279,7 +286,7 @@ pub fn shared_threads<'a>(mut active: Vec<ActiveThread>, threads: impl Iterator<
             } else {
                 *last = (*last).max(touched);
             }
-        } else if shared == Some(true) || visible {
+        } else if shared == Some(true) || (visible && !is_closed(thread, now)) {
             added.push(ActiveThread { id: thread.id.clone(), unread: false, touched_at_ms: touched });
         }
     }
@@ -382,6 +389,23 @@ mod tests {
         assert_eq!(before.used_last(list(), &id("new")), Some(id("parent")));
         assert_eq!(before.used_last(list().into_iter().skip(3), &id("parent")), Some(id("older")));
         assert_eq!(before.used_last(vec![active("new", false, 9)], &id("new")), None);
+    }
+
+    #[test]
+    fn a_thread_shown_after_it_closed_stays_closed() {
+        let mut idle = thread("idle", ThreadStatus::Idle, 0);
+        idle.started_at_ms = Some(0);
+        assert!(!is_closed(&idle, IDLE_CLOSE_MS), "nobody opened it yet");
+        for at in [0, 1] {
+            idle.active_at_ms = Some(at);
+            assert!(is_closed(&idle, IDLE_CLOSE_MS + 1));
+            assert!(shared_threads(Vec::new(), [&idle].into_iter(), Some(&idle.id), IDLE_CLOSE_MS + 1).is_empty());
+        }
+        idle.active_at_ms = Some(IDLE_CLOSE_MS);
+        assert!(!is_closed(&idle, IDLE_CLOSE_MS + 1));
+        let mut unused = thread("unused", ThreadStatus::Idle, 0);
+        unused.active_at_ms = Some(0);
+        assert!(!is_closed(&unused, 1), "there is nothing in it to read");
     }
 
     #[test]

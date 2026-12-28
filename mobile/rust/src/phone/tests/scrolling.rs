@@ -31,6 +31,35 @@ fn back_to_threads_keeps_the_list_position_and_ignores_chat_momentum(cx: &mut Te
     assert!(fixture.thread_list_top(cx) < scrolled, "a fresh swipe must work immediately");
 }
 
+/// A project's list adds its older threads as its end comes near, where the finger left it.
+#[gpui_kit::test]
+fn the_list_of_threads_shows_the_older_ones_as_it_scrolls(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let fixture = Fixture::for_navigation(cx);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(480.)));
+    let project = fixture.the_project_named(PROJECT);
+    let dir = project.dir.to_string_lossy().into_owned();
+    let drafts: Vec<ElementId> = (0..70).map(|ix| {
+        let id = fixture.runtime.block_on(fixture.machine.host().draft_thread(dir.clone(), None, &format!("Draft {ix}"))).unwrap();
+        SharedString::from(format!("thread-{id}")).into()
+    }).collect();
+    let newest = |ix: usize| &drafts[drafts.len() - 1 - ix];
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.wait(newest(29).clone(), false, cx);
+    fixture.finish_page_entrance(cx);
+    fixture.settle(cx);
+    assert!(!fixture.shows(newest(30), cx), "more than a page shows before scrolling");
+
+    let start = fixture.thread_list_top(cx);
+    fixture.pan(180., 0., -1500., TouchPhase::Ended, cx);
+    fixture.wait(newest(59).clone(), false, cx);
+    fixture.settle(cx);
+    assert!(!fixture.shows(newest(60), cx), "one swipe near the end added more than a page");
+    assert_eq!(fixture.thread_list_top(cx), start - px(1500.), "a page added moved the list");
+    fixture.pan(180., 0., -1900., TouchPhase::Ended, cx);
+    fixture.wait(newest(69).clone(), false, cx);
+}
+
 #[gpui_kit::test]
 fn back_from_another_screen_drops_its_momentum(cx: &mut TestAppContext) {
     use TouchPhase::{Started, Moved, Ended};

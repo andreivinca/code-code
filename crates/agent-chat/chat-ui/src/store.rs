@@ -1089,7 +1089,7 @@ impl AppStore {
         if let Some(id) = &id {
             self.start_when_empty = true;
             self.ensure_thread(id, cx);
-            if self.ws_ready {
+            if self.ws_ready && !self.is_closed(id) {
                 self.publish_active(id, loft_protocol::ThreadActivity::Open, cx);
             }
         }

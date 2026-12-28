@@ -81,10 +81,33 @@ impl ChatView {
         if !listing.rest.is_empty() {
             page = page.child(self.phone_group(&listing.rest, listing, p, cx));
         }
+        if listing.has_more {
+            page = page.child(self.next_page(cx));
+        }
         if listing.none_match() {
             page = page.child(no_match(p));
         }
         page.into_any_element()
+    }
+
+    /// What ends a list with more to show: it adds the next page once it is less than a
+    /// screen away.
+    fn next_page(&self, cx: &Context<Self>) -> AnyElement {
+        let view = cx.entity().downgrade();
+        gpui_kit::canvas(
+            move |end, window, cx| {
+                let visible = window.content_mask().bounds;
+                if end.top() < visible.bottom() + visible.size.height {
+                    let view = view.clone();
+                    cx.defer(move |cx| {
+                        let _ = view.update(cx, |view, cx| view.list_more(cx));
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .h(HAIRLINE)
+        .into_any_element()
     }
 
     /// The rows of `threads`, in one group.

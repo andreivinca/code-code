@@ -171,7 +171,10 @@ flat list and grouped views. Its dot still shows the agent's status.
 Tap × on a row to move that thread to Closed threads across
 devices. The drawer stays open. Its agent stops, with the apps and terminals of its own
 worktree; when something still runs, the phone says what and asks first.
-Tap a closed thread to reopen it.
+A project's own list shows its thirty newest closed threads, and adds thirty more each time its
+end comes near; only the threads it shows have their changed files counted.
+Tap a closed thread to read it: it stays closed, with a **Reopen** button in place of the
+composer.
 
 At the top, tap the folder to group by project, the computer
 to group by machine, or the list icon to return to the flat list.

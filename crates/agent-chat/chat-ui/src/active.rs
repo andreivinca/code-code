@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 pub use agent_chat_model::active::{ActiveDot, ActiveThread, ActiveThreads, DotState, KeptInMemory, ThreadSet, is_working, shown_dots};
-use agent_chat_model::active::{dots_of, history_of, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
+use agent_chat_model::active::{dots_of, history_of, is_closed, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{AnyElement, Context, Hsla, IntoElement as _, ParentElement as _, Pixels, Styled as _, div, px};
@@ -107,6 +107,29 @@ impl AppStore {
         with_records(self.active.list(), &self.workspace.threads).filter(|(_, thread)| self.lists(thread)).collect()
     }
 
+    /// Whether the thread `id` is closed: the chat shows its conversation, without a
+    /// composer, till [`Self::reopen`].
+    pub fn is_closed(&self, id: &ThreadId) -> bool {
+        let closed = self.workspace.threads.iter().find(|thread| thread.id == *id).is_some_and(|thread| is_closed(thread, now_ms()));
+        closed && !self.is_active(id)
+    }
+
+    /// Whether `id` is one of the chat's active threads.
+    pub(crate) fn is_active(&self, id: &ThreadId) -> bool {
+        self.active.list().iter().any(|entry| entry.id == *id)
+    }
+
+    /// Make the closed thread shown active again, in the workspace it works in.
+    pub fn reopen(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        self.active.set(opened(self.active.list(), &id, now_ms()));
+        self.publish_active(&id, ThreadActivity::Open, cx);
+        self.refresh_selection(cx);
+        cx.notify();
+    }
+
     pub(crate) fn publish_active(&mut self, id: &ThreadId, activity: ThreadActivity, cx: &mut Context<Self>) {
         if activity == ThreadActivity::Open && self.client().is_some() && !self.closes.opens(id) {
             return;
@@ -135,7 +158,7 @@ impl AppStore {
 
     /// The selection moved from `left` to the thread selected now: the one left was
     /// seen till now, unless it was a new thread left with nothing in it, which closes;
-    /// the one selected becomes active and read.
+    /// the one selected becomes active and read, unless it is closed.
     pub(crate) fn follow_selection(&mut self, left: Option<ThreadId>, cx: &mut Context<Self>) {
         let now = now_ms();
         let mut active = self.active.list();
@@ -156,7 +179,8 @@ impl AppStore {
                 }
             }
         }
-        if let Some(selected) = &self.selected {
+        // Until the host's threads come, one that was not active can be a closed one.
+        if let Some(selected) = self.selected.as_ref().filter(|id| self.is_active(id) || (self.ws_ready && !self.is_closed(id))) {
             active = opened(active, selected, now);
         }
         // Until the host's threads come, none can be told gone or idle.

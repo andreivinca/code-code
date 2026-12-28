@@ -141,10 +141,12 @@ Open a nested folder separately to use its own Makefile.
   around its dot and a golden title; choosing it shows it in the Lead panel.
   Click the dots or choose **View: Switch Threads...** in the command palette to search
   by title, project or machine. Below the active threads, **Load more** shows six more
-  closed threads at a time. Select one to reopen it.
+  closed threads at a time. Select one to read it: it stays closed, with the project's own files,
+  and **Reopen** in place of the composer opens it again.
   Hold **Ctrl** and press **Tab** to cycle through active threads, in the order you last used them, or **Shift+Tab** to go
   backwards. Release **Ctrl** to open the highlighted thread or press **Escape** to cancel.
-  Choose a thread to switch to its project and workspace. If Chat is hidden, it stays hidden.
+  Choose a thread to switch to its project and workspace. If Chat is hidden, it stays hidden,
+  except for a closed thread, which has only its conversation to show.
   Press **Ctrl+N** or click **+** to the right of the dots to show Chat and start a thread
   in the project of the last thread you used, even after closing it. If that project is
   no longer open or you haven't used a thread yet, Chat uses the current project.
@@ -156,13 +158,13 @@ Open a nested folder separately to use its own Makefile.
   project to open **Choose project** from the bottom of the screen. Search across
   connected machines or expand a machine and tap a project. Back dismisses the
   picker and keeps the original draft.
-  A thread becomes active when opened or when its agent starts working.
+  A thread becomes active when started or reopened, or when its agent starts working.
   A yellow dot means the agent is waiting
   for you, a pulsing dot means it is working, blue marks an unread result, and a hollow dot
   means idle. To close a thread without deleting it, click **×** in the menu or hover over
   the thread in **Projects** and click **×** on the right. Its agent stops, and so do the apps,
   terminals and language server of its own worktree; the conversation and the files stay, and
-  opening the thread starts them again. If something still runs, or a file there is unsaved,
+  **Reopen** under the conversation starts them again. If something still runs, or a file there is unsaved,
   code-code says what and asks first. Closing the selected thread
   shows the active thread you used last in the same project, or, after the project's last one, the
   first in the menu, with its project. Closing the last active thread of all hides Chat. **Close idle** removes idle threads across

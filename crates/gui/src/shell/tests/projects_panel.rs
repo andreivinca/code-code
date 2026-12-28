@@ -16,6 +16,7 @@ fn project_rows_resume_the_last_thread_and_its_worktree(cx: &mut TestAppContext)
     fixture.click(format!("close-active-{first}"), cx);
     fixture.until("the background worktree thread closed", cx, |this, cx| this.chat_thread(&this.app, cx).is_none());
     fixture.click(fixture.project_row(&fixture.app), cx);
+    fixture.reopen_shown(&first, cx);
     fixture.until_both_show(&first, &worktree, cx);
     let ix = fixture.ide.read().projects().iter().position(|project| project.path() == fixture.app).unwrap();
     fixture.click(format!("thread-row-{ix}-{second}"), cx);

@@ -567,6 +567,7 @@ fn shared_activity_opens_and_closes_a_draft_across_devices(cx: &mut TestAppConte
     fixture.settle(cx);
     cx.executor().advance_clock(Duration::from_secs(1));
     fixture.tap(SharedString::from(format!("thread-{id}")), cx);
+    fixture.tap("reopen-thread", cx);
     fixture.wait("model-picker", false, cx);
     fixture.wait_until("the phone reopened the thread", || {
         fixture.threads_in(&dir).iter().any(|t| t.id == id && t.active_at_ms.is_some_and(|at| at > 0))
@@ -601,9 +602,11 @@ fn the_drawer_closes_background_and_visible_threads_without_leaving_the_list(cx:
         assert!(fixture.threads_in(&dir).iter().any(|t| t.id == id && t.active_at_ms == Some(0)));
         if !visible {
             fixture.tap(key("closed-threads"), cx);
-            fixture.wait("model-picker", false, cx);
+            fixture.wait("reopen-thread", false, cx);
             cx.executor().advance_clock(Duration::from_secs(1));
             fixture.wait("thread-drawer-panel", true, cx);
+            fixture.tap("reopen-thread", cx);
+            fixture.wait("model-picker", false, cx);
         }
     }
 }
@@ -663,9 +666,16 @@ fn the_drawer_pages_searches_and_reopens_closed_threads(cx: &mut TestAppContext)
     fixture.wait(row(6), true, cx);
     fixture.tap(row(0), cx);
     assert!(!fixture.drawer_open(cx));
-    fixture.wait_until("the selected draft reopened on its host", || {
-        fixture.threads_in(&dir).iter().any(|t| t.id == ids[0] && t.active_at_ms.is_some_and(|at| at > 0))
-    }, cx);
+    fixture.wait("reopen-thread", false, cx);
+    fixture.settle(cx);
+    assert!(!fixture.shows(&"composer-card".into(), cx));
+    let is_open = || fixture.threads_in(&dir).iter().any(|t| t.id == ids[0] && t.active_at_ms.is_some_and(|at| at > 0));
+    assert!(!is_open(), "choosing a closed thread reopened it");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("thread-drawer-panel", true, cx);
+    fixture.tap("reopen-thread", cx);
+    fixture.wait_until("the selected draft reopened on its host", is_open, cx);
+    fixture.wait("reopen-thread", true, cx);
     cx.executor().advance_clock(Duration::from_secs(1));
     fixture.wait("thread-drawer-panel", true, cx);
     fixture.wait("model-picker", false, cx);

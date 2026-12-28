@@ -453,6 +453,20 @@ impl Fixture {
         });
     }
 
+    /// Wait until the chat of `app` shows the closed thread `id`, which stays closed, with
+    /// the project's original; then reopen it.
+    fn reopen_shown(&self, id: &ThreadId, cx: &mut TestAppContext) {
+        self.until("the closed thread shows beside the original", cx, |this, cx| {
+            this.chat_thread(&this.app, cx).as_ref() == Some(id) && this.shown_dir().as_ref() == Some(&this.app) && this.notice(cx).is_none()
+        });
+        self.wait("reopen-thread", false, cx);
+        assert!(!self.shows("composer-card", cx));
+        assert_eq!(self.thread(id).active_at_ms, Some(0), "choosing a closed thread reopened it");
+        self.click("reopen-thread", cx);
+        self.until("the host has the thread open", cx, |this, _| this.thread(id).active_at_ms.is_some_and(|at| at > 0));
+        self.wait("composer-card", false, cx);
+    }
+
     /// The row of the project at `path` in the Projects panel.
     fn project_row(&self, path: &Path) -> ElementId {
         let ix = self.ide.read().projects().iter().position(|project| project.path() == path).unwrap();

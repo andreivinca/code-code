@@ -29,6 +29,10 @@ use std::time::Duration;
 /// How often the list has the files its threads changed counted again, while it shows.
 const CHANGES_POLL: Duration = Duration::from_secs(10);
 
+/// How many closed threads, or found by a search, the list shows at first, and adds each
+/// time its end comes near.
+pub(super) const LIST_PAGE: usize = 30;
+
 /// A count is meaningful only in the workspace that was queried.
 struct WorkspaceCount {
     revision: u64,
@@ -41,7 +45,8 @@ struct WorkspaceCount {
 pub(super) struct ListedChanges {
     entries: HashMap<ThreadId, WorkspaceCount>,
     counting: bool,
-    drawn: bool,
+    /// The threads the list showed when it was last drawn, since the last count.
+    drawn: Vec<ThreadId>,
 }
 
 impl ListedChanges {
@@ -50,7 +55,7 @@ impl ListedChanges {
     }
 
     fn needs_refresh(&self, threads: &[&Thread]) -> bool {
-        threads.len() != self.entries.len() || threads.iter().any(|thread| self.current(thread).is_none())
+        threads.iter().any(|thread| self.current(thread).is_none())
     }
 
     /// Retain the last known count while refreshing the same workspace.
@@ -59,7 +64,7 @@ impl ListedChanges {
             let files = self.current(thread).and_then(|entry| entry.files);
             (thread.id.clone(), WorkspaceCount { revision: thread.workspace_revision, files })
         }).collect();
-        self.drawn = false;
+        self.drawn.clear();
         self.counting = !self.entries.is_empty();
         self.entries.keys().cloned().collect()
     }
@@ -99,14 +104,18 @@ struct Listing<'a> {
     /// Where each active thread comes among them, and how it is kept.
     active: HashMap<&'a ThreadId, (usize, &'a ActiveThread)>,
     searching: bool,
+    /// Whether more threads follow the ones of `rest`.
+    has_more: bool,
 }
 
 impl<'a> Listing<'a> {
+    /// The list of `threads` as `query` narrows it, `limit` at most besides the active ones.
     fn new(
         threads: Vec<&'a Thread>,
         projects: &[Project],
         active: &'a [ActiveThread],
         query: &str,
+        limit: usize,
     ) -> Self {
         let query = query.trim().to_lowercase();
         let searching = !query.is_empty();
@@ -123,7 +132,14 @@ impl<'a> Listing<'a> {
             .partition(|t| !searching && active.contains_key(&t.id));
         on_top.sort_by_key(|t| active[&t.id].0);
         rest.sort_by_key(|t| std::cmp::Reverse(t.updated_at_ms));
-        Self { on_top, rest, active, searching }
+        let has_more = rest.len() > limit;
+        rest.truncate(limit);
+        Self { on_top, rest, active, searching, has_more }
+    }
+
+    /// The threads it shows.
+    fn shown(&self) -> Vec<&'a Thread> {
+        self.on_top.iter().chain(&self.rest).copied().collect()
     }
 
     /// How the dot of `thread` stands; `None` when it is active no longer.
@@ -170,7 +186,7 @@ fn connection_trouble(
 }
 
 /// The threads of the chat of `store` that its list shows.
-fn paged_threads(store: &AppStore) -> Vec<&Thread> {
+fn threads_in_list(store: &AppStore) -> Vec<&Thread> {
     let active: HashSet<_> = store.active.list().into_iter().map(|entry| entry.id).collect();
     store.listed_threads().filter(|thread| in_tree(thread, active.contains(&thread.id))).collect()
 }
@@ -319,9 +335,16 @@ impl ChatView {
         })
     }
 
-    /// Refresh counts when threads enter the list or move between workspaces.
-    fn drawn_with(&mut self, changed: bool, cx: &mut Context<Self>) {
-        self.listed_changes.drawn = true;
+    /// Show the next page of the list.
+    pub(super) fn list_more(&mut self, cx: &mut Context<Self>) {
+        self.listed += LIST_PAGE;
+        cx.notify();
+    }
+
+    /// The list was drawn with the threads `drawn`. Refresh counts when threads enter it or
+    /// move between workspaces.
+    fn drawn_with(&mut self, drawn: Vec<ThreadId>, changed: bool, cx: &mut Context<Self>) {
+        self.listed_changes.drawn = drawn;
         if !self.listed_changes.counting && changed {
             let this = cx.entity().downgrade();
             cx.defer(move |cx| {
@@ -335,11 +358,12 @@ impl ChatView {
     /// way. What it answers of a thread that moved since is left out.
     fn count_listed_changes(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
-        let shown = self.screen == Screen::Threads && self.listed_changes.drawn;
+        let shown = self.screen == Screen::Threads && !self.listed_changes.drawn.is_empty();
         if !shown || store.conn != ConnState::Connected || self.listed_changes.counting {
             return;
         }
-        let thread_ids = self.listed_changes.begin(paged_threads(store).into_iter());
+        let drawn: HashSet<_> = self.listed_changes.drawn.drain(..).collect();
+        let thread_ids = self.listed_changes.begin(store.listed_threads().filter(|thread| drawn.contains(&thread.id)));
         if thread_ids.is_empty() {
             return;
         }
@@ -386,13 +410,15 @@ impl ChatView {
         let search = self.search.clone();
         let query = search.read(cx).value().to_string();
         let store = self.store.read(cx);
-        let threads = paged_threads(store);
-        let changed = self.listed_changes.needs_refresh(&threads);
+        let threads = threads_in_list(store);
         let active = store.active.list();
-        let listing = Listing::new(threads, &store.workspace.projects, &active, &query);
+        let listing = Listing::new(threads, &store.workspace.projects, &active, &query, self.listed);
+        let shown = listing.shown();
+        let changed = self.listed_changes.needs_refresh(&shown);
+        let drawn = shown.iter().map(|thread| thread.id.clone()).collect();
         let list = self.phone_list(&listing, p, cx);
         let connection = connection_trouble(&store.conn, store.remote(), p);
-        self.drawn_with(changed, cx);
+        self.drawn_with(drawn, changed, cx);
         let start = self.header_start(p, cx);
         let search = Input::new(&search)
             .appearance(false)
@@ -498,7 +524,7 @@ mod tests {
         draft.draft = Some("  Older plan\nDetails".into());
         assert!(in_tree(&draft, false));
         let active = [&older, &newer].map(|thread| ActiveThread { id: thread.id.clone(), unread: false, touched_at_ms: 0 });
-        let list = |query| Listing::new(vec![&newer, &draft, &older], &[], &active, query);
+        let list = |query| Listing::new(vec![&newer, &draft, &older], &[], &active, query, LIST_PAGE);
         let all = list("");
         assert_eq!(all.on_top.iter().map(|t| row_title(t)).collect::<Vec<_>>(), ["older", "newer"]);
         assert_eq!(row_title(all.rest[0]), "Older plan");
@@ -507,6 +533,18 @@ mod tests {
         assert_eq!(filtered.rest.iter().map(|t| row_title(t)).collect::<Vec<_>>(), ["Older plan", "older"]);
         assert!(filtered.dot(&older).is_some() && filtered.dot(&draft).is_none());
         assert!(list("unrelated").none_match());
+    }
+
+    #[test]
+    fn a_page_holds_the_newest_closed_threads_and_every_active_one() {
+        let threads: Vec<_> = (0..5).map(|n| thread(&n.to_string(), n)).collect();
+        let active = [ActiveThread { id: threads[0].id.clone(), unread: false, touched_at_ms: 0 }];
+        let shown = |limit| {
+            let list = Listing::new(threads.iter().collect(), &[], &active, "", limit);
+            (list.shown().iter().map(|thread| thread.id.0.as_str()).collect::<Vec<_>>(), list.has_more)
+        };
+        assert_eq!(shown(2), (vec!["0", "4", "3"], true));
+        assert_eq!(shown(4), (vec!["0", "4", "3", "2", "1"], false));
     }
 
     #[test]
