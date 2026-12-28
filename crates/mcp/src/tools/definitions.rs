@@ -678,6 +678,7 @@ impl Tool {
                     "context_lines": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Unchanged lines on each side of a diff hunk. Defaults to Git’s configured context." },
                     "diff": { "type": "boolean", "description": "Include each file's unified diff (default false).", "default": false },
                     "include_revert_versions": { "type": "boolean", "description": "Include each change's revert_version, which reverting by reviewed_changes checks (default false).", "default": false },
+                    "count_only": { "type": "boolean", "description": "Return changed_files, how many files are changed, instead of the changes; the other options don't matter then (default false).", "default": false },
                     "project": project(),
                 }), &[]),
                 "annotations": { "readOnlyHint": true },

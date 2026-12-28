@@ -432,6 +432,12 @@ async fn a_revert_takes_only_the_changes_as_the_phone_was_given_them() {
         assert_eq!(diff.contains("\n last"), lines >= 2);
     }
 
+    let counted = session.call(calls::tool("get_git_changes", serde_json::json!({ "project": project, "count_only": true }))).await.unwrap();
+    let listed = session.call(calls::tool("get_git_changes", serde_json::json!({ "project": project }))).await.unwrap();
+    assert_eq!(counted["changed_files"], listed["changes"].as_array().unwrap().len());
+    assert_eq!((&counted["repository"], &counted["branch"]), (&listed["repository"], &listed["branch"]));
+    assert!(counted.get("changes").is_none());
+
     let versions = || async {
         let listed = session.call(calls::tool("get_git_changes", serde_json::json!({ "project": project, "include_revert_versions": true }))).await.unwrap();
         let changes = listed["changes"].as_array().unwrap().clone();

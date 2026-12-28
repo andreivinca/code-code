@@ -110,6 +110,12 @@ impl ScriptedMachine {
                 }
                 Ok(listing)
             }
+            "get_git_changes" if api && args["count_only"] == true => {
+                let mut listing = self.git_changes()?;
+                let changes = listing.as_object_mut().unwrap().remove("changes").unwrap();
+                listing["changed_files"] = json!(changes.as_array().unwrap().len());
+                Ok(listing)
+            }
             "get_git_changes" if api => self.git_changes(),
             "revert_git_changes" if api => self.revert_git_changes(&args["reviewed_changes"]),
             "get_git_changes" => Ok(json!({ "repository": null })),

@@ -104,6 +104,52 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
     fixture.wait("change-0", true, cx);
 }
 
+/// Of thousands of changes only the rows on the screen are drawn, the last
+/// ones once scrolled to; a file's whole width comes in sideways.
+#[gpui_kit::test]
+fn thousands_of_changes_draw_only_the_rows_on_the_screen(cx: &mut TestAppContext) {
+    use gpui_kit::px;
+    const ADDED: usize = 2000;
+    let fixture = Fixture::for_navigation(cx);
+    cx.simulate_window_resize(fixture.window, gpui_kit::size(px(360.), px(780.)));
+    let api = fixture.the_project_named(PROJECT);
+    for ix in 0..ADDED {
+        std::fs::write(api.dir.join(format!("src/z{ix:04}.txt")), "").unwrap();
+    }
+    std::fs::write(api.dir.join(format!("src/y{}.txt", "-wide".repeat(20))), "").unwrap();
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
+    fixture.open_page("changes", cx);
+    fixture.wait("change-0", false, cx);
+    fixture.finish_page_entrance(cx);
+    let drawn = |fixture: &Fixture, cx: &mut TestAppContext| -> Vec<usize> {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            (0..ADDED + 2).filter(|ix| window.try_find(SharedString::from(format!("change-{ix}"))).is_some()).collect()
+        }).unwrap()
+    };
+    let first = drawn(&fixture, cx);
+    assert!(!first.is_empty() && first.len() < 40, "{} rows drawn", first.len());
+
+    let left = |fixture: &Fixture, cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("change-0").bounds().left()
+    }).unwrap();
+    let start = left(&fixture, cx);
+    let width = cx.update_window(fixture.window, |_, window, _| window.find("change-0").bounds().size.width).unwrap();
+    assert!(width > px(300.), "a row can be tapped only on its name: {width:?}");
+    fixture.pan(300., -200., 0., TouchPhase::Ended, cx);
+    assert!(left(&fixture, cx) <= start - px(150.), "the widest row, off the screen, doesn't let the rows scroll sideways");
+
+    fixture.pan(180., 0., -200_000., TouchPhase::Ended, cx);
+    let last = drawn(&fixture, cx);
+    assert!(last.len() < 40 && last.iter().all(|ix| !first.contains(ix)), "{last:?}");
+
+    fixture.tap_label("Filter changes", cx);
+    fixture.type_text("session", cx);
+    fixture.wait("change-0", false, cx);
+    assert_eq!(drawn(&fixture, cx), [0]);
+}
+
 /// Reverting a folder while the filter hides some of its files reverts only
 /// those shown, and the confirmation says which.
 #[gpui_kit::test]

@@ -9,7 +9,9 @@
 //! were shown: the machine refuses it when one changed since.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 
 use code_code_core::document;
 use code_code_core::git::{ChangeKind, ChangeNode, change_tree};
@@ -19,11 +21,12 @@ use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu};
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TestSupportExt as _, Window, div, px, rgb,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ListAlignment, ListHorizontalSizingBehavior, ListSizingBehavior, ListState,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, UniformListScrollHandle, Window, div, list, px, rgb, uniform_list,
 };
 use gpui_material_symbols::Symbol;
 
@@ -46,6 +49,9 @@ const NAMED_PATHS: usize = 5;
 /// The height of the list of all a revert does, under its confirmation.
 const EFFECTS_HEIGHT: f32 = 160.;
 
+/// How far past the edges of that list its lines are drawn ahead.
+const EFFECTS_OVERDRAW: f32 = 80.;
+
 /// The project's changes.
 pub(super) struct ChangesView {
     machine: Entity<Machine>,
@@ -58,6 +64,9 @@ pub(super) struct ChangesView {
     layout: Layout,
     /// The folders of the tree whose rows are hidden, by their paths ("src/Api/").
     collapsed: HashSet<String>,
+    /// The rows of the changes shown, until what they are made from changes.
+    rows: Option<Rows>,
+    scroll: UniformListScrollHandle,
     /// Why the last revert failed.
     error: Option<String>,
     /// The read of the changes on its way; a new one replaces it.
@@ -91,14 +100,32 @@ enum Picked {
     Folder(String),
 }
 
+/// The rows the filter, the layout and the collapsed folders leave of the
+/// changes, of which only those on the screen are drawn.
+struct Rows {
+    rows: Vec<Row>,
+    /// The row that needs the most room, whose width all of them scroll by.
+    widest: Option<usize>,
+    /// How many changes the filter keeps, in collapsed folders too.
+    kept: usize,
+}
+
+/// A row of the changes.
+enum Row {
+    /// The folder of the tree at `path`, saying `label`, `depth` folders in.
+    Folder { path: String, label: String, depth: usize },
+    /// The `ix`th change, `depth` folders in; in the list when None.
+    File { ix: usize, depth: Option<usize> },
+}
+
 impl EventEmitter<Ask> for ChangesView {}
 
 impl ChangesView {
     pub(super) fn new(machine: Entity<Machine>, target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter changes"));
-        let filtered = cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
+        let filtered = cx.subscribe(&filter, |this, _, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
-                cx.notify();
+                this.lay_out_again(cx);
             }
         });
         Self {
@@ -109,6 +136,8 @@ impl ChangesView {
             filter,
             layout: Layout::Tree,
             collapsed: HashSet::new(),
+            rows: None,
+            scroll: UniformListScrollHandle::new(),
             error: None,
             loading: None,
             reverting: None,
@@ -136,7 +165,7 @@ impl ChangesView {
                     }
                     Err(err) => this.shown = Shown::Failed(format!("{err:#}")),
                 }
-                cx.notify();
+                this.lay_out_again(cx);
             });
         }));
     }
@@ -170,12 +199,14 @@ impl ChangesView {
         let title = SharedString::from(format!("Revert the changes to {name}?"));
         let detail = SharedString::from(revert_detail(&targets));
         let listed = targets.len() > NAMED_PATHS;
-        let effects: Vec<SharedString> = targets.iter().map(|change| SharedString::from(effect(change))).collect();
+        let effects: Rc<[SharedString]> = targets.iter().map(|change| SharedString::from(effect(change))).collect();
+        let effects_shown = ListState::new(effects.len(), ListAlignment::Top, px(EFFECTS_OVERDRAW));
         let view = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let (view, reviewed, seen) = (view.clone(), reviewed.clone(), seen.clone());
             let description = v_flex().gap_2().child(detail.clone()).when(listed, |d| {
-                d.child(div().id("revert-effects").max_h(px(EFFECTS_HEIGHT)).overflow_y_scroll().restrict_scroll_to_axis().children(effects.iter().map(|effect| div().child(effect.clone()))))
+                let effects = effects.clone();
+                d.child(list(effects_shown.clone(), move |ix, _, _| div().child(effects[ix].clone()).into_any_element()).h(px(EFFECTS_HEIGHT)))
             });
             alert.title(title.clone()).description(description).show_cancel(true).ok_text("Revert").ok_variant(ButtonVariant::Danger).on_ok(move |_, _, cx| {
                 let _ = view.update(cx, |this, cx| this.revert(reviewed.clone(), &seen, cx));
@@ -207,7 +238,7 @@ impl ChangesView {
                         this.error = Some(format!("{err:#}"));
                     }
                 }
-                cx.notify();
+                this.lay_out_again(cx);
             });
         }));
         cx.notify();
@@ -218,6 +249,13 @@ impl ChangesView {
         if !self.collapsed.remove(path) {
             self.collapsed.insert(path.to_owned());
         }
+        self.lay_out_again(cx);
+    }
+
+    /// Make the rows again when they are next drawn, as what they are made
+    /// from changed.
+    fn lay_out_again(&mut self, cx: &mut Context<Self>) {
+        self.rows = None;
         cx.notify();
     }
 
@@ -234,58 +272,86 @@ impl ChangesView {
             ],
             cx.listener(|this, layout: &Layout, _, cx| {
                 this.layout = *layout;
-                cx.notify();
+                this.lay_out_again(cx);
             }),
         );
         h_flex().px(p.gutter).pb_2().gap_2().items_center().child(div().flex_1().min_w_0().child(filter)).child(switch)
     }
 
-    /// The rows of `changes` the filter keeps, in the chosen layout, under
-    /// the revert on its way or why the last one failed.
-    fn rows(&self, changes: &Changes, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let reverting = self.reverting.is_some().then(|| ui::note("Reverting…", p.muted_foreground, p).into_any_element());
-        let error = self.error.clone().map(|why| ui::note(why, p.danger, p).id("changes-error").test_support().into_any_element());
-        let notes = reverting.into_iter().chain(error);
-        if changes.repository.is_none() {
-            return notes.chain([ui::note("The project isn't in git.", p.muted_foreground, p).into_any_element()]).collect();
-        }
-        if changes.changes.is_empty() {
-            return notes.chain([ui::note("No changes.", p.muted_foreground, p).into_any_element()]).collect();
-        }
+    /// The rows of `changes` the filter keeps, in the chosen layout.
+    fn lay_out(&self, changes: &Changes, window: &Window, cx: &Context<Self>) -> Rows {
         let kept = self.kept(changes, cx);
-        if kept.is_empty() {
-            return notes.chain([ui::note("No change matches the filter.", p.muted_foreground, p).into_any_element()]).collect();
-        }
-        let count = ui::section(count_title(kept.len(), changes.changes.len()), p).id("changes-count").test_support().into_any_element();
+        let count = kept.len();
         let mut rows = Vec::new();
         match self.layout {
-            Layout::List => {
-                for (ix, change) in kept {
-                    rows.push(self.file_row(ix, change, None, p, cx));
-                }
-            }
-            Layout::Tree => {
-                let tree = change_tree(kept.into_iter().map(|(ix, change)| (ix, change.relative_path.as_str())));
-                self.tree_rows(&tree, 0, &changes.changes, p, cx, &mut rows);
-            }
+            Layout::List => rows.extend(kept.into_iter().map(|(ix, _)| Row::File { ix, depth: None })),
+            Layout::Tree => self.tree_rows(change_tree(kept.into_iter().map(|(ix, change)| (ix, change.relative_path.as_str()))), 0, &mut rows),
         }
-        notes.chain([count, ui::sideways("change-paths", ui::tree(rows, p)).into_any_element()]).collect()
+        let widest = ui::widest_tree_row(rows.iter().map(|row| row.texts(&changes.changes)), window);
+        Rows { rows, widest, kept: count }
     }
 
     /// The rows of `nodes`, `depth` folders in, and of what is in those of
     /// their folders not collapsed, into `rows`.
-    fn tree_rows(&self, nodes: &[ChangeNode], depth: usize, changes: &[Change], p: &Palette, cx: &mut Context<Self>, rows: &mut Vec<AnyElement>) {
+    fn tree_rows(&self, nodes: Vec<ChangeNode>, depth: usize, rows: &mut Vec<Row>) {
         for node in nodes {
             match node {
                 ChangeNode::Folder { path, label, children } => {
-                    rows.push(self.folder_row(path, label, depth, p, cx));
-                    if !self.collapsed.contains(path) {
-                        self.tree_rows(children, depth + 1, changes, p, cx, rows);
+                    let expanded = !self.collapsed.contains(&path);
+                    rows.push(Row::Folder { path, label, depth });
+                    if expanded {
+                        self.tree_rows(children, depth + 1, rows);
                     }
                 }
-                ChangeNode::File { ix, .. } => rows.push(self.file_row(*ix, &changes[*ix], Some(depth), p, cx)),
+                ChangeNode::File { ix, .. } => rows.push(Row::File { ix, depth: Some(depth) }),
             }
         }
+    }
+
+    /// The rows in `range`, those on the screen.
+    fn draw_rows(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (Shown::Changes(changes), Some(laid_out)) = (&self.shown, &self.rows) else {
+            return Vec::new();
+        };
+        let p = Palette::of(cx);
+        laid_out.rows[range]
+            .iter()
+            .map(|row| match row {
+                Row::Folder { path, label, depth } => self.folder_row(path, label, *depth, &p, cx),
+                Row::File { ix, depth } => self.file_row(*ix, &changes.changes[*ix], *depth, &p, cx),
+            })
+            .collect()
+    }
+
+    /// What the tab shows under its toolbar: the changes, or why there are none.
+    fn body(&mut self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let note = |text: &str| ui::note(text.to_owned(), p.muted_foreground, p).into_any_element();
+        let changes = match &self.shown {
+            Shown::Loading => return note("Loading…"),
+            Shown::Failed(why) => return ui::note(why.clone(), p.danger, p).into_any_element(),
+            Shown::Changes(changes) if changes.repository.is_none() => return note("The project isn't in git."),
+            Shown::Changes(changes) if changes.changes.is_empty() => return note("No changes."),
+            Shown::Changes(changes) => changes,
+        };
+        let total = changes.changes.len();
+        let laid_out = match self.rows.take() {
+            Some(rows) => rows,
+            None => self.lay_out(changes, window, cx),
+        };
+        let Rows { rows, widest, kept } = self.rows.insert(laid_out);
+        if *kept == 0 {
+            return note("No change matches the filter.");
+        }
+        let count = ui::section(count_title(*kept, total), p).id("changes-count").test_support();
+        let mut rows = uniform_list("change-paths", rows.len(), cx.processor(|this, range, _, cx| this.draw_rows(range, cx)))
+            .with_width_from_item(*widest)
+            .with_sizing_behavior(ListSizingBehavior::Infer)
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            .track_scroll(&self.scroll)
+            .min_h_0();
+        rows.style().restrict_scroll_to_axis = Some(true);
+        let bar = Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always);
+        v_flex().min_h_0().child(count).child(ui::tree(rows, p).relative().min_h_0().child(bar)).into_any_element()
     }
 
     /// The row of the folder at `path`, saying `label`, `depth` folders in:
@@ -295,6 +361,7 @@ impl ChangesView {
         let expanded = !self.collapsed.contains(path);
         let toggled = path.to_owned();
         ui::tree_row(SharedString::from(format!("change-folder-{path}")), depth, p)
+            .w_full()
             .child(ui::disclosure(Some(expanded), p))
             .child(ui::folder_icon(expanded))
             .child(div().whitespace_nowrap().child(label.to_owned()))
@@ -308,7 +375,7 @@ impl ChangesView {
     /// beside its name, in the tree `depth` folders in. A tap opens its diff
     /// or the current picture. A long press offers to revert it.
     fn file_row(&self, ix: usize, change: &Change, depth: Option<usize>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let (folder, name) = change.relative_path.rsplit_once('/').unwrap_or(("", &change.relative_path));
+        let (folder, name) = folder_and_name(change);
         let deleted = change.kind == ChangeKind::Deleted;
         let machine = self.machine.read(cx).id().to_owned();
         let ask = if !deleted && document::is_image(Path::new(&change.path)) {
@@ -318,6 +385,7 @@ impl ChangesView {
         };
         let in_list = depth.is_none();
         ui::tree_row(SharedString::from(format!("change-{ix}")), depth.unwrap_or_default(), p)
+            .w_full()
             .when(!in_list, |row| row.child(ui::disclosure(None, p)))
             .child(Icon::new(IconName::File).flex_none().text_color(p.muted_foreground))
             .child(div().whitespace_nowrap().when(deleted, |d| d.line_through().text_color(p.muted_foreground)).child(name.to_owned()))
@@ -348,6 +416,22 @@ impl ChangesView {
     }
 }
 
+impl Row {
+    /// How many folders in it is, its name and what it says beside it.
+    fn texts<'a>(&'a self, changes: &'a [Change]) -> (usize, &'a str, &'a str) {
+        match self {
+            Row::Folder { label, depth, .. } => (*depth, label, ""),
+            Row::File { ix, depth } => {
+                let (folder, name) = folder_and_name(&changes[*ix]);
+                match depth {
+                    Some(depth) => (*depth, name, ""),
+                    None => (0, name, folder),
+                }
+            }
+        }
+    }
+}
+
 impl Picked {
     /// Whether `change` is what it names, or in it.
     fn holds(&self, change: &Change) -> bool {
@@ -356,6 +440,11 @@ impl Picked {
             Picked::Folder(path) => change.relative_path.starts_with(path.as_str()),
         }
     }
+}
+
+/// The folder of `change` in the repository, empty at its top, and its name.
+fn folder_and_name(change: &Change) -> (&str, &str) {
+    change.relative_path.rsplit_once('/').unwrap_or(("", &change.relative_path))
 }
 
 /// `targets` as the machine is to revert them, each with the version it gave;
@@ -429,16 +518,14 @@ fn kind_color(kind: ChangeKind) -> Hsla {
 }
 
 impl Render for ChangesView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let shown = match &self.shown {
-            Shown::Loading => vec![ui::note("Loading…", p.muted_foreground, &p).into_any_element()],
-            Shown::Changes(changes) => self.rows(changes, &p, cx),
-            Shown::Failed(why) => vec![ui::note(why.clone(), p.danger, &p).into_any_element()],
-        };
+        let reverting = self.reverting.is_some().then(|| ui::note("Reverting…", p.muted_foreground, &p));
+        let error = self.error.clone().map(|why| ui::note(why, p.danger, &p).id("changes-error").test_support());
         let refresh = ui::header_button("refresh-changes", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.load(cx)));
         let header = ui::header(Some(ui::back(cx)), format!("{} · Changes", self.target.project.name), Some(refresh.into_any_element()), &p);
-        ui::screen("changes", v_flex().child(header).child(self.toolbar(&p, cx)), ui::page().children(shown))
+        let body = ui::page().flex_1().min_h_0().children(reverting).children(error).child(self.body(&p, window, cx));
+        v_flex().size_full().child(header).child(self.toolbar(&p, cx)).child(body)
     }
 }
 

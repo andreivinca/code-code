@@ -7,7 +7,7 @@ use code_code_core::Ide;
 use code_code_core::ide::switch_checkout_branch;
 use code_code_core::paths::same_path;
 use code_code_core::runtime::{self, Model};
-use code_code_core::workspace::{Command, Reply, Workspace, WorkspaceState as _};
+use code_code_core::workspace::{Command, RepoChanges, Reply, Workspace, WorkspaceState as _};
 use code_code_core::git;
 use serde_json::{Value, json};
 
@@ -18,6 +18,9 @@ use crate::ToolArgs;
 /// and the versions to revert them by when asked.
 pub(super) async fn get_git_changes(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
+    if args.boolean("count_only", false)? {
+        return count_of(&workspace).await;
+    }
     let with_diffs = args.boolean("diff", false)?;
     let with_versions = args.boolean("include_revert_versions", false)?;
     let context = args.value("context_lines").map(|value| {
@@ -26,14 +29,27 @@ pub(super) async fn get_git_changes(target: &Target, args: &ToolArgs) -> anyhow:
     changes_of(&workspace, with_diffs, with_versions, args.string("path")?, context).await
 }
 
-/// The working tree's changes of `workspace`, with each one's diff and the version
-/// to revert it by ([`git::revert_versions`]) when asked.
-async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_versions: bool, path: Option<&str>, context: Option<u16>) -> anyhow::Result<Value> {
+/// How many files of the working tree of `workspace` are changed, without the changes.
+async fn count_of(workspace: &Model<Workspace>) -> anyhow::Result<Value> {
+    Ok(match read_changes(workspace).await? {
+        Some(repo) => json!({ "repository": repo.root, "branch": workspace.read().branch(), "changed_files": repo.changes.len() }),
+        None => json!({ "repository": null }),
+    })
+}
+
+/// The changes git lists in the working tree of `workspace`; `None` outside a repository.
+async fn read_changes(workspace: &Model<Workspace>) -> anyhow::Result<Option<RepoChanges>> {
     let request = workspace.update(|w| w.apply(*AGENTS, Command::GitChanges));
     let Reply::Changes(changes) = request.await? else {
         anyhow::bail!("Git changes answered something else");
     };
-    let Some(mut repo) = changes else {
+    Ok(changes)
+}
+
+/// The working tree's changes of `workspace`, with each one's diff and the version
+/// to revert it by ([`git::revert_versions`]) when asked.
+async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_versions: bool, path: Option<&str>, context: Option<u16>) -> anyhow::Result<Value> {
+    let Some(mut repo) = read_changes(workspace).await? else {
         return Ok(json!({ "repository": null }));
     };
     if let Some(path) = path {

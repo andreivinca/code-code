@@ -18,7 +18,7 @@ pub(super) use code_code_touch_kit::icon_segments;
 pub(super) use self::data::item_icon;
 pub(super) use self::forms::{action, actions, card, choice, code, field, group_label, main_button, switch_field};
 pub(super) use self::navigation::{app_bar, back, colored_button, count_badge, header, header_button, header_row, drawn_action, icon_action, round_button};
-pub(super) use self::project::{disclosure, folder_icon, tile, tree, tree_row};
+pub(super) use self::project::{disclosure, folder_icon, tile, tree, tree_row, widest_tree_row};
 
 /// Sabra2's spacing scale (its `SabraSpacing`): every padding and gap of the
 /// phone's screens is one of these steps.
@@ -142,23 +142,19 @@ pub(super) fn toast(id: &'static str, text: impl Into<SharedString>, covered: Pi
     h_flex().absolute().left_0().right_0().bottom(covered + TOAST_BOTTOM).justify_center().child(message)
 }
 
-/// Let the rows share their natural width and scroll together within a vertical page.
-pub(super) fn sideways(id: &'static str, rows: Div) -> impl IntoElement {
-    h_flex().id(id).w_full().overflow_x_scroll().restrict_scroll_to_axis().child(rows.flex_none().min_w_full())
-}
-
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Context, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollSource, Styled as _, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px};
+    use gpui_kit::{Context, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollSource, StatefulInteractiveElement as _, Styled as _, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px};
 
-    use super::screen;
+    use super::{h_flex, screen};
 
     /// A screen whose body is taller than the window.
     struct Tall;
 
     impl Render for Tall {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            screen("tall", div(), super::sideways("wide", div().h(px(4000.)).whitespace_nowrap().debug_selector(|| "body".into()).child("A long line ".repeat(500))))
+            let wide = div().flex_none().min_w_full().h(px(4000.)).whitespace_nowrap().debug_selector(|| "body".into()).child("A long line ".repeat(500));
+            screen("tall", div(), h_flex().id("wide").w_full().overflow_x_scroll().restrict_scroll_to_axis().child(wide))
         }
     }
 

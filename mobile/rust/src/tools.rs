@@ -20,7 +20,7 @@ use code_code_remote_protocol::files;
 pub use code_code_remote_protocol::files::FileText;
 use loft_protocol::ThreadId;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Value, json};
 
 /// What the tools of a project's pages act on: the project, or the workspace one of
@@ -73,6 +73,18 @@ pub struct Changes {
     pub branch: Option<String>,
     #[serde(default)]
     pub changes: Vec<Change>,
+}
+
+/// How many files a project has changed.
+#[derive(Deserialize)]
+struct ChangeCount {
+    repository: Option<String>,
+    #[serde(default)]
+    branch: Option<String>,
+    /// `None` from an older code-code, which lists the changes instead.
+    changed_files: Option<usize>,
+    #[serde(default)]
+    changes: Vec<IgnoredAny>,
 }
 
 /// A changed file.
@@ -411,8 +423,8 @@ pub async fn terminal_output(session: Session, target: Target, terminal: String)
 /// The branch of `target` and how many files it has changed in git; `None`
 /// when it isn't in git.
 pub async fn project_git(session: Session, target: Target) -> Result<Option<ProjectGit>> {
-    let changes: Changes = call(&session, &target, "get_git_changes", json!({ "project": target.project.path })).await?;
-    Ok(changes.repository.map(|_| ProjectGit { branch: changes.branch, changed_files: changes.changes.len() }))
+    let count: ChangeCount = call(&session, &target, "get_git_changes", json!({ "project": target.project.path, "count_only": true })).await?;
+    Ok(count.repository.map(|_| ProjectGit { branch: count.branch, changed_files: count.changed_files.unwrap_or(count.changes.len()) }))
 }
 
 /// The page of the newest version of the artifact named `name` that chat
