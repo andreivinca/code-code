@@ -355,6 +355,27 @@ fn a_stopped_agent_is_left_alone_and_so_is_a_closed_one() {
 }
 
 #[test]
+fn an_agent_closed_with_the_threads_it_started_is_not_woken() {
+    play(|fixture| async move {
+        let lead = fixture.start("hello", None).await;
+        fixture.rests_after(&lead, 1).await;
+        let child = fixture.start(HANG, Some(&lead)).await;
+        let close = async |stop: bool| {
+            let (link, lead) = (fixture.link().await, ThreadId(lead.clone()));
+            run(async move { crate::closing::close_over(crate::link::stream(link), lead, stop).await }).await.unwrap()
+        };
+        let running = close(false).await;
+        assert!(running.len() == 1 && running[0].ends_with("Its agent, which is working"), "{running:?}");
+        assert_eq!(fixture.read(&child).await["last_turn"]["status"], "running");
+        assert!(close(true).await.is_empty());
+        fixture.rests_after(&child, 1).await;
+        runtime::sleep(A_WHILE).await;
+        assert_eq!((fixture.follows(), fixture.read(&lead).await["turns"].as_u64()), (0, Some(1)));
+        assert!(close(false).await.is_empty(), "the closed thread it started is still said to be open");
+    });
+}
+
+#[test]
 fn what_happens_in_watched_threads_is_logged() {
     play(|fixture| async move {
         let lead = fixture.start("hello", None).await;

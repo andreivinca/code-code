@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use agent_chat_ui::active::{ActiveDot, ActiveThreads as _, DotState, ThreadSet};
 use agent_chat_ui::chat::{ChatView, SwitchRow};
-use agent_chat_ui::closing::{ThreadClose, close_idle};
+use agent_chat_ui::closing::{ThreadClose, close_idle, in_closing_order};
 use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::AppStore;
 use code_code_chat::kept::KeptChat;
@@ -312,11 +312,13 @@ impl ProjectThreads {
         Ok(())
     }
 
-    /// Show the first active thread of all the projects besides `closed` of `owner`, which its
-    /// host may still list as active; hide the Chat panel when there is none.
-    pub(super) fn show_after(&mut self, owner: &ProjectRef, closed: &ThreadId, cx: &mut Context<Self>) {
+    /// Show the first active thread of all the projects besides `closed` of `owner` and those
+    /// that closed with it, as its chat's `store` heard: its host may still list them as
+    /// active here. Hide the Chat panel when there is none.
+    pub(super) fn show_after(&mut self, owner: &ProjectRef, closed: &ThreadId, store: &Entity<AppStore>, cx: &mut Context<Self>) {
+        let store = store.read(cx);
         let next = self.rows(ThreadSet::Active, cx).into_iter().find(|row| {
-            matches!(row.owner, ThreadOwner::Project(_)) && (*row.owner.machine() != owner.machine || row.dot.id != *closed)
+            matches!(row.owner, ThreadOwner::Project(_)) && (*row.owner.machine() != owner.machine || (row.dot.id != *closed && !store.is_closed(&row.dot.id)))
         });
         match next {
             Some(next) => self.select(&next.owner, next.dot.id, cx),
@@ -368,8 +370,9 @@ impl ProjectThreads {
     /// Close every active thread neither shown nor at work, but those something of which
     /// still runs.
     pub fn close_idle(&mut self, cx: &mut Context<Self>) {
-        let idle = self.rows(ThreadSet::Active, cx).into_iter().filter(|row| row.dot.state.can_close_as_idle());
-        let threads = idle.filter_map(|row| self.closing(&row.owner, &row.dot.id, cx)).collect();
+        let idle = self.rows(ThreadSet::Active, cx).into_iter().filter(|row| row.dot.state.can_close_as_idle()).collect();
+        let idle = in_closing_order(idle, |row| (&row.dot.id, row.dot.started_by.as_ref()));
+        let threads = idle.into_iter().filter_map(|row| self.closing(&row.owner, &row.dot.id, cx)).collect();
         close_idle(threads, cx);
     }
 

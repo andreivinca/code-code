@@ -1,6 +1,7 @@
 //! What the chats ask the window to do, and what is done with their threads from outside
 //! them: opening a file an agent names, starting, showing and closing threads.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -219,8 +220,8 @@ impl App {
 
     /// Close `threads`, one after the other: two may share a workspace, which ends with the
     /// last. One of which something still runs stays open.
-    pub(super) fn close_idle_threads(&mut self, mut threads: Vec<(ChatOf, ThreadId)>) {
-        if let Some((of, id)) = threads.pop() {
+    pub(super) fn close_idle_threads(&mut self, mut threads: VecDeque<(ChatOf, ThreadId)>) {
+        if let Some((of, id)) = threads.pop_front() {
             self.closing(of, id, false, move |app, _, _, _| app.close_idle_threads(threads));
         }
     }
@@ -257,8 +258,13 @@ impl App {
         if matches!(of, ChatOf::Lead(_)) {
             return chat.perform(ChatAction::Open(PopupOf::Threads));
         }
-        let rows = self.chats.active_threads();
-        let next = rows.into_iter().find(|row| matches!(row.of, ChatOf::Project(_)) && (row.of.machine() != of.machine() || row.dot.id != *closed));
+        // The host may still list here those that closed with it, which the chat heard of.
+        let mut rows = self.chats.active_threads();
+        if let Some(chat) = self.chats.chat(of) {
+            let is_closed = |id: &ThreadId| chat.store.thread(id).is_some_and(|thread| thread.active_at_ms == Some(0));
+            rows.retain(|row| row.of.machine() != of.machine() || (row.dot.id != *closed && !is_closed(&row.dot.id)));
+        }
+        let next = rows.into_iter().find(|row| matches!(row.of, ChatOf::Project(_)));
         match next {
             Some(next) => self.show_thread(next.of, next.dot.id),
             None => self.show_chat(None),

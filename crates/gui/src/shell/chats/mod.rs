@@ -137,8 +137,8 @@ impl Shell {
         match next {
             Some(next) => store.update(cx, |store, cx| store.select_thread(next, cx)),
             None => {
-                let (threads, project, closed) = (self.threads.clone(), project.clone(), closed.clone());
-                cx.defer(move |cx| threads.update(cx, |threads, cx| threads.show_after(&project, &closed, cx)));
+                let (threads, project, closed, store) = (self.threads.clone(), project.clone(), closed.clone(), store.clone());
+                cx.defer(move |cx| threads.update(cx, |threads, cx| threads.show_after(&project, &closed, &store, cx)));
             }
         }
     }

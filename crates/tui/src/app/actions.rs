@@ -321,7 +321,7 @@ impl App {
                 }
             }
             Action::SwitchThread => self.overlay = Some(Overlay::Threads(ThreadList::new())),
-            Action::CloseIdleThreads => self.close_idle_threads(self.chats.idle_threads()),
+            Action::CloseIdleThreads => self.close_idle_threads(self.chats.idle_threads().into()),
             Action::LoadMoreThreads => {
                 if let Some(Overlay::Threads(threads)) = &mut self.overlay {
                     threads.load_more();

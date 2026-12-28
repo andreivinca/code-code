@@ -823,7 +823,8 @@ Short records of choices that are not obvious from the code. Newest last.
   own, unless another open thread works there. One tool does both, `close_chat_thread`, which
   agents and every UI call; it closes nothing while something runs or a file is unsaved, but
   answers what, and the UI asks its user before it calls again with `stop`. **Close idle** asks
-  nothing and leaves such threads open.
+  nothing and leaves such threads open. The open threads the agent started, and those theirs
+  did, close with it and count as running until the user agreed; reopening it opens none of them.
 - **Alternatives:** the host alone cannot end what the core runs, nor the core the agent without
   the host. Asking in each UI from what it knows would have missed what runs in a workspace that
   UI does not show.

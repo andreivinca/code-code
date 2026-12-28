@@ -53,6 +53,14 @@ pub fn in_family_order<T>(rows: Vec<T>, ids: impl Fn(&T) -> (&ThreadId, Option<&
     families(rows, ids).into_iter().flat_map(Family::into_rows).collect()
 }
 
+/// `rows` in the order to close them in: each after those its agent started, which would
+/// keep it open.
+pub fn in_closing_order<T>(rows: Vec<T>, ids: impl Fn(&T) -> (&ThreadId, Option<&ThreadId>)) -> Vec<T> {
+    let mut rows = in_family_order(rows, ids);
+    rows.reverse();
+    rows
+}
+
 /// `rows` with each under the row of the thread that started it, when that one is listed.
 /// `ids` gives a row's thread and the one that started it. A family stands where the first
 /// of its rows did, and the rows under one keep their order.

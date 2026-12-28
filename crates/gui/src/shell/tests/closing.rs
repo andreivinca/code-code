@@ -101,6 +101,61 @@ fn a_thread_closes_with_the_workspace_of_its_own(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_thread_closes_with_the_ones_its_agent_started_once_the_user_agrees(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let parent = fixture.new_thread(cx);
+    fixture.until_both_show(&parent, &fixture.app, cx);
+    fixture.send(&parent, cx);
+    let child = fixture.new_thread(cx);
+    fixture.put_under(&child, &parent);
+    let worktree = fixture.move_to_new_worktree(&child, cx);
+    fixture.until_both_show(&child, &worktree, cx);
+    fixture.send(&child, cx);
+    let grandchild = fixture.new_thread(cx);
+    fixture.put_under(&grandchild, &child);
+    fixture.until_both_show(&grandchild, &fixture.app, cx);
+    fixture.send(&grandchild, cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{parent}"), cx);
+    fixture.until_both_show(&parent, &fixture.app, cx);
+    let family = [&parent, &child, &grandchild];
+
+    fixture.press_close(&parent, cx);
+    fixture.wait("still-running", false, cx);
+    fixture.click("cancel", cx);
+    fixture.wait("still-running", true, cx);
+    assert!(family.iter().all(|id| fixture.thread(id).active_at_ms != Some(0)), "a thread closed before the user agreed");
+    assert!(fixture.loaded().contains(&worktree));
+
+    fixture.press_close(&parent, cx);
+    fixture.wait("still-running", false, cx);
+    fixture.click("ok", cx);
+    fixture.until("the threads close", cx, |this, _| family.iter().all(|id| this.thread(id).active_at_ms == Some(0)));
+    fixture.until("the worktree's workspace ends", cx, |this, _| !this.loaded().contains(&worktree));
+    fixture.until("closing the last thread hides Chat", cx, |this, cx| this.shows_files_only(&this.app, cx));
+}
+
+#[gpui_kit::test]
+fn closing_the_idle_threads_closes_a_thread_with_the_one_its_agent_started(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let parent = fixture.new_thread(cx);
+    fixture.until_both_show(&parent, &fixture.app, cx);
+    fixture.send(&parent, cx);
+    let child = fixture.new_thread(cx);
+    fixture.put_under(&child, &parent);
+    fixture.until_both_show(&child, &fixture.app, cx);
+    fixture.send(&child, cx);
+    let shown = fixture.new_thread(cx);
+    fixture.until_both_show(&shown, &fixture.app, cx);
+    fixture.send(&shown, cx);
+
+    fixture.show_active_threads(cx);
+    fixture.click("close-idle", cx);
+    fixture.until("both close", cx, |this, _| [&parent, &child].iter().all(|id| this.thread(id).active_at_ms == Some(0)));
+    assert!(fixture.thread(&shown).active_at_ms != Some(0));
+}
+
+#[gpui_kit::test]
 fn a_thread_opened_again_while_it_closes_stays_open_with_its_workspace(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, second) = fixture.two_threads(cx);

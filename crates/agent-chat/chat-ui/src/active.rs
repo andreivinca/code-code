@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 pub use agent_chat_model::active::{ActiveDot, ActiveThread, ActiveThreads, DotState, KeptInMemory, ThreadSet, is_working, shown_dots};
 use agent_chat_model::active::{dots_of, history_of, is_closed, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
+use agent_chat_model::threads::{in_closing_order, started_by};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{AnyElement, Context, Hsla, IntoElement as _, ParentElement as _, Pixels, Styled as _, div, px};
@@ -147,13 +148,15 @@ impl AppStore {
         cx.notify();
     }
 
-    /// The active threads that neither show, work nor wait for the user.
+    /// The active threads that neither show, work nor wait for the user, in the order to
+    /// close them in.
     pub(crate) fn idle_threads(&self) -> Vec<ThreadId> {
-        self.active_threads()
+        let idle = self
+            .active_threads()
             .into_iter()
             .filter(|(entry, thread)| self.selected.as_ref() != Some(&entry.id) && !is_working(thread.status))
-            .map(|(entry, _)| entry.id)
-            .collect()
+            .collect();
+        in_closing_order(idle, |(entry, thread)| (&entry.id, started_by(thread))).into_iter().map(|(entry, _)| entry.id).collect()
     }
 
     /// The selection moved from `left` to the thread selected now: the one left was

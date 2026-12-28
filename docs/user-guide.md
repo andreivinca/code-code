@@ -164,7 +164,8 @@ Open a nested folder separately to use its own Makefile.
   means idle. To close a thread without deleting it, click **×** in the menu or hover over
   the thread in **Projects** and click **×** on the right. Its agent stops, and so do the apps,
   terminals and language server of its own worktree; the conversation and the files stay, and
-  **Reopen** under the conversation starts them again. If something still runs, or a file there is unsaved,
+  **Reopen** under the conversation starts them again. The threads it started, on branches under
+  it, close with it. If one of those is open, something still runs, or a file there is unsaved,
   code-code says what and asks first. Closing the selected thread
   shows the active thread you used last in the same project, or, after the project's last one, the
   first in the menu, with its project. Closing the last active thread of all hides Chat. **Close idle** removes idle threads across

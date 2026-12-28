@@ -639,6 +639,32 @@ fn the_drawer_asks_before_closing_a_thread_whose_agent_is_at_work(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn the_drawer_asks_before_closing_a_thread_with_the_one_it_started(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
+    let host = fixture.machine.host();
+    let parent = fixture.runtime.block_on(host.draft_thread(dir.clone(), None, "Parent")).unwrap();
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    let open = loft_protocol::Request::SetThreadActive { thread_id: parent.clone(), activity: loft_protocol::ThreadActivity::Open, stop: false };
+    fixture.runtime.block_on(desktop.request(open)).unwrap();
+    let child = started_by(&fixture, &parent, dir.clone(), None, "Child");
+    let machine = fixture.profile.id.clone();
+    let closed = || fixture.threads_in(&dir).into_iter().filter(|thread| [&parent, &child].contains(&&thread.id) && thread.active_at_ms == Some(0)).count();
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait(active_row(&machine, &child), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let close = ElementId::NamedChild(ElementId::from("drawer-close-thread").into(), format!("{machine}/{parent}").into());
+    fixture.tap(close, cx);
+    fixture.wait("still-running", false, cx);
+    assert_eq!(closed(), 0, "a thread closed before the user agreed");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.tap("ok", cx);
+    fixture.wait(active_row(&machine, &parent), true, cx);
+    fixture.wait(active_row(&machine, &child), true, cx);
+    assert_eq!(closed(), 2);
+}
+
+#[gpui_kit::test]
 fn the_drawer_pages_searches_and_reopens_closed_threads(cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);
     let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();

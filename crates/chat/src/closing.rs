@@ -1,24 +1,27 @@
 //! Closing a thread with everything it started: its agent, at its chat's host, and the
 //! workspace of its own it works in, with the apps and the terminals there, in the
-//! code-code of the machine it is on ([`close_here`]). Every UI asks for it there
+//! code-code of the machine it is on ([`close_here`]). The threads its agent started close
+//! with it. Every UI asks for it there
 //! ([`close`]); what still runs keeps the thread open until its user agreed to stop it.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
-use agent_chat_connect::Stream;
-use agent_chat_model::closing::{close_at_host, still_running};
+use agent_chat_connect::{Stream, thread_workspace};
+use agent_chat_model::active::now_ms;
+use agent_chat_model::closing::{close_at_host, close_each, closes_too, open_started_by, still_running};
 use code_code_core::Ide;
 use code_code_core::ide::ProjectRef;
 use code_code_core::machine_name::HERE;
 use code_code_core::runtime::Model;
 use loft_client::Client;
-use loft_protocol::{Request, ThreadActivity, ThreadId};
+use loft_protocol::{Thread, ThreadId};
 use serde_json::{Value, json};
 
+use crate::follow::is_gone;
 use crate::link::stream;
 use crate::runtime;
-use crate::threads::{Chat, connect, connect_over, of_chat, threads_of};
+use crate::threads::{Chat, connect, connect_over, of_chat};
 
 /// The MCP tool that closes a thread on the machine it is on.
 pub const CLOSE_CHAT_THREAD: &str = "close_chat_thread";
@@ -28,8 +31,10 @@ pub const LEAD: &str = "@lead";
 
 /// Close `thread` of the chat of the project at `project` of this machine's `ide`, or of its
 /// Lead: its agent ends, and the workspace of its own it works in, with what runs there,
-/// unless another open thread works in it. Its files stay. While something of it still
-/// runs, or is unsaved, it stays open unless `stop` says to end that; answers what.
+/// unless another open thread works in it. Its files stay. The open threads its agent
+/// started, and those theirs did, close so with it. While something of it still runs, or
+/// is unsaved, or one of those is open, it stays open unless `stop` says to end that;
+/// answers what.
 pub async fn close_here(ide: &Model<Ide>, project: Option<usize>, thread: ThreadId, stop: bool) -> anyhow::Result<Vec<String>> {
     let (chat, owner, opening) = {
         let ide = ide.read();
@@ -40,44 +45,89 @@ pub async fn close_here(ide: &Model<Ide>, project: Option<usize>, thread: Thread
         (chat, project.map(|ix| ide.projects()[ix].reference()), ide.open_chat(None))
     };
     let link = opening.await?;
-    let beside = owner.as_ref().and_then(|owner| ide.read().threads_beside(owner, &thread.0));
-    let asked = thread.clone();
-    let (client, kept, alone) = runtime::run(async move {
+    let (client, asked, started) = runtime::run(async move {
         let client = connect(link).await?;
-        let kept = of_chat(&client, &chat, asked).await?;
-        let alone = match beside {
-            Some(beside) => !any_open(&client, &chat, &beside).await?,
-            None => false,
-        };
-        Ok((client, kept, alone))
+        let asked = of_chat(&client, &chat, thread).await?;
+        let started = open_started_by(&client, &asked.id).await?;
+        Ok((client, asked, started))
     })
     .await?;
-    let own = owner.filter(|_| alone);
+    let mut closing: Vec<_> = started.into_iter().map(|thread| (owner_of(&thread), thread)).collect();
+    closing.push((owner, asked));
+    let threads: Vec<ThreadId> = closing.iter().map(|(_, thread)| thread.id.clone()).collect();
+    let ending = workspaces_ending(ide, &client, &closing).await?;
     if !stop {
-        let mut running = still_running(&kept);
-        if let Some(owner) = &own {
-            running.extend(Ide::work_of_thread(ide, owner, &thread.0).await);
-        }
+        let running = running_of(ide, &closing, &ending).await;
         if !running.is_empty() {
             return Ok(running);
         }
     }
-    let closing = Request::SetThreadActive { thread_id: thread.clone(), activity: ThreadActivity::Close, stop };
-    runtime::run(async move { Ok(client.request(closing).await?) }).await?;
-    if let Some(owner) = &own {
+    // Together, before the workspaces: an agent told that one it started stopped would
+    // start working again were it still open.
+    runtime::run(async move { close_each(&client, threads, stop).await }).await?;
+    for (owner, thread) in &ending {
         ide.update(|ide| ide.close_thread_workspace(owner, &thread.0));
     }
     Ok(Vec::new())
 }
 
-/// Whether any of `threads` of `chat` is open.
-async fn any_open(client: &Client, chat: &Chat, threads: &[String]) -> anyhow::Result<bool> {
-    if threads.is_empty() {
-        return Ok(false);
+/// The project of this machine `thread` was made for, if any.
+fn owner_of(thread: &Thread) -> Option<ProjectRef> {
+    let binding = thread.ide_binding.as_ref()?;
+    Some(ProjectRef { machine: None, path: PathBuf::from(&binding.project_path) })
+}
+
+/// The workspaces of their own that end once the threads of `closing` closed, each given
+/// with its project: by one of the threads that works there, when no other open thread does.
+async fn workspaces_ending(ide: &Model<Ide>, client: &Client, closing: &[(Option<ProjectRef>, Thread)]) -> anyhow::Result<Vec<(ProjectRef, ThreadId)>> {
+    let mut ending: Vec<(ProjectRef, ThreadId)> = Vec::new();
+    for (owner, thread) in closing {
+        let Some(owner) = owner else {
+            continue;
+        };
+        let Some(mut beside) = ide.read().threads_beside(owner, &thread.id.0) else {
+            continue;
+        };
+        if ending.iter().any(|(_, given)| beside.contains(&given.0)) {
+            continue;
+        }
+        beside.retain(|other| !closing.iter().any(|(_, thread)| thread.id.0 == *other));
+        let client = client.clone();
+        if !runtime::run(async move { any_open(&client, beside).await }).await? {
+            ending.push((owner.clone(), thread.id.clone()));
+        }
     }
-    let listed = threads_of(client, chat).await?;
-    let is_open = |row: &Value| row["active"] != json!(false) && row["thread_id"].as_str().is_some_and(|id| threads.iter().any(|thread| thread == id));
-    Ok(listed.as_array().into_iter().flatten().any(is_open))
+    Ok(ending)
+}
+
+/// What ends once the threads of `closing` close, the last of which the user closes and
+/// the others with it, and the workspaces of `ending`; for people, that of the last first.
+async fn running_of(ide: &Model<Ide>, closing: &[(Option<ProjectRef>, Thread)], ending: &[(ProjectRef, ThreadId)]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (ix, (_, thread)) in closing.iter().enumerate().rev() {
+        let mut running = still_running(thread);
+        if let Some((owner, _)) = ending.iter().find(|(_, id)| *id == thread.id) {
+            running.extend(Ide::work_of_thread(ide, owner, &thread.id.0).await);
+        }
+        match ix + 1 == closing.len() {
+            true => lines.extend(running),
+            false => lines.extend(closes_too(thread, running)),
+        }
+    }
+    lines
+}
+
+/// Whether any of `threads` is open.
+async fn any_open(client: &Client, threads: Vec<String>) -> anyhow::Result<bool> {
+    for thread in threads {
+        match thread_workspace(client, ThreadId(thread)).await {
+            Ok(kept) if kept.shared_activity(now_ms()) != Some(false) => return Ok(true),
+            Ok(_) => {}
+            Err(error) if is_gone(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
 }
 
 /// [`close_here`] on `machine` (this one for `None`), for a UI: `thread` is of the chat of

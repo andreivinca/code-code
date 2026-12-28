@@ -506,6 +506,6 @@ fn phone_not_told(ide: &WeakModel<Ide>, error: &anyhow::Error) {
 }
 
 /// Whether `error` is the host's answer that it has no such thread.
-fn is_gone(error: &anyhow::Error) -> bool {
+pub(crate) fn is_gone(error: &anyhow::Error) -> bool {
     error.downcast_ref::<ErrorBody>().is_some_and(|error| error.code == ErrorCode::NotFound)
 }
