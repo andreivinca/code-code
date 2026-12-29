@@ -4,8 +4,11 @@
 //! dots of its chat's threads, then the machines that machine added, as bands
 //! of their own; and in the header the dots of the active threads of them all, which
 //! open their drawer, the bell with what waits for the user, and the + to add a machine. A long press on the band
-//! of a machine added on the phone edits or removes it. The same list of one machine
+//! of a machine added on the phone edits or removes it, one on a project removes it from
+//! its machine's list. The same list of one machine
 //! alone, under its name and a way back, is what is below its Lead.
+
+mod removal;
 
 use std::collections::HashSet;
 
@@ -21,8 +24,8 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, EventEmitter, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px, relative,
+    AnyElement, App, Context, ElementId, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px, relative,
 };
 use gpui_kit_material::components::{MaterialButton, Ripple, TileScale};
 use gpui_material_symbols::Symbol;
@@ -66,7 +69,7 @@ pub(super) struct HomeScreen {
     root: Option<Entity<Machine>>,
     /// The machines whose projects and machines are hidden, by id.
     collapsed: HashSet<String>,
-    /// Why removing a machine failed, to say it.
+    /// Why removing a machine or a project failed, to say it.
     error: Option<String>,
     /// The machine the user connects to, by id, until it is online or not reached: what
     /// is asked of them for it meanwhile shows by itself.
@@ -382,11 +385,13 @@ impl HomeScreen {
     }
 
     /// The row of `project`, the `ix`th of machine `id`: its tile, its name
-    /// over the dots of its chat's threads. Tapped, its chat.
+    /// over the dots of its chat's threads. Tapped, its chat. Long-pressed, it
+    /// offers to remove the project, as the desktop's row does when right-clicked.
     fn project_row(&self, id: &str, ix: usize, project: RemoteProjectInfo, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let row_id = SharedString::from(format!("{id}-project-{ix}"));
         let (name, kind) = (project.name.clone(), project.kind.clone());
         let dots = self.thread_dots(id, ix, &project, p, cx);
+        let menu = self.project_menu(id, &project, cx);
         let ask = Ask::Project { machine: id.to_owned(), project };
         TileScale::Compact
             .button(row_id, [true; 4])
@@ -409,6 +414,7 @@ impl HomeScreen {
                     .children(dots),
             )
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ask.clone())))
+            .context_sheet(menu)
             .into_any_element()
     }
 
@@ -485,7 +491,7 @@ impl Render for HomeScreen {
                 (header.into_any_element(), machines.into_iter().map(|machine| self.machine(machine, &p, cx)).collect())
             }
         };
-        let error = self.error.clone().map(|error| ui::note(error, p.danger, &p));
+        let error = self.error.clone().map(|error| ui::note(error, p.danger, &p).id("home-error").test_support());
         let body = if items.is_empty() {
             let add = MaterialButton::new("add-first-machine").w_full().h(px(48.)).accessibility_label(ADD).child(ADD).on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::AddMachine)));
             ui::page().child(div().text_color(p.muted_foreground).child("No machines yet. Add the computer code-code runs on, as you reach it with ssh.")).child(add)

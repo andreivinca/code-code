@@ -41,7 +41,7 @@ for contextual menus and pickers. The phone registers `init_sheets` before
 opening windows. GPUI Base supplies the modal sheet and the phone supplies
 the handle and header. Back, a tap on the backdrop or a downward drag dismiss
 the panel. Every page supplies a `SheetHeader`
-with its title, icon and optional subtitle. The [shared style](../crates/touch-kit/src/controls/sheet_style.rs)
+with its title, icon and optional subtitle, or `SheetHeader::named` for a name alone. The [shared style](../crates/touch-kit/src/controls/sheet_style.rs)
 places the Material badge or Back button beside the title. It also owns
 the spacing, headings, rounded groups and inset dividers. Let row labels
 inherit the Material body-large size. Use `sheet_detail` for secondary text
@@ -405,7 +405,8 @@ Projects    [● ●] +       Add remote machine      api · Work PC
   the Lead: its name and a way back in the header, with the + that opens a project there.
   Another Back returns to all the machines. Connect to every machine, restore
   the last location. Removing a profile only forgets the connection. Going
-  back never closes a project on the computer.
+  back never closes a project on the computer: a long press on its row does, with
+  **Remove from code-code**, asking first as the desktop does, about its unsaved files when it has any.
 - A machine's band shows its host, or the machine it is reached through. The
   phone connects to a machine another one added once its band is tapped; that
   machine signs in to it, with its own keys or with the password it asks the

@@ -258,10 +258,11 @@ impl ScriptedMachine {
                 state.project(&path)?;
                 let review = state.reviews.keys().max().map_or(1, |last| last + 1);
                 state.reviews.insert(review, path);
-                Ok(Response::CloseReview(RemoteCloseReview { review, unsaved: Vec::new() }))
+                Ok(Response::CloseReview(RemoteCloseReview { review, unsaved: state.unsaved.clone() }))
             }
-            Request::CloseReviewed { review, .. } => {
+            Request::CloseReviewed { review, how } => {
                 let path = state.reviews.remove(&review).ok_or_else(|| anyhow!("That review of unsaved files is gone: review them again"))?;
+                state.closed.push(how);
                 state.close(&path);
                 Ok(Response::Reply(Reply::Done))
             }

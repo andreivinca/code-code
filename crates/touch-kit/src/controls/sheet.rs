@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 
 use super::sheet_style::{
-    FOOT, GAP, HEADER_HEIGHT, ROW_HEIGHT, SECTION_HEIGHT, SheetHeader, sheet_body, sheet_group, sheet_heading, sheet_row,
+    FOOT, GAP, ROW_HEIGHT, SECTION_HEIGHT, SheetHeader, sheet_body, sheet_group, sheet_heading, sheet_row,
 };
 use super::{SHEET_RADIUS, count_tag, pressable, swipe::Swipe};
 
@@ -230,7 +230,7 @@ pub fn bottom_sheet<B: IntoElement>(
     let opened = cx.background_executor().now();
     let render: BuildSheet = Box::new(move |focus, window, cx| {
         let (title, body_height, body) = build(window, cx);
-        let height = HEADER_HEIGHT + body_height;
+        let height = title.height() + body_height;
         let insets = window.insets().effective();
         let bottom = window.viewport_size().height - insets.bottom;
         let height = height.min((bottom - insets.top).max(px(0.)) * 0.9);

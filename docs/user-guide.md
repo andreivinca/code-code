@@ -312,6 +312,7 @@ Open a nested folder separately to use its own Makefile.
 - Closing a project asks first: about its unsaved files when it has any, wherever they are
   (the project's own files, its threads' worktrees or sessions, or the machine it is on),
   naming where, with **Save All**, **Don't Save** and **Cancel**; otherwise whether to close
+  On the phone, long-press a project for **Remove from code-code**.
   it. Then its processes stop. When a file you chose to save cannot be saved, nothing closes,
   and the same holds for closing the window. **Don't Save** discards only what you were
   asked about: when a file changed while the question was open, nothing closes and an error

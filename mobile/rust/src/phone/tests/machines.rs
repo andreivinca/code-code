@@ -176,6 +176,73 @@ fn a_long_press_on_a_machine_offers_to_remove_it(cx: &mut TestAppContext) {
     assert!(fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).profiles().machines().is_empty()));
 }
 
+/// Long press the project of the machine and choose to remove it: what is asked then shows.
+fn choose_to_remove_the_project(fixture: &Fixture, cx: &mut TestAppContext) {
+    fixture.long_press(fixture.of_machine("{id}-project-0"), cx);
+    fixture.wait("sheet-title", false, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert_eq!(window.find("sheet-title").label(), Some(PROJECT));
+        assert!(window.try_find("sheet-badge").is_none() && window.try_find("sheet-subtitle").is_none());
+    })
+    .unwrap();
+    fixture.tap_label("Remove from code-code", cx);
+    fixture.wait("cancel", false, cx);
+}
+
+#[gpui_kit::test]
+fn a_long_press_on_a_project_removes_it_once_confirmed(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let folder = fixture.the_project_named(PROJECT).dir;
+    choose_to_remove_the_project(&fixture, cx);
+    fixture.tap("cancel", cx);
+    assert!(!fixture.dialog_open(cx));
+    assert!(fixture.machine.closed().is_empty());
+
+    choose_to_remove_the_project(&fixture, cx);
+    fixture.tap_label("Remove", cx);
+    fixture.wait(fixture.of_machine("{id}-project-0"), true, cx);
+    assert!(folder.exists(), "the project's files were deleted");
+}
+
+#[gpui_kit::test]
+fn removing_a_project_with_unsaved_files_asks_whether_to_save_them(cx: &mut TestAppContext) {
+    use code_code_core::plugin::remote::ReviewedClose;
+
+    for (button, how) in [("save", ReviewedClose::Save), ("discard", ReviewedClose::Discard)] {
+        let fixture = Fixture::for_navigation(cx);
+        cx.simulate_window_resize(fixture.window, gpui_kit::size(gpui_kit::px(320.), gpui_kit::px(780.)));
+        fixture.machine.leave_unsaved(&fixture.the_project_named(PROJECT).dir.join("src/session.rs"), "Original");
+        choose_to_remove_the_project(&fixture, cx);
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let [cancel, discard, save] = ["cancel", "discard", "save"].map(|id| window.find(id).bounds());
+            assert!(cancel.left() >= gpui_kit::px(0.) && cancel.right() <= discard.left() && discard.right() <= save.left() && save.right() <= gpui_kit::px(320.));
+        })
+        .unwrap();
+        fixture.tap("cancel", cx);
+        assert!(!fixture.dialog_open(cx));
+        assert!(fixture.machine.closed().is_empty());
+
+        choose_to_remove_the_project(&fixture, cx);
+        fixture.tap(button, cx);
+        fixture.wait(fixture.of_machine("{id}-project-0"), true, cx);
+        assert_eq!(fixture.machine.closed(), [how]);
+    }
+}
+
+/// What the user answered about one connection's review isn't applied through another.
+#[gpui_kit::test]
+fn a_project_is_not_removed_once_the_connection_was_lost(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    choose_to_remove_the_project(&fixture, cx);
+    fixture.machine.hang_up();
+    fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
+    fixture.tap_label("Remove", cx);
+    fixture.wait("home-error", false, cx);
+    assert!(fixture.machine.closed().is_empty());
+    assert_eq!(fixture.the_project_named(PROJECT).name, PROJECT);
+}
+
 /// The address of the machine as the phone keeps it.
 fn kept_host(fixture: &Fixture, cx: &mut TestAppContext) -> (String, Option<String>) {
     fixture.phone.read_with(cx, |phone, cx| {

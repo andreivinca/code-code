@@ -23,7 +23,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 use code_code_core::plugin::{Capabilities, FOLDER_KIND};
 use code_code_core::plugin::icons::KindLook;
-use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::plugin::remote::{RemoteProjectInfo, ReviewedClose, UnsavedDocument};
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session};
 use code_code_remote_protocol::ServerMessage;
@@ -115,8 +115,12 @@ struct State {
     /// What waits for its gate before it is answered, by name (a tool's, or
     /// `OpenProject`): the next one asked.
     held: HashMap<String, Arc<Notify>>,
-    /// The projects reviewed to close by, by the review's id: nothing is unsaved in them.
+    /// The projects reviewed to close by, by the review's id.
     reviews: HashMap<u64, PathBuf>,
+    /// What each review finds unsaved.
+    unsaved: Vec<UnsavedDocument>,
+    /// How the projects reviewed were closed, the last one last.
+    closed: Vec<ReviewedClose>,
     /// What the SQL servers its form adds hold.
     server: Server,
     /// Whether `get_git_changes` gives no versions to revert by, as a
@@ -169,6 +173,8 @@ impl ScriptedMachine {
             calls: HashMap::new(),
             held: HashMap::new(),
             reviews: HashMap::new(),
+            unsaved: Vec::new(),
+            closed: Vec::new(),
             server: Server::default(),
             #[cfg(test)]
             omit_versions: false,
@@ -190,6 +196,18 @@ impl ScriptedMachine {
     #[cfg(test)]
     pub(crate) fn ignore_row_ids(&self) {
         self.inner.lock().ignore_row_ids = true;
+    }
+
+    /// The file at `path` has unsaved changes from now on, in the workspace `place` names.
+    #[cfg(test)]
+    pub(crate) fn leave_unsaved(&self, path: &Path, place: &str) {
+        self.inner.lock().unsaved.push(UnsavedDocument { path: path.to_owned(), place: place.to_owned() });
+    }
+
+    /// How the projects reviewed were closed, the last one last.
+    #[cfg(test)]
+    pub(crate) fn closed(&self) -> Vec<ReviewedClose> {
+        self.inner.lock().closed.clone()
     }
 
     /// Its home folder.

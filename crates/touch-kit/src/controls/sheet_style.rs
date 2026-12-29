@@ -18,12 +18,13 @@ use gpui_kit_material::tokens::typography::{TEXT_SETTINGS_BODY, TypeRole};
 use super::group;
 
 const BADGE: f32 = 52.;
+/// The height of the title of a header without a badge.
+const TITLE_HEIGHT: f32 = 24.;
 const TOP: f32 = 16.;
 const BOTTOM: f32 = 7.;
 const HEADER_PADDING: f32 = 16.;
 const HANDLE_HEIGHT: f32 = 4.;
 const HANDLE_GAP: f32 = 12.;
-pub(super) const HEADER_HEIGHT: Pixels = px(2. * HEADER_PADDING + HANDLE_HEIGHT + HANDLE_GAP + TOP + BADGE + BOTTOM);
 pub(super) const ROW_HEIGHT: Pixels = px(50.);
 pub(super) const SECTION_HEIGHT: Pixels = px(26.);
 pub(super) const GAP: Pixels = px(10.);
@@ -36,14 +37,20 @@ pub(super) type BackAction = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 #[derive(Clone)]
 pub struct SheetHeader {
     title: SharedString,
-    icon: IconName,
+    /// What its badge shows; without one the title stands alone.
+    icon: Option<IconName>,
     subtitle: Option<(Option<IconName>, SharedString)>,
     pub(super) back: Option<(&'static str, BackAction)>,
 }
 
 impl SheetHeader {
     pub fn new(title: impl Into<SharedString>, icon: IconName) -> Self {
-        Self { title: title.into(), icon, subtitle: None, back: None }
+        Self { title: title.into(), icon: Some(icon), subtitle: None, back: None }
+    }
+
+    /// Only `title`, without a badge: the name of what a menu is of.
+    pub fn named(title: impl Into<SharedString>) -> Self {
+        Self { title: title.into(), icon: None, subtitle: None, back: None }
     }
 
     pub fn subtitle(mut self, icon: Option<IconName>, text: impl Into<SharedString>) -> Self {
@@ -56,19 +63,33 @@ impl SheetHeader {
         self
     }
 
+    /// How tall the header is.
+    pub(super) fn height(&self) -> Pixels {
+        let content = if self.icon.is_some() || self.back.is_some() {
+            BADGE
+        } else {
+            TITLE_HEIGHT
+        };
+        px(2. * HEADER_PADDING + HANDLE_HEIGHT + HANDLE_GAP + TOP + content + BOTTOM)
+    }
+
     pub(super) fn render(self, cx: &App) -> Div {
         let c = cx.theme().colors;
-        let badge = match self.back {
-            Some((id, action)) => IconButton::new(id, MaterialIcon::new(IconName::ArrowLeft.path()), "Back")
-                .size(px(BADGE))
-                .rounded_full()
-                .bg(gpui_kit_material::theme::color(ColorRole::PRIMARY_CONTAINER))
-                .text_color(gpui_kit_material::theme::color(ColorRole::ON_PRIMARY_CONTAINER))
-                .on_click(move |event, window, cx| action(event, window, cx))
-                .into_any_element(),
-            None => {
-                Avatar::new("sheet-avatar", self.title.clone()).icon(MaterialIcon::new(self.icon.path())).size(BADGE).into_any_element()
+        let height = self.height();
+        let badge = match (self.back, self.icon) {
+            (Some((id, action)), _) => Some(
+                IconButton::new(id, MaterialIcon::new(IconName::ArrowLeft.path()), "Back")
+                    .size(px(BADGE))
+                    .rounded_full()
+                    .bg(gpui_kit_material::theme::color(ColorRole::PRIMARY_CONTAINER))
+                    .text_color(gpui_kit_material::theme::color(ColorRole::ON_PRIMARY_CONTAINER))
+                    .on_click(move |event, window, cx| action(event, window, cx))
+                    .into_any_element(),
+            ),
+            (None, Some(icon)) => {
+                Some(Avatar::new("sheet-avatar", self.title.clone()).icon(MaterialIcon::new(icon.path())).size(BADGE).into_any_element())
             }
+            (None, None) => None,
         };
         let title = v_flex()
             .flex_1()
@@ -81,6 +102,7 @@ impl SheetHeader {
                     .aria_label(self.title.clone())
                     .test_support()
                     .text_size(px(18.))
+                    .when(badge.is_none(), |title| title.line_height(px(TITLE_HEIGHT)))
                     .font_weight(FontWeight::SEMIBOLD)
                     .truncate()
                     .child(self.title),
@@ -105,12 +127,12 @@ impl SheetHeader {
             .pb(px(BOTTOM))
             .items_center()
             .gap(px(16.))
-            .child(div().id("sheet-badge").test_support().flex_none().size(px(BADGE)).child(badge))
+            .children(badge.map(|badge| div().id("sheet-badge").test_support().flex_none().size(px(BADGE)).child(badge)))
             .child(title);
         v_flex()
             .relative()
             .flex_none()
-            .h(HEADER_HEIGHT)
+            .h(height)
             .items_center()
             .p(px(HEADER_PADDING))
             .gap(px(HANDLE_GAP))
