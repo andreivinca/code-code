@@ -71,6 +71,8 @@ impl Chat {
 pub enum Thread {
     /// The one with this id.
     Id(String),
+    /// The one the side questions about the one with this id are asked in.
+    Aside(String),
     /// The one that changed last; a new one, started so, when there is none.
     Latest(Start),
     /// A new one, started so.
@@ -157,6 +159,10 @@ pub async fn send(link: ChatLink, chat: Chat, thread: Thread, message: Message, 
         let client = connect(link).await?;
         let (observed, settings, started) = match thread {
             Thread::Id(id) => (of_chat(&client, &chat, ThreadId(id)).await?, settings, false),
+            Thread::Aside(id) => {
+                let about = of_chat(&client, &chat, ThreadId(id)).await?;
+                (open_aside(&client, about.id).await?, settings, false)
+            }
             Thread::Latest(starting) => match latest_of(&client, &chat).await? {
                 Some(latest) => (thread_workspace(&client, latest).await?, settings, false),
                 None => start(&client, &chat, starting, settings).await?,
@@ -186,6 +192,14 @@ pub async fn send(link: ChatLink, chat: Chat, thread: Thread, message: Message, 
         Ok(json!({ "thread_id": thread_id, "workspace": workspace_of(&kept), "started": started, "after_turn": after_turn }))
     })
     .await
+}
+
+/// The thread the side questions about `about` are asked in.
+async fn open_aside(client: &Client, about: ThreadId) -> anyhow::Result<loft_protocol::Thread> {
+    let Response::Thread { thread } = client.request(Request::OpenAside { thread_id: about }).await? else {
+        anyhow::bail!("The chat's host did not answer with a thread");
+    };
+    Ok(thread)
 }
 
 /// A new thread of `chat`, started as `starting` says, what it is to run with, the

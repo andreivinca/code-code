@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`); a turn keeps what its agent reported of its task (`Turn::result`); where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`). Clients are sent a tool's output cut (`ItemBody::clip_output`, 820d8f6e), and questions asked without stopping are told apart (`is_async_question`, 3f5012ba).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`) or for the side questions of another (`ThreadParent::aside`); a turn keeps what its agent reported of its task (`Turn::result`); where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`). Clients are sent a tool's output cut (`ItemBody::clip_output`, 820d8f6e), and questions asked without stopping are told apart (`is_async_question`, 3f5012ba). The app's own slash commands are in `agent_chat_model::commands`, and Codex's list only those it does.
 //! Domain model shared over the wire (PLAN §1.4).
 
 use crate::ids::*;
@@ -77,44 +77,7 @@ pub struct SlashCommandInfo {
     pub insert: String,
 }
 
-/// App-level slash commands Agentloft runs itself for every agent (merged
-/// into the `/` menu alongside whatever the agent advertises).
-pub fn app_builtin_commands() -> Vec<SlashCommandInfo> {
-    let c = |name: &str, description: &str| SlashCommandInfo {
-        name: name.into(),
-        description: description.into(),
-        argument_hint: String::new(),
-        builtin: true,
-        insert: String::new(),
-    };
-    vec![
-        c("model", "Choose the model and reasoning effort"),
-        c("reconnect", "Resume with fresh agent and MCP connections on the next message"),
-        c("diff", "Show this thread's changes"),
-        c(
-            "verify",
-            "Run project [[verify]] checks from .agentloft/config.toml",
-        ),
-        c("pr", "Inspect pull request checks & review comments"),
-        c(
-            "btw",
-            "Ask a quick one-shot side question without interrupting the thread",
-        ),
-        c("inbox", "Open the needs-attention inbox"),
-        c("board", "Open the Kanban thread board"),
-        c("issues", "Start a new thread from a GitHub issue"),
-        c("prompts", "Open the reusable prompt library"),
-        c(
-            "skills",
-            "Inspect project & global Rules, Skills, and MCP servers",
-        ),
-        c("new", "Start a new thread"),
-        c("fork", "Fork this thread into a new one"),
-    ]
-}
-
-/// The commands Agentloft runs for Codex (through its app-server or the
-/// app itself); its skills come on top, once its session reports them.
+/// The commands Agentloft runs for Codex (through its app-server); its skills come on top, once its session reports them.
 pub fn codex_builtin_commands() -> Vec<SlashCommandInfo> {
     let c = |name: &str, hint: &str, description: &str| SlashCommandInfo {
         name: name.into(),
@@ -144,10 +107,6 @@ pub fn codex_builtin_commands() -> Vec<SlashCommandInfo> {
             "",
             "Create an AGENTS.md with instructions for this repository",
         ),
-        c("status", "", "Account, limits and this thread's token use"),
-        c("model", "", "Choose the model and reasoning effort"),
-        c("diff", "", "Show this thread's changes"),
-        c("new", "", "Start a new thread"),
     ]
 }
 
@@ -442,6 +401,11 @@ impl Thread {
         self.started_at_ms.is_some() || self.native_session_id.is_some()
     }
 
+    /// The thread whose side questions are asked in this one, if it is for those.
+    pub fn aside_of(&self) -> Option<&ThreadId> {
+        self.parent.as_ref().filter(|parent| parent.aside).map(|parent| &parent.thread_id)
+    }
+
     /// Lead conversations and legacy conversations without a project binding.
     pub fn belongs_to_lead(&self) -> bool {
         self.ide_binding.is_none() && self.role != Some(ChatRole::Project)
@@ -729,6 +693,10 @@ pub struct ThreadParent {
     /// (still linked: who started it can follow it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub detached: bool,
+    /// The user asks their side questions about the parent in it
+    /// (`Request::OpenAside`): a parent has one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aside: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

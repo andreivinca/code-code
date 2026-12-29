@@ -30,7 +30,7 @@ Checked: a turn, an approval and a thread carried on after the client left, with
 
 Checked: `cargo clippy --all-targets` is clean and every test passes (the 45 copied with the UI among them). On this machine, which has no display, the app connected to a host with the `fake` agent and made its thread. Nobody has seen the window yet.
 
-Not in the window yet: dictation, agents' views (`show_ui`, they need Agentloft's browser), the Prompt Library and the app's own commands (`/diff`, `/fork`, …), and prices from the settings (the built-in table prices what an agent doesn't). Buttons for what the host doesn't serve (fork, revert a turn, worktree cleanup) answer with an error: fork and revert need Agentloft's checkpoints and worktrees (`forks.rs`, `worktrees.rs`).
+Not in the window yet: dictation, agents' views (`show_ui`, they need Agentloft's browser), the Prompt Library and those of the app's own commands that need its screens (`/board`, `/inbox`, …; the ones the chat has are in `agent_chat_model::commands`), and prices from the settings (the built-in table prices what an agent doesn't). Buttons for what the host doesn't serve (fork, revert a turn, worktree cleanup) answer with an error: fork and revert need Agentloft's checkpoints and worktrees (`forks.rs`, `worktrees.rs`).
 
 Done when: the user can chat with Claude Code and Codex in it: streaming, tools, permissions, questions, stop.
 

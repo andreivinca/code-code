@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 /// connect all the same, and the machine shows a warning ([`Peer::mismatch`]); what one
 /// says that the other doesn't know fails.
 /// Version 2 groups the pre-release thread and terminal changes together.
-pub const PROTOCOL: u32 = 3;
+/// Version 4 adds the workspace's `OpenTerminalIn` and `FileBytes`.
+pub const PROTOCOL: u32 = 4;
 
 /// The first protocol with what the UIs of a machine say to its own code-code, which they
 /// show: they serve it their window ([`Request::AttachWindow`](crate::Request::AttachWindow)),

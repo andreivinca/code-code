@@ -261,3 +261,81 @@ fn a_thread_started_in_another_project_opens_in_that_projects_chat(cx: &mut Test
     fixture.click(card.unwrap(), cx);
     fixture.until("the other project shows with the thread", cx, |this, cx| this.chat_thread(&this.notes, cx).as_ref() == Some(&started) && this.shown_dir().as_ref() == Some(&this.notes));
 }
+
+/// `/btw` asks its question in a thread under the one shown, and shows it; another one from
+/// there goes to the same thread.
+#[gpui_kit::test]
+fn side_questions_go_to_one_thread_under_the_one_shown(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let about = fixture.new_thread(cx);
+    fixture.send(&about, cx);
+    let ask = |question: &str, cx: &mut TestAppContext| {
+        fixture.click(gpui_kit::SharedString::from(format!("thread-composer-{about}")), cx);
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.input(question, cx);
+            window.press("enter", cx);
+        }).unwrap();
+    };
+    let asked_in = |questions: usize, cx: &mut TestAppContext| {
+        fixture.until("the question is answered in another thread", cx, |this, cx| {
+            let Some(aside) = this.chat_thread(&this.app, cx).filter(|shown| *shown != about) else {
+                return false;
+            };
+            let state = this.store(&this.app, cx).and_then(|store| store.read(cx).selected_thread());
+            let answers = state.and_then(|state| state.read(cx).model.as_ref().map(|model| model.items.iter().filter(|item| matches!(item.body, ItemBody::AssistantMessage { .. })).count()));
+            this.thread(&aside).aside_of() == Some(&about) && answers == Some(questions)
+        });
+        cx.update(|cx| fixture.chat_thread(&fixture.app, cx)).unwrap()
+    };
+
+    ask("/btw Why a mutex?", cx);
+    let aside = asked_in(1, cx);
+    let ix = fixture.ide.read().active().unwrap();
+    let row = |id: &ThreadId| format!("thread-row-{ix}-{id}");
+    fixture.until_on_branch(&row(&about), &row(&aside), cx);
+
+    fixture.click(gpui_kit::SharedString::from(row(&about)), cx);
+    fixture.until_both_show(&about, &fixture.app, cx);
+    ask("/btw And here?", cx);
+    assert_eq!(asked_in(2, cx), aside);
+}
+
+/// The chat's own commands do what its buttons do.
+#[gpui_kit::test]
+fn the_chats_commands_open_what_its_buttons_do(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let own = fixture.new_thread(cx);
+    fixture.send(&own, cx);
+    fixture.until_both_show(&own, &fixture.app, cx);
+    started_by(&fixture, &own, &fixture.app, "Tidy");
+    fixture.wait("thread-work", false, cx);
+    let run = |command: &str, cx: &mut TestAppContext| {
+        fixture.click(gpui_kit::SharedString::from(format!("thread-composer-{own}")), cx);
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.input(command, cx);
+            window.press("escape", cx);
+            window.press("enter", cx);
+        }).unwrap();
+    };
+    let opened = [
+        ("/model", "model-settings"),
+        ("/effort", "model-settings"),
+        ("/mode", "model-settings"),
+        ("/usage", "usage-panel"),
+        ("/artifacts", "work-section-Threads"),
+        ("/threads", "thread-search"),
+    ];
+    for (command, shown) in opened {
+        run(command, cx);
+        fixture.wait(shown, false, cx);
+        cx.update_window(fixture.window, |_, window, cx| window.press("escape", cx)).unwrap();
+        fixture.wait(shown, true, cx);
+    }
+
+    run("/diff", cx);
+    fixture.until("the changes show", cx, |this, _| this.ide.read().window().right_panel_tab() == code_code_core::state::RightPanelTab::Changes);
+    run("/rename Fix the build", cx);
+    fixture.until("the thread has its name", cx, |this, _| this.thread(&own).title == "Fix the build");
+    run("/new", cx);
+    fixture.until("a new thread shows", cx, |this, cx| this.chat_thread(&this.app, cx).is_some_and(|shown| shown != own && !this.thread(&shown).is_started()));
+}

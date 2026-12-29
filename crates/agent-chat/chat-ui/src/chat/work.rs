@@ -14,10 +14,11 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, TestSupportExt as _, div,
+    Animation, AnimationExt as _, AnyElement, Context, DismissEvent, ElementId, Entity, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use agent_chat_model::threads::started_threads as started_threads_of;
@@ -78,6 +79,33 @@ impl StartedThread {
     }
 }
 
+/// What the Artifacts menu of a thread lists.
+struct ThreadWork {
+    thread: ThreadId,
+    /// How many files are changed, when any are.
+    changed: Option<usize>,
+    /// Whether the host offers project pages, including Changes with no files.
+    pages: bool,
+    subagents: Vec<Subagent>,
+    artifacts: Vec<Published>,
+    images: Vec<ReplyImage>,
+    /// What shows each of `images`.
+    pics: Vec<Pic>,
+    threads: Vec<StartedThread>,
+}
+
+impl ThreadWork {
+    /// How many things of the thread's it lists, besides the project's.
+    fn listed(&self) -> usize {
+        self.artifacts.len() + self.images.len() + self.subagents.len() + self.threads.len()
+    }
+
+    /// All of them, for telling what the user has not seen.
+    fn all(&self) -> Seen {
+        work_of(&self.subagents, &self.artifacts, &self.images, &self.threads)
+    }
+}
+
 impl ChatView {
     /// Take what the thread shown has done so far as seen, the first time it shows.
     pub(super) fn see_work_first_shown(&mut self, cx: &mut Context<Self>) {
@@ -94,8 +122,8 @@ impl ChatView {
         }
     }
 
-    /// The thread's Artifacts menu. On phones the project toolbar owns Changes.
-    pub(super) fn render_work_menu(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// What the Artifacts menu of the thread shown has to list; `None` when nothing.
+    fn thread_work(&self, cx: &gpui_kit::App) -> Option<ThreadWork> {
         let store = self.store.read(cx);
         let actions = store.host_actions();
         let thread = store.selected_thread()?;
@@ -117,53 +145,80 @@ impl ChatView {
         if subagents.is_empty() && artifacts.is_empty() && images.is_empty() && threads.is_empty() && changed.is_none() && !actions.pages {
             return None;
         }
-        let listed = artifacts.len() + images.len() + subagents.len() + threads.len();
-        let work = work_of(&subagents, &artifacts, &images, &threads);
-        let pics: Vec<Pic> = images.iter().filter_map(|image| pic_of(image, model)).collect();
-        let seen = self.work_seen.get(&model.thread.id).cloned().unwrap_or_default();
-        let unseen = !work.is_subset(&seen);
-        let counts = [("Published", artifacts.len()), ("Images", pics.len()), ("Subagents", subagents.len()), ("Threads", threads.len())];
-        let (store, thread_id, palette) = (self.store.clone(), model.thread.id.clone(), p.clone());
-        let (view, seen_thread) = (cx.entity().downgrade(), thread_id.clone());
-        let flash = flash_id(&work);
-        let choices = move || {
-            let shown = Shown { changed, pages: actions.pages, subagents: &subagents, artifacts: &artifacts, images: &images, pics: &pics, threads: &threads, seen: &seen };
-            work_menu(&store, &thread_id, &shown, &palette)
+        let pics = images.iter().filter_map(|image| pic_of(image, model)).collect();
+        Some(ThreadWork { thread: model.thread.id.clone(), changed, pages: actions.pages, subagents, artifacts, images, pics, threads })
+    }
+
+    /// Open the Artifacts menu of the thread shown, as its button does: in a sheet on a
+    /// phone.
+    pub(super) fn open_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(work) = self.thread_work(cx) else {
+            self.store.update(cx, |store, cx| store.tell("This thread has no artifacts, images, subagents, threads or changed files yet.", cx));
+            return;
         };
-        let changed = move |open: bool, cx: &mut gpui_kit::App| {
-            let shown = open.then(|| (seen_thread.clone(), work.clone()));
-            let _ = view.update(cx, |view, cx| {
-                // Seen once the menu closes: open, it marks what is new.
-                if let Some((thread_id, work)) = std::mem::replace(&mut view.work_shown, shown) {
-                    view.work_seen.entry(thread_id).or_default().extend(work);
-                }
-                cx.notify();
+        let p = Palette::of(cx);
+        let seen = self.work_seen.get(&work.thread).cloned().unwrap_or_default();
+        let choices = work_menu(&self.store, &work, &seen, &p);
+        self.work_shown = Some((work.thread.clone(), work.all()));
+        if p.phone {
+            self.open_work_sheet(&work, choices, window, cx);
+        } else {
+            let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+                choices.into_iter().fold(menu.min_w(px(280.)).max_h(px(560.)).scrollable(true), |menu, item| menu.item(item))
             });
-        };
+            let closes = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| this.close_work(cx));
+            menu.focus_handle(cx).focus(window, cx);
+            self.work_menu = Some((menu, closes));
+        }
+        cx.notify();
+    }
+
+    fn open_work_sheet(&self, work: &ThreadWork, choices: Vec<PopupMenuItem>, window: &mut Window, cx: &mut Context<Self>) {
+        let counts = [("Published", work.artifacts.len()), ("Images", work.pics.len()), ("Subagents", work.subagents.len()), ("Threads", work.threads.len())];
+        let view = cx.entity().downgrade();
+        code_code_touch_kit::open_grouped_menu(
+            SheetHeader::new("Artifacts", IconName::LayoutDashboard),
+            move |section| {
+                let look = match section {
+                    "Published" => MenuSection::of(IconName::LayoutDashboard),
+                    "Images" => MenuSection::of(IconName::Image).without_arrows().staying_open(),
+                    "Subagents" => MenuSection::of(IconName::Bot),
+                    "Threads" => MenuSection::of(IconName::MessageSquare),
+                    _ => MenuSection::default(),
+                };
+                match counts.iter().find(|(title, _)| *title == section) {
+                    Some((_, count)) => look.counting(*count),
+                    None => look,
+                }
+            },
+            choices,
+            move |cx| {
+                let _ = view.update(cx, |view, cx| view.close_work(cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The menu closed: what it listed is seen. Open, it marks what is new.
+    fn close_work(&mut self, cx: &mut Context<Self>) {
+        self.work_menu = None;
+        if let Some((thread_id, work)) = self.work_shown.take() {
+            self.work_seen.entry(thread_id).or_default().extend(work);
+        }
+        cx.notify();
+    }
+
+    /// The button of the thread's Artifacts menu. On phones the project toolbar owns Changes.
+    pub(super) fn render_work_menu(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let offered = self.thread_work(cx)?;
+        let (listed, work) = (offered.listed(), offered.all());
+        let unseen = self.work_seen.get(&offered.thread).is_none_or(|seen| !work.is_subset(seen));
+        let flash = flash_id(&work);
         let button = if p.phone {
             let button = IconButton::new("thread-work", MaterialIcon::new(IconName::LayoutDashboard.path()), "Artifacts")
                 .size(p.touch).rounded_full().bg(p.accent_soft);
-            button.on_click(move |_, window, cx| {
-                let changed = changed.clone();
-                changed(true, cx);
-                code_code_touch_kit::open_grouped_menu(
-                    SheetHeader::new("Artifacts", IconName::LayoutDashboard),
-                    move |section| {
-                        let look = match section {
-                            "Published" => MenuSection::of(IconName::LayoutDashboard),
-                            "Images" => MenuSection::of(IconName::Image).without_arrows().staying_open(),
-                            "Subagents" => MenuSection::of(IconName::Bot),
-                            "Threads" => MenuSection::of(IconName::MessageSquare),
-                            _ => MenuSection::default(),
-                        };
-                        match counts.iter().find(|(title, _)| *title == section) {
-                            Some((_, count)) => look.counting(*count),
-                            None => look,
-                        }
-                    },
-                    choices(), move |cx| changed(false, cx), window, cx,
-                );
-            }).into_any_element()
+            button.on_click(cx.listener(|this, _, window, cx| this.open_work(window, cx))).into_any_element()
         } else {
             let summary = h_flex()
                 .gap_1()
@@ -178,10 +233,19 @@ impl ChatView {
                 .child(summary)
                 .dropdown_caret(true)
                 .tooltip("Artifacts");
-            button.dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
-                choices().into_iter().fold(menu.min_w(px(280.)).max_h(px(560.)).scrollable(true), |menu, item| menu.item(item))
-            })
-            .on_open_change(move |open, _, cx| changed(*open, cx)).into_any_element()
+            let menu = self.work_menu.as_ref().map(|(menu, _)| menu.clone());
+            Popover::new("thread-work-popover")
+                .appearance(false)
+                .overlay_closable(false)
+                .anchor(gpui_kit::Anchor::TopRight)
+                .open(menu.is_some())
+                .on_open_change(cx.listener(|this, open: &bool, window, cx| match open {
+                    true => this.open_work(window, cx),
+                    false => this.close_work(cx),
+                }))
+                .trigger(button)
+                .content(move |_, _, _| div().children(menu.clone()))
+                .into_any_element()
         };
         // The flash and the dot are the button's siblings, never around it: the
         // menu keeps its state by the button's place, which must not change as
@@ -327,26 +391,12 @@ const PAGES: [(ProjectPage, &str, &str, IconName); 3] = [
     (ProjectPage::Run, "work-run", "Run", IconName::Play),
 ];
 
-/// What the menu lists.
-struct Shown<'a> {
-    /// How many files are changed, when any are.
-    changed: Option<usize>,
-    /// Whether the host offers project pages, including Changes with no files.
-    pages: bool,
-    subagents: &'a [Subagent],
-    artifacts: &'a [Published],
-    images: &'a [ReplyImage],
-    /// What shows each of `images`.
-    pics: &'a [Pic],
-    threads: &'a [StartedThread],
-    /// What of the thread's work the user has seen; the rest is marked new.
-    seen: &'a Seen,
-}
-
 /// Project actions for hosts without a toolbar, followed by published artifacts, the
-/// images of replies, subagents and the threads started.
-fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &Palette) -> Vec<PopupMenuItem> {
-    let Shown { changed, pages, subagents, artifacts, images, pics, threads, seen } = *shown;
+/// images of replies, subagents and the threads started. What of it is not `seen` is
+/// marked new.
+fn work_menu(store: &Entity<AppStore>, work: &ThreadWork, seen: &Seen, p: &Palette) -> Vec<PopupMenuItem> {
+    let ThreadWork { thread: thread_id, changed, pages, subagents, artifacts, images, pics, threads } = work;
+    let (changed, pages) = (*changed, *pages);
     let mut menu = Vec::new();
     let toolbar = p.phone && pages;
     if !toolbar && (changed.is_some() || pages) {

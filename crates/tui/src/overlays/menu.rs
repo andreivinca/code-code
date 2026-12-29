@@ -6,6 +6,7 @@ use std::rc::Rc;
 use code_code_core::Ide;
 use code_code_core::events::DocumentId;
 use code_code_core::explorer::{self, NodeKind};
+use code_code_core::git::ChangeKind;
 use code_code_core::machine_name::reached_through;
 use code_code_core::plugin::RowAction;
 use code_code_core::plugin::remote::Opening;
@@ -471,14 +472,18 @@ fn row_items(app: &mut App, id: &str) -> Vec<Item> {
     if !items.is_empty() && (path.is_some() || folder.is_some()) {
         items.push(Item::Separator);
     }
-    if let Some(dir) = folder {
+    if let Some(dir) = folder.clone() {
         items.push(Item::choice("Add File", Action::NewPath { dir: dir.clone(), folder: false }));
         items.push(Item::choice("Add Folder", Action::NewPath { dir, folder: true }));
         if view.explorer.copied.is_some() {
             items.push(Item::choice("Paste", Action::PasteAt(id.into())));
         }
     }
+    let terminal = folder.map(|folder| Item::choice("Open in Terminal", Action::send(Command::OpenTerminalIn { folder })));
     let Some(path) = path else {
+        if let Some(terminal) = terminal {
+            items.extend([Item::Separator, terminal]);
+        }
         return items;
     };
     if kind == NodeKind::File {
@@ -491,6 +496,7 @@ fn row_items(app: &mut App, id: &str) -> Vec<Item> {
         items.push(Item::choice("Delete", Action::DeletePath(path.clone())));
     }
     items.extend(path_items(&path));
+    items.extend(terminal);
     items
 }
 
@@ -512,6 +518,9 @@ fn change_items(app: &mut App, rows: &[usize]) -> Vec<Item> {
     let mut items = Vec::new();
     if let [change] = changes.as_slice() {
         items.push(Item::choice("Open File", Action::send(Command::OpenFile { path: change.path.clone(), focus: true })));
+        if change.kind != ChangeKind::Deleted {
+            items.push(Item::choice("Reveal in Explorer", Action::RevealInExplorer(change.path.clone())));
+        }
         items.extend(path_items(&change.path));
         items.push(Item::Separator);
     }

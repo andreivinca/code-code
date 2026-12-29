@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::path::{Path, PathBuf};
 
 use code_code_core::Ide;
-use code_code_core::events::FrontendId;
+use code_code_core::events::{Event, FrontendId};
 use code_code_core::paths;
 use code_code_core::ide::{BindingState, ProjectRef, ThreadBinding, WorkspaceKey};
 use code_code_core::plugin::fixture::{self, NotebookPlugin};
@@ -433,6 +433,48 @@ fn a_client_hears_that_a_tool_closed_a_workspace_before_the_answer_of_the_tool()
                 _ => {}
             }
         }
+    });
+}
+
+#[test]
+fn what_a_terminal_copies_goes_only_to_the_windows_of_its_machine() {
+    let scratch = Scratch::new("copies");
+    let dir = scratch.0.clone();
+    std::fs::write(dir.join(fixture::MARKER), "").unwrap();
+    let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
+    ide.update(|ide| ide.open_project(dir.clone())).unwrap();
+    let connect = async |requests: Vec<Request>| {
+        let (client, heard) = session_in_process(&ide, Rc::new(Threads(Vec::new())));
+        client.send(protocol::hello("me@here")).await.unwrap();
+        for (id, request) in (1..).zip(requests) {
+            client.send(protocol::encode(&ClientMessage::Request { id, request }).unwrap()).await.unwrap();
+            loop {
+                if let ServerMessage::Response { result, .. } = protocol::decode(heard.recv().await.unwrap()).unwrap() {
+                    result.unwrap();
+                    break;
+                }
+            }
+        }
+        (client, heard)
+    };
+    let copied_before_the_page = async |heard: &smol::channel::Receiver<Value>| {
+        let mut copied = Vec::new();
+        loop {
+            match protocol::decode(heard.recv().await.unwrap()).unwrap() {
+                ServerMessage::CopyToClipboard(text) => copied.push(text),
+                ServerMessage::OpenUrl(_) => return copied,
+                _ => {}
+            }
+        }
+    };
+    runtime::block_on(async {
+        let attach = || Request::Attach { path: dir.clone() };
+        let (_window, window_heard) = connect(vec![attach(), Request::AttachWindow { tools: Vec::new() }]).await;
+        let (_machine, machine_heard) = connect(vec![attach()]).await;
+        ide.read().events().emit(Event::CopyToClipboard("copied".into()));
+        ide.read().events().emit(Event::OpenUrl("http://localhost:1".into()));
+        assert_eq!(copied_before_the_page(&window_heard).await, ["copied"]);
+        assert!(copied_before_the_page(&machine_heard).await.is_empty());
     });
 }
 

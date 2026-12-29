@@ -4,7 +4,6 @@
 mod activity;
 mod artifacts;
 mod chat;
-mod clipboard;
 mod debugging;
 mod diagnostics;
 mod editing;
@@ -285,7 +284,6 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::PublishArtifact => artifacts::publish_artifact(ide, args),
         Tool::ListArtifacts => artifacts::list_artifacts(ide, args),
         Tool::GetArtifact => artifacts::get_artifact(ide, args),
-        Tool::CopyToClipboard => clipboard::copy_to_clipboard(ide, args),
     }
 }
 

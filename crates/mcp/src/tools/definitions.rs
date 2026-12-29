@@ -140,7 +140,7 @@ impl Tool {
             }),
             Tool::SelectTerminalText => json!({
                 "name": name, "title": "Select terminal text",
-                "description": "Select whole lines of a terminal's output, highlighted where the user sees them and scrolled into view, as dragging over them does. Lines are 1-based and counted from the first line of the full output, as get_terminal_output counts total_lines. Optionally copies them to the clipboard (only when a window runs). Returns the tab metadata and the selected text. The Debug tab has no text selection.",
+                "description": "Select whole lines of a terminal's output, highlighted where the user sees them and scrolled into view, as dragging over them does. Lines are 1-based and counted from the first line of the full output, as get_terminal_output counts total_lines. Optionally copies them to the clipboard (only when a window of the machine the terminal runs on is open). Returns the tab metadata and the selected text. The Debug tab has no text selection.",
                 "inputSchema": schema(json!({
                     "project": project(), "terminal": terminal(),
                     "first_line": { "type": "integer", "minimum": 1 },
@@ -832,7 +832,7 @@ impl Tool {
             Tool::ListChatThreads => json!({
                 "name": name,
                 "title": "List chat threads",
-                "description": "The project's chat threads with coding agents, most recently changed first: thread_id, title, harness (the agent), status, updated_at_ms, workspace (where the thread works: kind local, new_worktree or worktree, the choice it was made with, and for a worktree its branch, base_branch and base_oid), changed_files (how many files are changed in the Git checkout it works in, untracked ones too, by whoever changed them: threads sharing a checkout have its count; 0 when it has none, left out when it works in no Git checkout of files) and active (a thread the user works with, shown in the active threads menu, until closed: close_chat_thread). A project's threads are those made for it and those of its folder made for no project; the Lead's are its own. The agents run in agent-chat's host on the machine the project is on.",
+                "description": "The project's chat threads with coding agents, most recently changed first: thread_id, title, harness (the agent), status, updated_at_ms, workspace (where the thread works: kind local, new_worktree or worktree, the choice it was made with, and for a worktree its branch, base_branch and base_oid), changed_files (how many files are changed in the Git checkout it works in, untracked ones too, by whoever changed them: threads sharing a checkout have its count; 0 when it has none, left out when it works in no Git checkout of files), spawned_by (the thread whose agent started it), aside_of (the thread whose side questions, asked with /btw, it is for) and active (a thread the user works with, shown in the active threads menu, until closed: close_chat_thread). A project's threads are those made for it and those of its folder made for no project; the Lead's are its own. The agents run in agent-chat's host on the machine the project is on.",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
@@ -851,6 +851,7 @@ impl Tool {
                     "text": { "type": "string", "minLength": 1, "description": "The message; a /command of the agent works as typed in the panel." },
                     "thread": chat_thread(),
                     "new_thread": { "type": "boolean", "description": "Start a new thread for it (default false).", "default": false },
+                    "aside": { "type": "boolean", "description": "Ask it as a side question about `thread` (default false), as /btw in the panel does: it goes to the one thread under it that is for those, made the first time as a fork that knows its conversation up to then, and neither interrupts `thread` nor stays in its conversation. thread_id is then that side thread.", "default": false },
                     "workspace": { "type": "string", "description": "With new_thread, for a project's thread: where it works, a workspace id list_thread_workspaces lists. For a Git project, local (the default here) or worktree." },
                     "workspace_options": { "type": "object", "additionalProperties": { "type": "string" }, "description": "With workspace: the settings its form asks for, field id to value." },
                     "agent": { "type": "string", "description": "The agent of a new thread: claude, codex, opencode, antigravity, kiro, copilot (default claude).", "default": "claude" },
@@ -1222,12 +1223,6 @@ impl Tool {
                     "content": { "type": "boolean", "description": "Whether to give the page; false gives only where the artifact stands.", "default": true },
                 }), &["thread", "name"]),
                 "annotations": { "readOnlyHint": true },
-            }),
-            Tool::CopyToClipboard => json!({
-                "name": name,
-                "title": "Copy to clipboard",
-                "description": "Put text on the user's clipboard, as a program in a terminal copying it does: it goes to the code-code window of this machine and, from a machine added to another code-code, on to that code-code's window, machine by machine. Use it when the user asks you to copy something; a shell's clipboard commands (pbcopy, xclip, wl-copy) reach only the clipboard of the machine you run on. Returns how many characters were copied.",
-                "inputSchema": schema(json!({ "text": { "type": "string", "minLength": 1, "description": "The text to copy, exactly as it should be pasted." } }), &["text"]),
             }),
         }
     }

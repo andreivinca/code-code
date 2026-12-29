@@ -14,11 +14,13 @@ pub use active::{ActiveList, SwitchRow, ThreadSearch, ThreadSwitch, drawer_butto
 
 use self::threads::Screen;
 use crate::items::render_row;
+use crate::model_picker::SheetPage;
 use crate::press::ClaimsPress as _;
 use crate::spinner::Spinner;
 use crate::store::{AppStore, ConnState, StoreEvent, ThreadState};
 use crate::theme::Palette;
 use crate::usage::UsagePanel;
+use agent_chat_model::commands::{Command, command_in, offered};
 use agent_chat_model::stats::ThreadStats;
 use crate::workspace::{
     ApproveOnce, ApproveSession, DenyRequest, FindInThread, Interrupt, SteerMessage, harness_name,
@@ -27,6 +29,7 @@ use crate::workspace::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
@@ -131,6 +134,8 @@ pub struct ChatView {
     finding: Option<find::Find>,
     /// The subagents and artifacts of each thread the user has seen (`chat/work.rs`).
     work_seen: HashMap<ThreadId, work::Seen>,
+    /// The Artifacts menu on a desktop, while it is open.
+    work_menu: Option<(Entity<PopupMenu>, Subscription)>,
     /// What the Artifacts menu lists while it is open, which is seen once it closes.
     work_shown: Option<(ThreadId, work::Seen)>,
     /// The last thing the store asked to tell the user, and whether it is
@@ -261,6 +266,7 @@ impl ChatView {
             peek: None,
             notice: None,
             work_seen: HashMap::new(),
+            work_menu: None,
             work_shown: None,
             progress: None,
             thread_list_scroll: Default::default(),
@@ -627,7 +633,7 @@ impl ChatView {
             .is_some_and(|a| !a.is_empty());
         let pasted = self.pasted.get(thread_id).cloned().unwrap_or_default();
         // Reports shown as cards, not sent: Claude's `/context` and
-        // `/usage`, Codex's `/status`.
+        // `/cost`, Codex's `/status`.
         let harness = self
             .store
             .read(cx)
@@ -641,22 +647,11 @@ impl ChatView {
             use loft_protocol::{AgentInfoKind, HarnessId};
             match (harness.as_str(), typed.as_str()) {
                 (HarnessId::CLAUDE | HarnessId::KIRO, "/context") => Some(AgentInfoKind::Context),
-                (HarnessId::CLAUDE, "/usage" | "/cost") => Some(AgentInfoKind::Usage),
-                (HarnessId::CODEX, "/status" | "/usage") => Some(AgentInfoKind::Status),
-                (HarnessId::ANTIGRAVITY, "/usage") => Some(AgentInfoKind::Usage),
+                (HarnessId::CLAUDE, "/cost") => Some(AgentInfoKind::Usage),
+                (HarnessId::CODEX, "/status") => Some(AgentInfoKind::Status),
                 _ => None,
             }
         };
-        if !has_images && pasted.is_empty() && typed == "/reconnect" {
-            composer.update(cx, |c, cx| c.set_value("", window, cx));
-            self.store.update(cx, |store, cx| store.reconnect_agent(thread_id.clone(), cx));
-            return;
-        }
-        if pasted.is_empty() && typed == "/model" {
-            composer.update(cx, |c, cx| c.set_value("", window, cx));
-            self.open_model_picker(thread_id, window, cx);
-            return;
-        }
         if let Some(kind) = report.filter(|_| pasted.is_empty())
             && let Some(thread) = self.store.read(cx).threads.get(thread_id).cloned()
         {
@@ -669,7 +664,6 @@ impl ChatView {
             return;
         }
         self.pasted.remove(thread_id);
-        let images = self.attachments.remove(thread_id).unwrap_or_default();
         // Pasted blocks follow what was typed.
         let mut parts = Vec::new();
         if !typed.is_empty() {
@@ -678,8 +672,13 @@ impl ChatView {
         parts.extend(pasted.into_iter().map(|p| p.trim_end().to_owned()));
         let text = parts.join("\n\n");
         composer.update(cx, |c, cx| c.set_value("", window, cx));
-        let message = crate::store::Outgoing::new(text, images);
+        if let Some(command) = command_in(&text) {
+            self.run_command(command, thread_id, HarnessId(harness), window, cx);
+            return;
+        }
+        let images = self.attachments.remove(thread_id).unwrap_or_default();
         let id = thread_id.clone();
+        let message = crate::store::Outgoing::new(text, images);
         if self.is_running(thread_id, cx) {
             self.store.update(cx, |store, cx| {
                 if steer {
@@ -693,6 +692,29 @@ impl ChatView {
             self.store.update(cx, |store, cx| {
                 store.send_outgoing(id, message, cx);
             });
+        }
+    }
+
+    /// Do `command`, typed in `thread_id`, whose agent is `harness`. What is attached stays
+    /// in the composer, unless it goes with a side question.
+    fn run_command(&mut self, command: Command, thread_id: &ThreadId, harness: HarnessId, window: &mut Window, cx: &mut Context<Self>) {
+        let id = thread_id.clone();
+        match command {
+            Command::NewThread => self.start_new(cx),
+            Command::Threads => self.show_switch(window, cx),
+            Command::Model => self.open_model_picker(thread_id, SheetPage::Main, window, cx),
+            Command::Effort => self.open_model_picker(thread_id, SheetPage::Effort, window, cx),
+            Command::Mode => self.open_model_picker(thread_id, SheetPage::Permissions, window, cx),
+            Command::Usage => self.open_usage(thread_id, &harness, window, cx),
+            Command::Rename(title) => self.store.update(cx, |store, cx| store.rename_thread(id, title, cx)),
+            Command::Aside(question) => {
+                let images = self.attachments.remove(thread_id).unwrap_or_default();
+                let question = crate::store::Outgoing::new(question, images);
+                self.store.update(cx, |store, cx| store.ask_aside(id, question, cx));
+            }
+            Command::Changes => self.store.update(cx, |store, cx| store.show_changes(id, cx)),
+            Command::Artifacts => self.open_work(window, cx),
+            Command::Reconnect => self.store.update(cx, |store, cx| store.reconnect_agent(id, cx)),
         }
     }
 
@@ -730,11 +752,12 @@ impl ChatView {
     }
 
     /// Open the picker of `thread_id`'s agent, model and settings, as its chip
-    /// in the composer does: in a sheet on a phone, else over the composer.
-    fn open_model_picker(&mut self, thread_id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+    /// in the composer does: in a sheet on a phone, at its `page`, else over the composer,
+    /// with every setting at once.
+    fn open_model_picker(&mut self, thread_id: &ThreadId, page: SheetPage, window: &mut Window, cx: &mut Context<Self>) {
         let picker = self.model_picker_for(thread_id, window, cx);
         if Palette::of(cx).phone {
-            self.open_picker_sheet(&picker, window, cx);
+            self.open_picker_sheet(&picker, page, window, cx);
             return;
         }
         picker.update(cx, |picker, cx| picker.reset(window, cx));
@@ -742,16 +765,20 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Show `picker` in a sheet that rises from the bottom of a phone's screen,
+    /// Show `page` of `picker` in a sheet that rises from the bottom of a phone's screen,
     /// rather than in a popover over the composer.
     fn open_picker_sheet(
         &mut self,
         picker: &Entity<crate::model_picker::ModelPicker>,
+        page: SheetPage,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.picker_open = true;
-        picker.update(cx, |picker, cx| picker.reset(window, cx));
+        picker.update(cx, |picker, cx| {
+            picker.reset(window, cx);
+            picker.show_page(page, cx);
+        });
         let (picker, view) = (picker.clone(), cx.entity().downgrade());
         code_code_touch_kit::bottom_sheet(window, cx, move |cx| {
             let _ = view.update(cx, |this, cx| {
@@ -804,7 +831,7 @@ impl ChatView {
                 .claims_press()
                 .on_click(cx.listener({
                     let thread_id = thread_id.clone();
-                    move |this, _, window, cx| this.open_model_picker(&thread_id, window, cx)
+                    move |this, _, window, cx| this.open_model_picker(&thread_id, SheetPage::Main, window, cx)
                 }))
                 .test_support();
             return gpui_kit_material::components::Ripple::new("model-picker-ripple", pill)
@@ -946,6 +973,16 @@ impl ChatView {
             cx.notify();
         });
         (panel, closes)
+    }
+
+    /// Open what `thread_id` has used, as the ring by the model chip does.
+    fn open_usage(&mut self, thread_id: &ThreadId, harness: &HarnessId, window: &mut Window, cx: &mut Context<Self>) {
+        if Palette::of(cx).phone {
+            self.open_usage_sheet(thread_id, harness, window, cx);
+            return;
+        }
+        self.usage = Some(self.usage_panel(thread_id, harness, window, cx));
+        cx.notify();
     }
 
     fn open_usage_sheet(
@@ -1254,7 +1291,7 @@ impl ChatView {
                         .flatten()
                         .filter(|l| !l.is_empty())
                 });
-                let mut commands = thread
+                let commands = thread
                     .filter(has)
                     .map(|t| {
                         if t.command_info.is_empty() {
@@ -1286,12 +1323,7 @@ impl ChatView {
                         }
                         _ => Vec::new(),
                     });
-                for cmd in loft_protocol::app_builtin_commands() {
-                    if !commands.iter().any(|c| c.name == cmd.name) {
-                        commands.push(cmd);
-                    }
-                }
-                let info = match_commands(&commands, &query);
+                let info = match_commands(&offered(commands), &query);
                 let items: Vec<String> = info.iter().map(|c| c.name.clone()).collect();
                 // Keep the chosen row in view (a new list starts at the top).
                 if !items.is_empty() {

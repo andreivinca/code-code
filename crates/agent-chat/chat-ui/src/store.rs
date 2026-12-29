@@ -5,6 +5,7 @@
 
 use agent_chat_connect::Where;
 use agent_chat_model::active::ShownBefore;
+use agent_chat_model::asides;
 use agent_chat_model::closing::Closes;
 use agent_chat_model::defaults::HostDefaults;
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity, Window};
@@ -44,6 +45,10 @@ pub struct Outgoing {
 impl Outgoing {
     pub fn new(text: String, images: Vec<crate::attachments::PendingImage>) -> Self {
         Self { text, images }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.images.is_empty()
     }
 
     fn attachments(&self) -> Vec<Attachment> {
@@ -1319,6 +1324,11 @@ impl AppStore {
         });
     }
 
+    /// Say `message` in this store's windows.
+    pub(crate) fn tell(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.notify_result(Ok(message.into()), cx);
+    }
+
     fn notify_result(&mut self, result: Result<String, ErrorBody>, cx: &mut Context<Self>) {
         let (message, error) = match result {
             Ok(message) => (message, false),
@@ -1388,6 +1398,43 @@ impl AppStore {
                 }
                 Ok(_) => {}
                 Err(err) => store.notify_result(Err(err), cx),
+            }
+        });
+    }
+
+    /// Show the thread the side questions about `thread_id` are asked in, and ask it
+    /// `question` when it holds one.
+    pub fn ask_aside(&mut self, thread_id: ThreadId, question: Outgoing, cx: &mut Context<Self>) {
+        let body = Request::OpenAside { thread_id: thread_id.clone() };
+        self.request_result(body, cx, move |store, result, cx| match result {
+            Ok(Response::Thread { thread }) => {
+                store.select_thread(thread.id.clone(), cx);
+                cx.emit(StoreEvent::FocusComposer { thread_id: thread.id.clone() });
+                if !question.is_empty() {
+                    store.send_aside(thread.id, question, cx);
+                }
+            }
+            Ok(_) => {}
+            Err(err) => {
+                store.fail(err.message, cx);
+                let typed = Outgoing { text: asides::typed(&question.text), ..question };
+                store.give_back(thread_id, typed, cx);
+            }
+        });
+    }
+
+    /// Send `question` to `aside`, whose workspace may still be opening: it works where the
+    /// thread it is about does.
+    fn send_aside(&mut self, aside: ThreadId, question: Outgoing, cx: &mut Context<Self>) {
+        let body = Request::Enqueue {
+            thread_id: aside.clone(),
+            text: question.text.clone(),
+            attachments: question.attachments(),
+        };
+        self.request_result(body, cx, move |store, result, cx| {
+            if let Err(err) = result {
+                store.fail(err.message, cx);
+                store.give_back(aside, question, cx);
             }
         });
     }

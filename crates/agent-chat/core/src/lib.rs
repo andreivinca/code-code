@@ -15,6 +15,7 @@
 //! was at when the thread was made, never cleaned up here. `thread.rs` still calls into two of them
 //! (`pull_requests`, `cleanup`): those modules are kept to what it calls.
 
+mod asides;
 mod checkout_gates;
 mod checkpoints;
 mod cleanup;
@@ -1398,6 +1399,7 @@ impl Core {
                 self.thread_call(&thread_id, |reply| ThreadCmd::SetParent { parent, reply })
                     .await
             }
+            Request::OpenAside { thread_id } => self.open_aside(&thread_id).await,
             Request::ListSpawnedThreads { thread_id } => Ok(Response::Json {
                 value: self.spawned_threads(&thread_id)?,
             }),

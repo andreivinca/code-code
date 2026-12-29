@@ -549,6 +549,22 @@ fn what_ssh_asks_on_the_machine_in_between_is_asked_here() {
     });
 }
 
+/// An older code-code there still says what its terminals copy.
+#[test]
+fn another_machine_puts_nothing_on_the_clipboard_here() {
+    let copied_by = |transport| {
+        let (out, _outgoing) = unbounded();
+        let (_to_host, incoming) = unbounded();
+        let events = Events::default();
+        let heard = events.subscribe();
+        let host = Host::start_with("box", out, incoming, transport, events);
+        host.on_message(ServerMessage::CopyToClipboard("copied".into()));
+        std::iter::from_fn(|| heard.try_recv().ok()).any(|event| matches!(event, Event::CopyToClipboard(_)))
+    };
+    assert!(copied_by(Transport::Local));
+    assert!(!copied_by(Transport::InProcess));
+}
+
 /// What goes to the machine next, besides what goes through its tunnels.
 async fn next_answer(outgoing: &Receiver<Value>) -> Value {
     loop {

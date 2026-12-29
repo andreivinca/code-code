@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 
 use agent_chat_model::active::{ActiveDot, DotState, shown_dots};
 use agent_chat_model::artifacts::work_items;
+use agent_chat_model::commands::{Command, command_in, offered};
 use agent_chat_model::names::{harness_name, mode_label};
 use agent_chat_model::recall;
 use agent_chat_model::threads::row_title;
 use code_code_tui_kit::{Hits, text, theme};
 use loft_client::model::ThreadModel;
-use loft_protocol::{ItemBody, SlashCommandInfo, Thread, ThreadId, ThreadWorkspace};
+use loft_protocol::{Attachment, ItemBody, Thread, ThreadId, ThreadWorkspace};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -20,7 +21,6 @@ use ratatui::style::{Color, Modifier, Style};
 use crate::Painter;
 use crate::action::{Action, PopupOf};
 use crate::ask::{Ask, Reply};
-use crate::commands::{self, Command, command_in};
 use crate::composer::{Composer, Typed};
 use crate::place;
 use crate::popup::{NO_THREADS, Popup, dot};
@@ -437,16 +437,36 @@ impl Chat {
             return self.store.fail("There is no thread to send this to yet.");
         };
         if let Some(command) = command_in(&self.composer.text()) {
-            self.composer.take();
-            return match command {
-                Command::Does(action) => self.perform(action),
-                Command::Rename(title) => self.store.rename_thread(id, title),
-            };
+            let files = self.composer.take().files;
+            return self.run(command, id, files);
         }
         self.edited = None;
         self.transcript.follow_end();
         let message = self.composer.take();
         self.store.send(id, message, delivery);
+    }
+
+    /// Do `command`, typed in the thread `id` with `files` attached, which only a side
+    /// question takes along.
+    fn run(&mut self, command: Command, id: ThreadId, files: Vec<Attachment>) {
+        let action = match command {
+            Command::Aside(text) => return self.store.ask_aside(id, Outgoing { text, files }),
+            Command::Rename(title) => {
+                self.composer.give_back(Outgoing { text: String::new(), files });
+                return self.store.rename_thread(id, title);
+            }
+            Command::NewThread => Action::NewThread,
+            Command::Threads => Action::Open(PopupOf::Threads),
+            Command::Model => Action::Open(PopupOf::Model),
+            Command::Effort => Action::Open(PopupOf::Effort),
+            Command::Mode => Action::Open(PopupOf::Mode),
+            Command::Usage => Action::Open(PopupOf::Usage),
+            Command::Changes => Action::ShowChanges,
+            Command::Artifacts => Action::Open(PopupOf::Artifacts),
+            Command::Reconnect => Action::ReconnectAgent,
+        };
+        self.composer.give_back(Outgoing { text: String::new(), files });
+        self.perform(action);
     }
 
     // The pointer.
@@ -740,7 +760,7 @@ impl Chat {
             self.store.look_for_files(thread.id.clone(), query.to_string());
         }
         let commands = match self.composer.is_typing_command() {
-            true => commands_of(&mut self.store, thread),
+            true => offered(self.store.commands(thread)),
             false => Vec::new(),
         };
         self.composer.offer(&commands, self.store.files());
@@ -752,18 +772,6 @@ impl Chat {
         let states = self.store.active_threads();
         DotState::most_telling(states.iter().map(|(entry, thread)| ActiveDot::of(entry, thread, shown).state))
     }
-}
-
-/// The chat's own commands, then those of the thread's agent it does not have.
-fn commands_of(store: &mut Store, thread: &Thread) -> Vec<SlashCommandInfo> {
-    let mut listed: Vec<SlashCommandInfo> = commands::listed().collect();
-    let own = listed.len();
-    for command in store.commands(thread) {
-        if !listed[..own].iter().any(|known| known.name == command.name) {
-            listed.push(command);
-        }
-    }
-    listed
 }
 
 /// The messages sent in the thread, the first one first.

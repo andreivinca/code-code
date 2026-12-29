@@ -452,7 +452,11 @@ impl Host {
                 self.chats.borrow_mut().remove(&chat);
             }
             ServerMessage::OpenUrl(url) => self.open_url(url),
-            ServerMessage::CopyToClipboard(text) => self.events.emit(Event::CopyToClipboard(text)),
+            ServerMessage::CopyToClipboard(text) => {
+                if matches!(self.transport, Transport::Local) {
+                    self.events.emit(Event::CopyToClipboard(text));
+                }
+            }
             ServerMessage::Error { workspace, title, message } => {
                 if let Some(copy) = self.copies(workspace).first() {
                     self.events.emit(Event::Error { workspace: Some(copy.read().id()), title, message });

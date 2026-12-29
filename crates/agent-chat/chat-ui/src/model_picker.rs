@@ -14,12 +14,14 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use loft_protocol::{HarnessId, ModelInfo, PermissionMode, ThreadId};
 
 mod sheet;
+
+pub(crate) use sheet::SheetPage;
 
 pub enum PickerEvent {
     Close,
@@ -847,6 +849,8 @@ impl Render for ModelPicker {
                     .child(self.render_efforts(&snap, narrow, &p, cx)),
             )
             .child(self.render_permissions(&snap, &p, cx))
+            .id("model-settings")
+            .test_support()
             .into_any_element()
     }
 }

@@ -117,7 +117,7 @@ export const tools: Groups = {
     list_thread_workspaces:
       "List where a new thread can work: the project’s own files or a worktree of its own.",
     send_chat_message:
-      "Send a coding agent a message, in the latest thread, a given one or a new one, and be woken when it is done.",
+      "Send a coding agent a message, in the latest thread, a given one, a side thread of it or a new one, and be woken when it is done.",
     get_chat_thread:
       "Read how a thread stands, its latest reply and its transcript, waiting until the agent is done if asked.",
     report_result:
@@ -148,7 +148,6 @@ export const tools: Groups = {
       "Show the user a web page the agent made, reloaded with each new version.",
     list_artifacts: "List the pages a thread’s agent published.",
     get_artifact: "Read one of those pages.",
-    copy_to_clipboard: "Put text on the user’s clipboard, from any machine.",
   },
   "SQL databases": {
     get_tree:

@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/workbench.rs, and changed: only finding files (`FindFiles`), what the composer's `@` needs, and the agent-facing thread queries (`ListThreads`, `ThreadOutcome`, `ReadThread`), without agents' read limits; a thread's outcome also has its open approvals and questions, its queue, and its last turn's id; listed threads and outcomes say where the thread works, a list can keep to one IDE project's threads, a thread whose worktree is not made yet has no files, and a thread's outcome has what its agent reported and the thread that started it, whose own are listed (`ListSpawnedThreads`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/workbench.rs, and changed: only finding files (`FindFiles`), what the composer's `@` needs, and the agent-facing thread queries (`ListThreads`, `ThreadOutcome`, `ReadThread`), without agents' read limits; a thread's outcome also has its open approvals and questions, its queue, and its last turn's id; listed threads and outcomes say where the thread works, a list can keep to one IDE project's threads, a thread whose worktree is not made yet has no files, and a thread's outcome has what its agent reported and the thread that started it, whose own are listed (`ListSpawnedThreads`); a listed thread for the side questions of another says whose.
 //! Workbench services on the core: scoped file access, diffs from
 //! checkpoints, and agent-facing thread queries (ADR-0013).
 
@@ -154,6 +154,7 @@ impl Core {
                     "workspace": project_threads::workspace_json(t),
                     "active": t.shared_activity(loft_store::now_ms()),
                     "spawned_by": spawned_by(t),
+                    "aside_of": t.aside_of(),
                 })
             })
             .collect();

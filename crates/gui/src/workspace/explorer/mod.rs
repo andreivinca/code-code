@@ -320,8 +320,8 @@ fn tree_context_menu(
             menu = folder_items(menu, id, can_paste, &weak);
         }
         NodeKind::File => {
-            let (w1, w2) = (weak.clone(), weak.clone());
-            let (p1, p2) = (path.clone(), path.clone());
+            let (w1, w2, w3) = (weak.clone(), weak.clone(), weak.clone());
+            let (p1, p2, p3) = (path.clone(), path.clone(), path.clone());
             menu = menu
                 .item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
                     if let Some(p) = &p1 {
@@ -332,6 +332,11 @@ fn tree_context_menu(
                 .item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
                     if let Some(p) = &p2 {
                         let _ = w2.update(cx, |this, _| this.copy_file(p.clone()));
+                    }
+                }))
+                .item(PopupMenuItem::new("Save As...").on_click(move |_, window, cx| {
+                    if let Some(p) = &p3 {
+                        let _ = w3.update(cx, |this, cx| this.save_as(p.clone(), window, cx));
                     }
                 }));
             menu = rename_delete_items(menu, id, &weak);
@@ -348,7 +353,28 @@ fn tree_context_menu(
     if let Some(path) = path {
         menu = menus::path_items(menu, move |_| Some(path.clone()), here);
     }
-    menu
+    match kind {
+        NodeKind::Project => terminal_item(menu.separator(), id, &weak),
+        NodeKind::Folder => terminal_item(menu, id, &weak),
+        _ => menu,
+    }
+}
+
+/// What a folder's or project's menu offers for a shell: Open in Terminal.
+fn terminal_item(
+    menu: gpui_kit::component::menu::PopupMenu,
+    id: &str,
+    weak: &WeakEntity<WorkspaceView>,
+) -> gpui_kit::component::menu::PopupMenu {
+    let (weak, row) = (weak.clone(), id.to_string());
+    menu.item(PopupMenuItem::new("Open in Terminal").on_click(move |_, window, cx| {
+        let _ = weak.update(cx, |this, cx| {
+            let folder = this.model.read().folder_of_row(&row);
+            if let Some(folder) = folder {
+                this.send(Command::OpenTerminalIn { folder }, window, cx);
+            }
+        });
+    }))
 }
 
 /// What a file's or folder's menu offers for the row itself: Rename and Delete.

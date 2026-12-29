@@ -419,12 +419,13 @@ mod tests {
 
     use std::collections::HashSet;
     use std::fs;
+    use std::path::Path;
 
     use super::{Content, Document, FileView, SaveError, Unsaved, clamp};
     use crate::document::TextFormat;
     use crate::events::FrontendId;
     use crate::git::{Change, ChangeKind};
-    use crate::workspace::WorkspaceState as _;
+    use crate::workspace::{Command, Reply, WorkspaceState as _};
     use crate::workspace::test_support::{scratch_dir, workspace};
 
     #[test]
@@ -591,6 +592,15 @@ mod tests {
             w.reload_changed_docs(false, &HashSet::from([path.clone()]));
             assert!(w.docs()[0].changes().version() > version);
         });
+    }
+
+    #[test]
+    fn a_files_bytes_are_sent_as_they_are_on_disk() {
+        let path = scratch_dir("file-bytes").join("data.bin");
+        fs::write(&path, b"\xff\0\r\n").unwrap();
+        let read = |path: &Path| workspace().update(|w| smol::block_on(w.apply(FrontendId::next(), Command::FileBytes { path: path.into() })));
+        assert!(matches!(read(&path), Ok(Reply::Bytes(bytes)) if bytes == b"\xff\0\r\n"));
+        assert!(read(&path.with_extension("gone")).is_err());
     }
 
     #[test]

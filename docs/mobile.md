@@ -60,7 +60,7 @@ page underneath. In Work in, Back returns from branch or
 worktree search to the choices before closing the sheet.
 
 The [agent and model picker](../crates/agent-chat/chat-ui/src/model_picker/sheet.rs)
-opens from the composer or `/model`. It uses Material input chips with the
+opens from the composer or `/model` (`/effort` and `/mode` open it at their page). It uses Material input chips with the
 agents' logos and grouped lists for models, effort and permissions. You can
 start a downward drag on a chip without selecting that agent.
 

@@ -162,7 +162,7 @@ impl Host {
             }
             WorkspaceCommand::OpenFile { .. } | WorkspaceCommand::OpenAt { .. } | WorkspaceCommand::OpenUri { .. }
             | WorkspaceCommand::OpenDiff { .. } | WorkspaceCommand::SaveDocument { .. } | WorkspaceCommand::SaveAll
-            | WorkspaceCommand::NewTerminalTab | WorkspaceCommand::ToggleTerminalPanel => {
+            | WorkspaceCommand::NewTerminalTab | WorkspaceCommand::OpenTerminalIn { .. } | WorkspaceCommand::ToggleTerminalPanel => {
                 // A slow command may already have run on the server. Keep waiting
                 // for its reply without retrying it or opening a second shell.
                 let attachment = Attachment::of(copy);

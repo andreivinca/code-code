@@ -182,8 +182,8 @@ Open a nested folder separately to use its own Makefile.
   Claude and Kiro, unfold it for what fills it) and **Compact now**, the limits of your plan and
   when they reset (shown for the agents that report them: Claude, Codex and Antigravity), and the thread's tokens and cost.
   If your Codex account has early limit resets, **Reset** uses one after you confirm; Claude's
-  resets and offers are on claude.ai, which it links. In the terminal, `/usage` or the circle
-  after the permission mode opens the same.
+  resets and offers are on claude.ai, which it links. `/usage` opens the same, and in the terminal so does the circle
+  after the permission mode.
   Attach files and images (up to 20 MB each; files other than images may be of any size when the agent
   works on this computer, which reads them where they are), type `/` for the agent's commands and `@` for
   files; Enter sends, queued while the agent works, Ctrl+Enter steers the running turn,
@@ -200,6 +200,14 @@ Open a nested folder separately to use its own Makefile.
   clicking it opens that thread, in its own project's chat. The agent goes on by itself when that
   thread is done, after a message that starts with `[code-code, not the user]`; stopping an agent
   while it works stops the threads it started too. A queued message's pencil puts it back in the composer to edit.
+  The chat's own commands are the same in the window, on the phone and in the terminal: `/new` starts a thread, `/threads` lists them,
+  `/model`, `/effort` and `/mode` choose how the agent runs, `/usage`, `/diff` and `/artifacts` show what
+  their buttons do, `/rename` and a name names the thread, `/reconnect` starts the agent again on the next message.
+  `/btw` and a question asks it on the side: it goes to a thread of its own, listed under this one,
+  which starts as a fork that knows the conversation so far, while the agent here goes on undisturbed. Every
+  other `/btw` from the same thread goes to that same side thread, and `/btw` alone only shows it. It
+  works in the same folder, with the same agent and permissions; what happens in the main thread
+  after it was made it only knows when its agent reads it there.
   Each message shows when you wrote it, and each reply when it was done. One that waited in the queue keeps that time, and tells the
   agent it was written while it still worked, before you saw how its turn ended. Drag
   its right edge to resize.
@@ -255,7 +263,8 @@ Open a nested folder separately to use its own Makefile.
 - **Changes** lists the files git sees changed; its tab shows how many. The List / Tree
   switcher beside Refresh shows them in their folders or one after the other, each with its
   folder beside its name; the choice is remembered. Click a file for its diff; an image shows
-  as its picture, as from the Explorer. Right-click a file, or a folder for every file in it,
+  as its picture, as from the Explorer. Right-click a file and **Reveal in Explorer** to select
+  it in the Solution Explorer, its folders opened. Right-click a file, or a folder for every file in it,
   and **Revert** to undo its changes once you
   confirm: it goes back to its last commit, and a new file is deleted.
 - The first time, the Projects panel, the Chat and the Solution Explorer show; the Lead and the
@@ -448,9 +457,12 @@ Open a nested folder separately to use its own Makefile.
   Double-click it, or select it with the arrow keys and press Enter, to open it and focus the editor.
 - Startup projects are shown in bold.
 - Right-click a project: Set as Startup Project, Build, Edit Project File, Open Folder in File
-  Explorer, Add File, Add Folder, Paste. Right-click a folder: Add File, Add Folder, Paste,
-  Rename, Delete. Right-click a file: Open, Copy, Rename, Delete, Copy Full Path, Open
-  Containing Folder.
+  Explorer, Add File, Add Folder, Paste, Open in Terminal. Right-click a folder: Add File, Add
+  Folder, Paste, Rename, Delete, Copy Full Path, Open in Terminal (a new terminal in that
+  folder). Right-click a file: Open, Copy, Save As, Rename, Delete, Copy Full
+  Path, Open Containing Folder.
+- **Save As...** asks where to write a copy of the file, as last saved, on this computer. It
+  also brings over a file of up to 16 MiB of a project on another machine.
 - Delete (the Delete key) asks first, then deletes the file or folder permanently (not to the
   recycle bin) and closes its open editors.
 - Rename (F2) and Add File / Add Folder turn the row into a text box, as in Visual Studio: Enter
@@ -596,7 +608,8 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 - Drag a terminal's tab onto another tab of the same panel to move it there.
 - Drag to select text; double-click selects a word, triple-click a line, Shift+click extends the
   selection. Dragging past the top or bottom scrolls. Ctrl+C copies while text is selected
-  (otherwise it interrupts the program), Ctrl+Shift+C always copies.
+  (otherwise it interrupts the program), Ctrl+Shift+C always copies. What a program itself copies
+  (`vim`, `tmux`) reaches the clipboard only from a terminal of this machine, not a remote one.
 - Ctrl+V pastes. When the clipboard holds an image and no text (a screenshot), the image is
   saved as a file where the terminal runs (on the remote machine for a remote project) and its
   path is pasted, which Codex and Claude Code take as the image. Scroll with the wheel or the
@@ -713,7 +726,7 @@ copied may not reach the clipboard from the older console window.
   the results and F6 or Esc back. Editing a table's rows and exporting are only in the window for now.
 - **Chat:** Enter sends, Shift+Enter or Ctrl+J starts a new line, Ctrl+Enter sends now rather
   than after the turn, Esc stops the agent. `/` lists the commands and `@` the files; paste a
-  picture's path to attach it. Ctrl+T lists the chat's threads, Alt+S (or Ctrl+Tab) those of every
+  picture's path to attach it. `/btw` and a question asks it in a side thread, as in the window. Ctrl+T lists the chat's threads, Alt+S (or Ctrl+Tab) those of every
   project and Lead, and Shift+Tab chooses what the agent may do. When the agent asks for
   something, the number of an answer or the arrows and Enter give it, and Tab goes between the
   question and the message. Drag over the conversation to copy from it.

@@ -5,8 +5,10 @@
 
 pub mod active;
 pub mod artifacts;
+pub mod asides;
 pub mod choice;
 pub mod closing;
+pub mod commands;
 pub mod completion;
 pub mod defaults;
 pub mod items;

@@ -1,7 +1,7 @@
 //! The Changes panel: the git working tree's changed files as a folder tree or a list.
 //! Clicking a file asks the workspace to show its diff; so does showing one from
-//! elsewhere (a chat's changed files), which selects it. A row's context menu reverts
-//! its file, or every file in its folder.
+//! elsewhere (a chat's changed files), which selects it. A row's context menu shows its
+//! file in the explorer, and reverts it, or every file in its folder.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -30,6 +30,8 @@ const FOLDER_ID_PREFIX: &str = "cd:";
 
 pub enum ChangesEvent {
     OpenDiff(Change),
+    /// The user asked to show the file at this path in the explorer.
+    Reveal(PathBuf),
     /// The user asked to revert these changes.
     Revert(Vec<Change>),
     /// The user chose this layout; the panel shows it once the window remembers it.
@@ -309,9 +311,20 @@ impl Render for ChangesPanel {
                         })
                 })
                 .context_menu(move |_, entry, menu, _, cx| {
-                    let changes = menu_weak.read_with(cx, |this, _| this.changes_of_row(&entry.item().id)).unwrap_or_default();
+                    let id = &entry.item().id;
+                    let changes = menu_weak.read_with(cx, |this, _| this.changes_of_row(id)).unwrap_or_default();
+                    let file = change_index(id).and_then(|_| changes.first());
                     let weak = menu_weak.clone();
-                    menu.item(PopupMenuItem::new("Revert").disabled(changes.is_empty()).on_click(move |_, _, cx| {
+                    menu.when_some(file, |menu, change| {
+                        let (weak, path) = (weak.clone(), change.path.clone());
+                        let is_deleted = change.kind == ChangeKind::Deleted;
+                        menu.item(PopupMenuItem::new("Reveal in Explorer").disabled(is_deleted).on_click(move |_, _, cx| {
+                            let path = path.clone();
+                            let _ = weak.update(cx, |_, cx| cx.emit(ChangesEvent::Reveal(path)));
+                        }))
+                        .separator()
+                    })
+                    .item(PopupMenuItem::new("Revert").disabled(changes.is_empty()).on_click(move |_, _, cx| {
                         let changes = changes.clone();
                         let _ = weak.update(cx, |_, cx| cx.emit(ChangesEvent::Revert(changes)));
                     }))

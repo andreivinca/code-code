@@ -51,6 +51,8 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, target: &Target, args: &
     let agent = args.string("agent")?.unwrap_or(DEFAULT_AGENT).to_string();
     let existing = args.string("thread")?.map(str::to_string);
     let new_thread = args.boolean("new_thread", false)?;
+    let aside = args.boolean("aside", false)?;
+    anyhow::ensure!(!aside || (existing.is_some() && !new_thread), "`aside` asks about a thread there is: name it in `thread`, without new_thread");
     let folder = args.string("folder")?.map(str::to_string);
     let workspace = args.text("workspace").map(str::to_string);
     if workspace.is_some() || args.value("workspace_options").is_some() {
@@ -74,6 +76,7 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, target: &Target, args: &
         return Ok(sent);
     }
     let thread = match existing {
+        Some(id) if aside => Thread::Aside(id),
         Some(id) => Thread::Id(id),
         None => {
             let new = new_thread_of(ide, target, args, workspace.as_deref()).await?;
@@ -377,6 +380,10 @@ mod tests {
         ] {
             let error = send(refused.clone()).unwrap_err();
             assert!(format!("{error:#}").contains("`workspace` is for a new thread"), "{refused}: {error:#}");
+        }
+        for refused in [json!({ "text": "why?", "aside": true }), json!({ "text": "why?", "aside": true, "thread": "t1", "new_thread": true })] {
+            let error = send(refused.clone()).unwrap_err();
+            assert!(format!("{error:#}").contains("`aside` asks about a thread there is"), "{refused}: {error:#}");
         }
     }
 

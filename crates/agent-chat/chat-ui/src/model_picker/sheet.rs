@@ -15,7 +15,7 @@ use gpui_kit_material::icons::{Icon, IconName as MaterialIcon};
 use loft_protocol::PermissionMode;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum SheetPage {
+pub(crate) enum SheetPage {
     #[default]
     Main,
     Effort,
@@ -54,7 +54,7 @@ impl ModelPicker {
         sheet_body().children(groups).into_any_element()
     }
 
-    fn show_page(&mut self, page: SheetPage, cx: &mut Context<Self>) {
+    pub(crate) fn show_page(&mut self, page: SheetPage, cx: &mut Context<Self>) {
         self.sheet_page = page;
         cx.notify();
     }

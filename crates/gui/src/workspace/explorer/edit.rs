@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use code_code_core::explorer::{self, NEW_FILE_ID, NEW_FOLDER_ID, Node, NodeKind};
 use code_code_core::paths;
-use code_code_core::workspace::Command;
+use code_code_core::runtime;
+use code_code_core::workspace::{Command, Reply};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
@@ -258,6 +259,47 @@ impl WorkspaceView {
     /// Copy: remember the file for Paste.
     pub(in crate::workspace) fn copy_file(&mut self, path: PathBuf) {
         self.explorer.copied = Some(path);
+    }
+
+    /// Save As: write a copy of the file at `path` where the user picks, on this machine.
+    /// It has what is on disk, not the unsaved changes of an editor.
+    pub(in crate::workspace) fn save_as(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
+        let picked = prompts::pick_new_path(&directory, &paths::file_name(&path), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(target) = picked.await else {
+                return;
+            };
+            let Ok(reading) = this.update(cx, |this, _| this.read_file(path)) else {
+                return;
+            };
+            let written = match reading.await {
+                Ok(bytes) => runtime::background(move || {
+                    std::fs::write(&target, bytes).map_err(|error| anyhow::anyhow!("Could not write {}: {error}", target.display()))
+                }).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = written {
+                let _ = this.update(cx, |this, _| this.report(&error));
+            }
+        })
+        .detach();
+    }
+
+    /// The bytes of the project's file at `path`, sent by the machine the project is on.
+    /// A file of this machine is read here, so it can be of any size.
+    fn read_file(&self, path: PathBuf) -> impl Future<Output = anyhow::Result<Vec<u8>>> + use<> {
+        let sent = self.model.location().is_some().then(|| self.model.send(Command::FileBytes { path: path.clone() }));
+        async move {
+            let Some(sent) = sent else {
+                let read = path.clone();
+                return runtime::background(move || std::fs::read(read)).await.map_err(|error| anyhow::anyhow!("Cannot read {}: {error}", path.display()));
+            };
+            match sent.await? {
+                Reply::Bytes(bytes) => Ok(bytes),
+                _ => anyhow::bail!("Unexpected answer to a command"),
+            }
+        }
     }
 
     /// Whether Paste has a file to paste (only files are copied, and deleting one forgets it).

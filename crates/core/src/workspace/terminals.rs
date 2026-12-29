@@ -327,10 +327,12 @@ impl Workspace {
 mod tests {
     use super::TerminalAction;
     use crate::events::FrontendId;
+    use crate::paths::canonical;
     use crate::project::Project;
+    use crate::runtime;
     use crate::terminal::TerminalKind;
     use crate::workspace::test_support::{SampleProject, scratch_dir, workspace};
-    use crate::workspace::{Command, WorkspaceState as _};
+    use crate::workspace::{Command, Focus, WorkspaceState as _};
 
     #[test]
     fn a_build_error_opens_in_the_editor_of_the_frontend_it_was_clicked_in() {
@@ -346,6 +348,24 @@ mod tests {
             drop(w.apply(client, Command::Terminal { id: build, action: TerminalAction::OpenDiagnostic { row: 0 } }));
             assert!(w.docs().is_empty());
             w.with_editors(Some(client), |w| assert!(w.file_document(&file).is_some()));
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_shell_opens_in_the_folder_asked_for_and_gets_the_keyboard() {
+        let dir = scratch_dir("open-terminal-in");
+        let folder = dir.join("src");
+        std::fs::create_dir(&folder).unwrap();
+        workspace().update(|w| {
+            w.project = Some(Project::new("sample", Box::new(SampleProject::new(&dir, None))));
+            runtime::block_on(w.apply(FrontendId::next(), Command::OpenTerminalIn { folder: folder.clone() })).unwrap();
+            let opened = w.terminals().active().unwrap();
+            assert_eq!(opened.initial_cwd(), canonical(&folder).as_deref());
+            assert_eq!(w.focus_request().0, Focus::Terminal(opened.id()));
+            assert!(w.bottom_panel_visible());
+            assert!(runtime::block_on(w.apply(FrontendId::next(), Command::OpenTerminalIn { folder: dir.join("gone") })).is_err());
+            w.kill_all_terminals();
         });
         std::fs::remove_dir_all(dir).unwrap();
     }

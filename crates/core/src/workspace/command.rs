@@ -12,10 +12,12 @@ use serde::{Deserialize, Serialize};
 use super::documents::describe_failures;
 use super::{CodePlace, DebugSection, FileView, GridEdit, RepoBranches, RepoChanges, RunState, SaveError, SearchResults, Step, SymbolReferences, TerminalAction, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
+use crate::document;
 use crate::events::{DocumentId, FrontendId, TerminalId};
 use crate::git::Change;
 use crate::plugin::view::Completion;
 use crate::plugin::{BuildScope, RowCommand};
+use crate::runtime;
 use crate::search::SearchOptions;
 
 /// Something a frontend asks a workspace to do, or to look up.
@@ -55,6 +57,8 @@ pub enum Command {
     SetFileView { id: DocumentId, view: FileView },
     /// Answers [`Reply::Bytes`]: the bytes of image document `id`'s file.
     ImageBytes { id: DocumentId },
+    /// Answers [`Reply::Bytes`]: the bytes of the file at `path`, as they are on disk.
+    FileBytes { path: PathBuf },
     /// Line edits of an editor, which breakpoints follow.
     FollowEdits { id: DocumentId, edits: Vec<LineEdit> },
     OpenDiff { change: Change, root: PathBuf },
@@ -73,6 +77,8 @@ pub enum Command {
     ToggleTerminalPanel,
     SetBottomPanelVisible { visible: bool },
     NewTerminalTab,
+    /// Open a shell in `folder`, show and focus it.
+    OpenTerminalIn { folder: PathBuf },
     /// Open a shell titled `title` in the project's folder, show and focus it, and run
     /// `command` in it.
     RunInNewTerminal { title: String, command: String },
@@ -266,6 +272,9 @@ impl Workspace {
                 let bytes = self.image_bytes(id);
                 return Box::pin(async move { bytes.await.map(Reply::Bytes) });
             }
+            Command::FileBytes { path } => {
+                return Box::pin(async move { runtime::background(move || document::read_bytes(&path)).await.map(Reply::Bytes) });
+            }
             Command::FollowEdits { id, edits } => self.follow_edits(id, &edits),
             Command::OpenDiff { change, root } => self.open_diff(change, root),
             Command::NavigateHistory { backward } => {
@@ -285,6 +294,7 @@ impl Workspace {
             Command::ToggleTerminalPanel => self.toggle_terminal_panel(),
             Command::SetBottomPanelVisible { visible } => self.set_bottom_panel_visible(visible),
             Command::NewTerminalTab => self.new_terminal_tab(),
+            Command::OpenTerminalIn { folder } => return unit(self.open_terminal_in(&folder)),
             Command::RunInNewTerminal { title, command } => return unit(self.run_in_new_terminal(&title, &command)),
             Command::ShowDebugTab => self.show_debug_tab(),
             Command::CloseTerminal { id } => self.close_terminal_tab(id),

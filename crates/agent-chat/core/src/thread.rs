@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes. A closed thread's agent ends with all it runs, and so does one idle for a day. A thread keeps the one whose agent started it, and a turn what its agent reported of its task. Suggestions are as in 3b67acf8; the actor keeps the questions an agent didn't stop for itself (`ThreadActor::questions`, D-13).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes. A closed thread's agent ends with all it runs, and so does one idle for a day. A thread keeps the one whose agent started it, and a turn what its agent reported of its task. The agent of a thread for side questions is told so with its first message (`crate::asides`). Suggestions are as in 3b67acf8; the actor keeps the questions an agent didn't stop for itself (`ThreadActor::questions`, D-13).
 //! One actor per active thread. It owns the harness session, maps native ids
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
@@ -248,6 +248,16 @@ pub(crate) enum ThreadCmd {
 
 pub(crate) type ThreadHandle = mpsc::UnboundedSender<ThreadCmd>;
 
+/// The session `harness` keeps the conversation of `thread` in, if it has one.
+pub(crate) fn native_session(thread: &Thread, harness: &HarnessId) -> Option<String> {
+    let kept = thread.harness_sessions.get(harness.as_str());
+    kept.and_then(|session| session.native_session_id.clone()).or_else(|| {
+        (thread.harness == *harness)
+            .then(|| thread.native_session_id.clone())
+            .flatten()
+    })
+}
+
 pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
     let (tx, rx) = mpsc::unbounded_channel();
     let queue = core.with_store(|s| s.queue(&thread.id)).unwrap_or_default();
@@ -273,7 +283,7 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         after_compact: None,
         session_model: None,
         codex_mode: None,
-        pending_note: None,
+        pending_note: crate::asides::opening_note(&thread),
         core,
         thread,
         session: None,
@@ -1088,6 +1098,12 @@ impl ThreadActor {
 
         let turns = self.core.with_store(|s| s.turns(&self.thread.id))?;
         let started = !turns.is_empty();
+        if !started && self.thread.aside_of().is_some() {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "Only this agent can take over what was said: ask your question first, then switch agents.",
+            ));
+        }
         let old_harness = self.thread.harness.clone();
         let mut events = Vec::new();
 
@@ -2197,16 +2213,7 @@ impl ThreadActor {
             .with_store(|s| s.thread(&parent.thread_id))
             .ok()
             .flatten()
-            .and_then(|p| {
-                p.harness_sessions
-                    .get(self.thread.harness.as_str())
-                    .and_then(|s| s.native_session_id.clone())
-                    .or_else(|| {
-                        (p.harness == self.thread.harness)
-                            .then_some(p.native_session_id)
-                            .flatten()
-                    })
-            });
+            .and_then(|p| native_session(&p, &self.thread.harness));
         let at = parent.turn_id.as_ref().and_then(|turn_id| {
             self.core
                 .with_store(|s| s.turns(&parent.thread_id))
@@ -3578,6 +3585,7 @@ impl ThreadActor {
             turn_id: None,
             kind: ForkKind::Spawned,
             detached: false,
+            aside: false,
         });
         self.commit_thread(thread)?;
         Ok(Response::Ok)

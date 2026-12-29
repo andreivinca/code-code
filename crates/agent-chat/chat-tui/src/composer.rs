@@ -509,7 +509,7 @@ mod tests {
         press(&mut composer, KeyCode::Enter, KeyModifiers::NONE);
         assert_eq!(composer.text(), "see @src/main.rs ");
         let mut composer = typed("/mod");
-        let commands: Vec<_> = crate::commands::listed().collect();
+        let commands = agent_chat_model::commands::offered(Vec::new());
         composer.offer(&commands, &[]);
         press(&mut composer, KeyCode::Tab, KeyModifiers::NONE);
         assert_eq!(composer.text(), "/model ");
@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn a_command_typed_whole_is_sent() {
         let mut composer = typed("/new");
-        composer.offer(&crate::commands::listed().collect::<Vec<_>>(), &[]);
+        composer.offer(&agent_chat_model::commands::offered(Vec::new()), &[]);
         assert_eq!(press(&mut composer, KeyCode::Enter, KeyModifiers::NONE), Typed::Send(Delivery::Queued));
     }
 

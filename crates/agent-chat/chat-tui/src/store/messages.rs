@@ -1,5 +1,6 @@
 //! What the user says in a thread and answers its agent, and what they do with its turns.
 
+use agent_chat_model::asides;
 use loft_protocol::{Attachment, DecisionKind, ErrorCode, FsRoot, HarnessId, ItemId, Request, RequestId, RequestReply, Response, ThreadId, ThreadStatus, Topic, TurnId};
 
 use super::{Store, StoreEvent};
@@ -9,6 +10,12 @@ use super::{Store, StoreEvent};
 pub struct Outgoing {
     pub text: String,
     pub files: Vec<Attachment>,
+}
+
+impl Outgoing {
+    fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.files.is_empty()
+    }
 }
 
 /// How the text of the composer goes to the agent while a turn runs.
@@ -163,6 +170,37 @@ impl Store {
             Ok(Response::Forked { thread, .. }) => store.select_thread(thread.id),
             Ok(_) => {}
             Err(error) => store.fail(error.message),
+        });
+    }
+
+    /// Show the thread the side questions about `id` are asked in, and ask it `question`
+    /// when it holds one.
+    pub fn ask_aside(&self, id: ThreadId, question: Outgoing) {
+        self.request_result(Request::OpenAside { thread_id: id.clone() }, move |store, result| match result {
+            Ok(Response::Thread { thread }) => {
+                store.select_thread(thread.id.clone());
+                if !question.is_empty() {
+                    store.send_aside(thread.id, question);
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                store.fail(error.message);
+                let typed = Outgoing { text: asides::typed(&question.text), ..question };
+                store.give_back(id, typed);
+            }
+        });
+    }
+
+    /// Send `question` to `aside`, whose workspace may still be opening: it works where the
+    /// thread it is about does.
+    fn send_aside(&self, aside: ThreadId, question: Outgoing) {
+        let body = Request::Enqueue { thread_id: aside.clone(), text: question.text.clone(), attachments: question.files.clone() };
+        self.request_result(body, move |store, result| {
+            if let Err(error) = result {
+                store.fail(error.message);
+                store.give_back(aside, question);
+            }
         });
     }
 

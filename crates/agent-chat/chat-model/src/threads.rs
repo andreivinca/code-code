@@ -28,12 +28,13 @@ pub fn in_tree(thread: &Thread, active: bool) -> bool {
     in_history(thread) || (active && thread.parent.is_some() && thread.status != ThreadStatus::Archived)
 }
 
-/// The thread whose agent started `thread`.
+/// The thread `thread` was started from: by its agent, or by the user for their side
+/// questions about it.
 pub fn started_by(thread: &Thread) -> Option<&ThreadId> {
-    thread.parent.as_ref().filter(|parent| parent.kind == ForkKind::Spawned).map(|parent| &parent.thread_id)
+    thread.parent.as_ref().filter(|parent| parent.kind == ForkKind::Spawned || parent.aside).map(|parent| &parent.thread_id)
 }
 
-/// Those of `threads` the agent of `parent` started, closed or not, in the order it did.
+/// Those of `threads` started from `parent`, closed or not, in the order they were.
 pub fn started_threads<'a>(threads: impl Iterator<Item = &'a Thread>, parent: &ThreadId) -> Vec<&'a Thread> {
     let mut started: Vec<_> = threads.filter(|thread| thread.status != ThreadStatus::Archived && started_by(thread) == Some(parent)).collect();
     started.sort_by_key(|thread| thread.created_at_ms);

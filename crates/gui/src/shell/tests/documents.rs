@@ -1,6 +1,11 @@
 //! The document tabs and the explorer that opens them.
 
+use std::any::type_name;
+
+use code_code_core::explorer::{ancestors_of, file_id};
+use code_code_core::state::{ChangesLayout, RightPanelTab};
 use code_code_core::workspace::{Command, Unsaved};
+use gpui_kit::component::list::ListItem;
 
 use super::*;
 
@@ -87,4 +92,61 @@ fn a_file_open_again_under_another_id_keeps_its_editor(cx: &mut TestAppContext) 
     assert_eq!(current.read().docs()[0].text(), Some("fn main() {}\nx"));
     press(if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" }, cx);
     assert_eq!(current.read().docs()[0].text(), Some("fn main() {}\n"));
+}
+
+#[gpui_kit::test]
+fn a_changed_file_is_revealed_in_the_explorer_from_its_menu(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let file = fixture.app.join("src").join("new.rs");
+    std::fs::create_dir(fixture.app.join("src")).unwrap();
+    std::fs::write(&file, "").unwrap();
+    let current = fixture.ide.read().current().unwrap();
+    fixture.until("the explorer lists the file", cx, |_, _| {
+        let workspace = current.read();
+        workspace.explorer().is_some_and(|root| ancestors_of(root, &file_id(&file), &mut Vec::new()))
+    });
+    fixture.ide.update(|ide| ide.change_window(|window| window.set_changes_layout(ChangesLayout::List)));
+    fixture.update(cx, |shell, cx| {
+        shell.current_view().unwrap().update(cx, |view, cx| view.show_changes(None, cx));
+    });
+    let row = 0_usize;
+    fixture.until("the changes list the file", cx, |this, cx| {
+        cx.update_window(this.window, |_, window, _| !window.find_all(row).is_empty()).unwrap()
+    });
+    cx.update_window(fixture.window, |_, window, cx| window.within(type_name::<ListItem>()).right_click(row, cx)).unwrap();
+    cx.run_until_parked();
+    let reveal = 0_usize;
+    fixture.wait("popup-menu", false, cx);
+    cx.update_window(fixture.window, |_, window, cx| window.within("popup-menu").click(reveal, cx)).unwrap();
+    fixture.until("the explorer shows the file", cx, |this, _| {
+        this.ide.read().window().right_panel_tab() == RightPanelTab::Explorer && current.read().reveal_request().0 == Some(file.as_path())
+    });
+}
+
+#[gpui_kit::test]
+fn a_file_is_saved_from_its_menu_where_the_user_picks(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    fixture.until("the explorer loaded", cx, |this, _| {
+        this.ide.read().current().is_some_and(|current| current.read().explorer().is_some())
+    });
+    let explorer = if cfg!(target_os = "macos") {
+        "cmd-shift-e"
+    } else {
+        "ctrl-shift-e"
+    };
+    for key in [explorer, "down", "up", "shift-f10"] {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    let save_as = 3_usize;
+    fixture.wait("popup-menu", false, cx);
+    cx.update_window(fixture.window, |_, window, cx| window.within("popup-menu").click(save_as, cx)).unwrap();
+    cx.run_until_parked();
+    let target = fixture.notes.join("copy.rs");
+    cx.simulate_new_path_selection(|_| Some(target.clone()));
+    fixture.until("the copy is written", cx, |_, _| std::fs::read_to_string(&target).is_ok_and(|text| text == "fn main() {}\n"));
 }

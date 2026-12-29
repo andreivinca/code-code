@@ -184,7 +184,8 @@ pub enum ServerMessage {
     Projects(Vec<RemoteProjectInfo>),
     /// An app started there asks for this page to be opened.
     OpenUrl(String),
-    /// A program in a terminal there put this text on the clipboard.
+    /// A program in a terminal there put this text on the clipboard, for a window of the
+    /// same machine ([`Request::AttachWindow`]): no other machine's clipboard takes it.
     CopyToClipboard(String),
     /// Something failed in an attached workspace, for the user to see.
     Error { workspace: WorkspaceId, title: String, message: String },

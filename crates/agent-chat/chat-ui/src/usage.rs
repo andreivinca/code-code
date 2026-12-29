@@ -467,7 +467,7 @@ impl UsagePanel {
             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Usage"))
             .child(small(p).child(self.account()));
         v_flex()
-            .id("usage-panel")
+            .id("usage-panel").test_support()
             .w(WIDTH)
             .max_h(MAX_HEIGHT)
             .overflow_y_scroll()

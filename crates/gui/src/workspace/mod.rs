@@ -199,6 +199,7 @@ impl WorkspaceView {
                     this.show_file(Command::OpenDiff { change: change.clone(), root }, window, cx);
                 }
             }
+            ChangesEvent::Reveal(path) => this.send(Command::RevealInExplorer { path: Some(path.clone()) }, window, cx),
             ChangesEvent::Revert(changes) => this.revert_changes(changes.clone(), window, cx),
             ChangesEvent::LayoutChosen(layout) => cx.emit(WorkspaceEvent::SetChangesLayout(*layout)),
         });

@@ -186,7 +186,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `handlers/target.rs` | What a call acts on, by the tool's `Scope` and who asks (`Asker`: a thread's agent, told by the chat's host which project and workspace its thread works in, or a client that is no thread's): the project it names, the one holding its `path`, the Lead (only the chat tools and `wait_for_events` take it), or, for a thread's agent that names none, the workspace its thread works in whatever the IDE shows. A path outside that workspace is refused before anything changes. |
 | `handlers/following.rs` | What a call by a thread's agent does to the threads it follows (D-42). |
 | `handlers/remote_calls.rs` | The tools as other machines call them. A call that names a `machine` is forwarded to that machine, and a call for a remote project to where it runs. |
-| `handlers/` | The handlers, grouped by what they act on: `projects.rs`, `files.rs`, `editing.rs` (a file's text, through its editor tab), `explorer.rs` (the tree, row actions, search), `git.rs`, `symbols.rs`, `refactoring.rs`, `diagnostics.rs`, `run.rs`, `debugging.rs`, `terminals.rs`, `views.rs` (a plugin's tree, queries and grids), `chat.rs` (a project's threads, or the Lead's), `artifacts.rs`, `activity.rs` (waiting for events, the user's editor context), `clipboard.rs`, `memory.rs` (a project's memory), `instructions.rs`. A call that waits (a build, a pause) polls the engine with `wait_until`. |
+| `handlers/` | The handlers, grouped by what they act on: `projects.rs`, `files.rs`, `editing.rs` (a file's text, through its editor tab), `explorer.rs` (the tree, row actions, search), `git.rs`, `symbols.rs`, `refactoring.rs`, `diagnostics.rs`, `run.rs`, `debugging.rs`, `terminals.rs`, `views.rs` (a plugin's tree, queries and grids), `chat.rs` (a project's threads, or the Lead's), `artifacts.rs`, `activity.rs` (waiting for events, the user's editor context), `memory.rs` (a project's memory), `instructions.rs`. A call that waits (a build, a pause) polls the engine with `wait_until`. |
 | `reports.rs` | The JSON the tools answer with, read from the engine's state. |
 
 ### The desktop app (`crates/gui/src`)
@@ -274,7 +274,8 @@ what each screen does.
 - **Edits flow the other way:** the desktop editor sends typed text (`set_document_text`), line
   edits for breakpoints to follow (`follow_edits`) and caret moves (`set_cursor`) to the engine.
 - **Platform requests** (open a browser, clipboard) are events too; the window carries them
-  out, the headless service logs the URL and ignores the clipboard.
+  out, the headless service logs the URL and ignores the clipboard. What a terminal copies goes
+  only to the windows of its own machine (D-47).
 
 ## Threads and async work
 

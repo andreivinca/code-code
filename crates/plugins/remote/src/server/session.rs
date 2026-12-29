@@ -555,7 +555,7 @@ impl Session {
                 }
             }
             Event::CopyToClipboard(text) => {
-                if !session.attached.is_empty() || !session.chats.is_empty() || session.window.is_some() {
+                if session.window.is_some() {
                     session.send(ServerMessage::CopyToClipboard(text));
                 }
             }

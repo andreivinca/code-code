@@ -157,7 +157,6 @@ pub enum Tool {
     PublishArtifact,
     ListArtifacts,
     GetArtifact,
-    CopyToClipboard,
 }
 
 impl Tool {
@@ -174,7 +173,7 @@ impl Tool {
         match self {
             Tool::ListProjects | Tool::OpenProject | Tool::ListMachines | Tool::RemoveMachine | Tool::GetAgentInstructions
             | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::PublishArtifact | Tool::ListArtifacts
-            | Tool::GetArtifact | Tool::CopyToClipboard | Tool::ReportResult | Tool::GetPhoneNotifications | Tool::SetPhoneNotifications => Class::GLOBAL,
+            | Tool::GetArtifact | Tool::ReportResult | Tool::GetPhoneNotifications | Tool::SetPhoneNotifications => Class::GLOBAL,
             Tool::OpenAgentInstructions => Class::GLOBAL.ui(),
             Tool::CloseProject => Class::ENTRY,
             Tool::MoveProject => Class::ENTRY.ui(),
@@ -320,7 +319,6 @@ mod tests {
             "list_query_contexts", "set_query_context", "get_query", "set_query_text", "close_query", "get_query_completions",
             "list_views", "get_view", "edit_view", "get_view_changes", "apply_view_changes", "refresh_view", "select_view", "close_view",
             "export_view", "edit_project", "publish_artifact", "list_artifacts", "get_artifact",
-            "copy_to_clipboard",
         ];
         let listed: Vec<String> = super::catalog(&[], &[], None, &all_features()).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(listed, expected);

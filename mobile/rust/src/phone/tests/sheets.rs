@@ -424,19 +424,25 @@ fn back_closes_the_artifacts_menu_without_leaving_chat(cx: &mut TestAppContext) 
     assert!(fixture.shows(&"model-picker".into(), cx));
 }
 
-/// `/model` opens the same sheet as the composer's pill.
+/// The chat's commands open the same sheets as its buttons, at what they are about.
 #[gpui_kit::test]
-fn the_model_command_opens_the_model_sheet(cx: &mut TestAppContext) {
+fn the_chats_commands_open_its_sheets(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
-    fixture.tap("input-state", cx);
-    fixture.type_text("/model", cx);
-    fixture.tap("send", cx);
-    fixture.wait("sheet-permissions", false, cx);
+    for (command, shown) in [("/model", "sheet-permissions"), ("/effort", "sheet-effort-0"), ("/mode", "sheet-mode-Default"), ("/usage", "usage-week"), ("/artifacts", "sheet-content"), ("/threads", "thread-drawer-panel")] {
+        fixture.tap("input-state", cx);
+        fixture.type_text(command, cx);
+        fixture.tap("send", cx);
+        fixture.wait(shown, false, cx);
+        while fixture.shows(&"sheet-content".into(), cx) || fixture.shows(&"thread-drawer-panel".into(), cx) {
+            assert!(fixture.back(cx), "{command} does not close");
+            cx.executor().advance_clock(Duration::from_secs(1));
+        }
+    }
 }
 
 /// Back closes what a button opened without a focus ring on the button: Android sends

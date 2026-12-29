@@ -90,6 +90,8 @@ pub enum Action {
     /// List more of the closed threads.
     LoadMoreThreads,
     ShowRightTab(RightPanelTab),
+    /// Show the file at this path in the explorer, selected.
+    RevealInExplorer(PathBuf),
     FindInFiles,
     /// Go to the next match of the search, or the one before.
     StepSearch(bool),
@@ -326,6 +328,9 @@ impl App {
                 }
             }
             Action::ShowRightTab(tab) => self.show_right_tab(tab),
+            Action::RevealInExplorer(path) => {
+                self.send_then(Command::RevealInExplorer { path: Some(path) }, |app, _| app.show_right_tab(RightPanelTab::Explorer));
+            }
             Action::FindInFiles => self.find_in_files(),
             Action::StepSearch(forward) => {
                 let place = self.view().and_then(|view| view.search.step(forward));

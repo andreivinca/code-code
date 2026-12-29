@@ -311,6 +311,16 @@ impl ChatView {
         }, cx)
     }
 
+    /// Open the list of threads its dots open, wherever those are: here, or where the
+    /// program showing the chat has them.
+    pub(super) fn show_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Palette::of(cx).phone || self.switch_in_title_bar {
+            window.dispatch_action(Box::new(crate::workspace::ShowActiveThreads), cx);
+            return;
+        }
+        self.pin_list(cx);
+    }
+
     /// The popover of the active threads, opened by `trigger`.
     fn render_dots(&self, trigger: Button, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();

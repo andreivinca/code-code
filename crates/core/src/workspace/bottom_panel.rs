@@ -232,6 +232,13 @@ impl Workspace {
         Ok(index)
     }
 
+    /// Open a shell in `folder`, show and focus it.
+    pub fn open_terminal_in(&mut self, folder: &Path) -> anyhow::Result<()> {
+        self.open_terminal(None, Some(folder), true)?;
+        self.focus_terminal();
+        Ok(())
+    }
+
     /// Open a shell titled `title` in the project's folder, show and focus it, and run
     /// `command` in it.
     pub fn run_in_new_terminal(&mut self, title: &str, command: &str) -> anyhow::Result<()> {

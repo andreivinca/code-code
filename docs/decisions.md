@@ -902,3 +902,45 @@ Short records of choices that are not obvious from the code. Newest last.
   costs battery, shows a notification of its own all the time and is not possible on an iPhone.
 - **Consequences:** another app on the phone, and a server that sees when an agent waits, unless it
   is the user's own. Approving stays in code-code, where the whole command shows.
+
+## D-45 Side questions go to one fork under the thread they are about
+
+- **Context:** `/btw` was listed among the commands and did nothing: it went to the agent as text. A
+  question asked in the thread itself waits for the turn that runs, or steers it, and stays in the
+  conversation the agent works from.
+- **Decision:** the first `/btw` of a thread makes a thread under it that is a fork of it: by the
+  agent itself when it can (Claude, Codex), else a new conversation that starts with what was said.
+  Every later `/btw` goes to the same one. It works in the parent's folder and as it is set to, and its
+  agent is told not to go on with the parent's work. The host makes it (`OpenAside`), so the desktop,
+  the terminal, the phone and MCP (`send_chat_message` with `aside`) reach the same thread.
+- **Alternatives:** an answer in a card over the conversation is lost, or needs a way to be kept.
+  A new fork for each question knows more of the parent, and fills the list with threads. A
+  worktree of its own would not have the changes being asked about.
+- **Consequences:** the side thread does not hear what its parent did after the fork: its agent is told how
+  to read it. It is not work
+  the parent's agent started: stopping or closing the parent leaves it, and the parent is not told
+  of it. Both may change the same files, as any two threads of one checkout. A machine whose host is older
+  refuses, and the question goes back to the composer.
+
+## D-46 The chat's commands are the same in every interface
+
+- **Context:** the `/` menu of the window and the phone listed Agentloft's commands, most of which
+  did nothing and went to the agent as text; the terminal had a list of its own.
+- **Decision:** what the chat does itself is one list and one type (`agent_chat_model::commands`). The
+  window, the phone and the terminal each say only how they show it, in a match over every command,
+  so one without an answer to a command does not compile. The agent's commands come after, without
+  those the chat has a command of the same name for.
+- **Consequences:** `/usage` is the chat's own everywhere, not the agent's report. A command that needs a
+  screen only one interface has is not added until the others have it.
+
+## D-47 A machine puts nothing on another machine's clipboard
+
+- **Context:** what a terminal's program copied (OSC 52), and what an agent copied with the
+  `copy_to_clipboard` tool, went from a machine to every code-code that showed it, machine by machine,
+  and replaced what the user had on the clipboard there.
+- **Decision:** what a terminal copies goes only to the windows of the machine it runs on, and a
+  code-code takes it only from the core of its own machine, so an older one elsewhere cannot send it
+  either. The tool, made to reach the user's clipboard from any machine, is gone.
+- **Consequences:** copying in a remote terminal's `vim` or `tmux` stays on that machine. Text the
+  user selects and copies in a remote terminal, editor or chat still goes to their own clipboard: the
+  window does that itself.

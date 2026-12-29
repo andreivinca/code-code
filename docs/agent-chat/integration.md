@@ -105,7 +105,9 @@ It checks the current workspace before stopping the session. A thread with its o
 worktree stays open, and its agent keeps running. For a permitted deletion, the host
 records the deletion before removing uploads and any private chat folder.
 
-The embedded host does not implement forks, turn reverts or worktree cleanup.
+The embedded host does not implement `ForkThread`, turn reverts or worktree cleanup. The one fork
+it makes is the thread `/btw` asks its questions in (`OpenAside`, `asides.rs`), which works where
+its parent does.
 Some controls in the copied view still issue these requests. The Agentloft browser,
 dictation and Prompt Library are outside the embedded chat.
 
