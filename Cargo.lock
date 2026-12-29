@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-connect"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "loft-client",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-core"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-harness-acp"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-host"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "agent-chat-core",
  "agent-chat-harness-acp",
@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-model"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "agent-chat-connect",
  "anyhow",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-tui"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "agent-chat-connect",
  "agent-chat-model",
@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-ui"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "agent-chat-connect",
  "agent-chat-model",
@@ -1493,7 +1493,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "code-code"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1520,7 +1520,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-android"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-chat"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "agent-chat-connect",
  "agent-chat-host",
@@ -1558,11 +1558,11 @@ dependencies = [
 
 [[package]]
 name = "code-code-checkout"
-version = "0.0.38"
+version = "0.0.39"
 
 [[package]]
 name = "code-code-core"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-document-ui"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1595,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-dotnet"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1606,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-form-ui"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "code-code-core",
  "gpui-kit",
@@ -1614,7 +1614,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-go"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-gui"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "agent-chat-connect",
  "agent-chat-host",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-mcp"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1676,7 +1676,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-mobile"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "agent-chat-connect",
  "agent-chat-host",
@@ -1717,7 +1717,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-nodejs"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1727,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-remote"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1743,7 +1743,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-remote-client"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-remote-protocol"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-rust"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1787,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-sql-plugin"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1809,7 +1809,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-storage"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "serde",
  "serde_json",
@@ -1818,7 +1818,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-terminal-ui"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "alacritty_terminal",
  "code-code-core",
@@ -1828,7 +1828,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-touch-kit"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "gpui-kit",
  "gpui-kit-material",
@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-tui"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "agent-chat-model",
  "agent-chat-tui",
@@ -1858,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-tui-kit"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "pulldown-cmark",
  "ratatui",
@@ -1869,7 +1869,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-view-ui"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "code-code-core",
  "code-code-touch-kit",
@@ -5794,7 +5794,7 @@ dependencies = [
 
 [[package]]
 name = "loft-harness-claude"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5809,7 +5809,7 @@ dependencies = [
 
 [[package]]
 name = "loft-harness-codex"
-version = "0.0.38"
+version = "0.0.39"
 dependencies = [
  "anyhow",
  "loft-config",
