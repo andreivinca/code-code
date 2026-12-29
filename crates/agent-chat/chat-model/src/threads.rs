@@ -54,6 +54,18 @@ impl<T> Family<T> {
         let below = self.children.into_iter().flat_map(Family::into_rows);
         std::iter::once(self.row).chain(below).collect()
     }
+
+    /// Add its rows to close as idle to `closing`; whether that is all of them.
+    fn close_as_idle(self, is_idle: &impl Fn(&T) -> bool, closing: &mut Vec<T>) -> bool {
+        let mut closes = is_idle(&self.row);
+        for child in self.children {
+            closes &= child.close_as_idle(is_idle, closing);
+        }
+        if closes {
+            closing.push(self.row);
+        }
+        closes
+    }
 }
 
 /// `rows` from the top down as their [`families`] are drawn.
@@ -61,12 +73,15 @@ pub fn in_family_order<T>(rows: Vec<T>, ids: impl Fn(&T) -> (&ThreadId, Option<&
     families(rows, ids).into_iter().flat_map(Family::into_rows).collect()
 }
 
-/// `rows` in the order to close them in: each after those its agent started, which would
-/// keep it open.
-pub fn in_closing_order<T>(rows: Vec<T>, ids: impl Fn(&T) -> (&ThreadId, Option<&ThreadId>)) -> Vec<T> {
-    let mut rows = in_family_order(rows, ids);
-    rows.reverse();
-    rows
+/// Those of `rows`, all the active threads, to close as idle: the ones `is_idle` says are,
+/// unless one under them is not, which would close with them. Each comes after those under
+/// it.
+pub fn closing_as_idle<T>(rows: Vec<T>, ids: impl Fn(&T) -> (&ThreadId, Option<&ThreadId>), is_idle: impl Fn(&T) -> bool) -> Vec<T> {
+    let mut closing = Vec::new();
+    for family in families(rows, ids) {
+        family.close_as_idle(&is_idle, &mut closing);
+    }
+    closing
 }
 
 /// `rows` with each under the row of the thread that started it, when that one is listed.
@@ -126,6 +141,14 @@ mod tests {
         let rows = [("grandchild", Some("child")), ("b", None), ("a", None), ("child", Some("a"))];
         let ordered = in_family_order(rows.map(|(id, parent)| (ThreadId(id.into()), parent.map(|parent| ThreadId(parent.into())))).to_vec(), |row| (&row.0, row.1.as_ref()));
         assert_eq!(ordered.iter().map(|row| row.0.0.as_str()).collect::<Vec<_>>(), ["a", "child", "grandchild", "b"]);
+    }
+
+    #[test]
+    fn a_thread_is_not_closed_as_idle_over_one_under_it_that_is_not() {
+        let rows = [("a", None), ("shown", Some("a")), ("beside", Some("a")), ("b", None), ("child", Some("b"))];
+        let rows = rows.map(|(id, parent)| (ThreadId(id.into()), parent.map(|parent| ThreadId(parent.into())))).to_vec();
+        let closing = closing_as_idle(rows, |row| (&row.0, row.1.as_ref()), |row| row.0.0 != "shown");
+        assert_eq!(closing.iter().map(|row| row.0.0.as_str()).collect::<Vec<_>>(), ["beside", "child", "b"]);
     }
 
     #[test]

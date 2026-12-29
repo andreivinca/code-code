@@ -1,12 +1,12 @@
 //! Closing a thread with everything it started: its agent and, where the program showing
 //! the chat has one of its own for it, its workspace ([`ThreadCloser`]), and the threads its
-//! agent started. What still runs, or one of those still open, keeps the thread open until the user, asked in a dialog, agrees to end it.
+//! agent or the user's side questions started. What still runs, of it or of those, keeps them open until the user, asked in a dialog, agrees to end it.
 
 use std::rc::Rc;
 
 pub use agent_chat_model::closing::Question;
 use agent_chat_model::closing::close_at_host;
-pub use agent_chat_model::threads::in_closing_order;
+pub use agent_chat_model::threads::closing_as_idle;
 use agent_chat_model::threads::row_title;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
@@ -25,7 +25,7 @@ const RUNNING_HEIGHT: f32 = 200.;
 /// without it the chat closes them at its host.
 pub trait ThreadCloser {
     /// Close `thread` with everything it started. While something of it still runs, or is
-    /// unsaved, or a thread its agent started is open, it stays open unless `stop` says to end that; the task answers what.
+    /// unsaved, or of a thread started from it, it stays open unless `stop` says to end that; the task answers what.
     fn close(&self, thread: ThreadId, stop: bool, cx: &mut App) -> Task<anyhow::Result<Vec<String>>>;
 }
 
@@ -117,8 +117,8 @@ impl ThreadClose {
 }
 
 /// Close each of `threads`, one after the other: two may share a workspace, which ends with
-/// the last. One of which something still runs stays open, and so does one whose agent
-/// started a thread that is open: they come [`in_closing_order`].
+/// the last. One of which something still runs stays open, and so does the one it was
+/// started from: they come as [`closing_as_idle`] gives them.
 pub fn close_idle(threads: Vec<ThreadClose>, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         for thread in threads {

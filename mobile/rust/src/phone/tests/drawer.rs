@@ -639,7 +639,17 @@ fn the_drawer_asks_before_closing_a_thread_whose_agent_is_at_work(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-fn the_drawer_asks_before_closing_a_thread_with_the_one_it_started(cx: &mut TestAppContext) {
+fn the_drawer_closes_a_thread_with_the_one_it_started(cx: &mut TestAppContext) {
+    close_with_the_one_it_started(false, cx);
+}
+
+#[gpui_kit::test]
+fn the_drawer_asks_before_closing_a_thread_over_one_at_work_it_started(cx: &mut TestAppContext) {
+    close_with_the_one_it_started(true, cx);
+}
+
+/// Close a thread and the one its agent started, asked first only when that one is `at_work`.
+fn close_with_the_one_it_started(at_work: bool, cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);
     let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
     let host = fixture.machine.host();
@@ -648,6 +658,12 @@ fn the_drawer_asks_before_closing_a_thread_with_the_one_it_started(cx: &mut Test
     let open = loft_protocol::Request::SetThreadActive { thread_id: parent.clone(), activity: loft_protocol::ThreadActivity::Open, stop: false };
     fixture.runtime.block_on(desktop.request(open)).unwrap();
     let child = started_by(&fixture, &parent, dir.clone(), None, "Child");
+    if at_work {
+        let ask = loft_protocol::Request::Enqueue { thread_id: child.clone(), text: "Ask a test question".into(), attachments: Vec::new() };
+        fixture.runtime.block_on(desktop.request(ask)).unwrap();
+        let waits = || fixture.threads_in(&dir).iter().any(|thread| thread.id == child && thread.status == loft_protocol::ThreadStatus::WaitingApproval);
+        fixture.wait_until("the agent it started waits for an answer", waits, cx);
+    }
     let machine = fixture.profile.id.clone();
     let closed = || fixture.threads_in(&dir).into_iter().filter(|thread| [&parent, &child].contains(&&thread.id) && thread.active_at_ms == Some(0)).count();
     fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
@@ -655,10 +671,12 @@ fn the_drawer_asks_before_closing_a_thread_with_the_one_it_started(cx: &mut Test
     cx.executor().advance_clock(Duration::from_secs(1));
     let close = ElementId::NamedChild(ElementId::from("drawer-close-thread").into(), format!("{machine}/{parent}").into());
     fixture.tap(close, cx);
-    fixture.wait("still-running", false, cx);
-    assert_eq!(closed(), 0, "a thread closed before the user agreed");
-    cx.executor().advance_clock(Duration::from_secs(1));
-    fixture.tap("ok", cx);
+    if at_work {
+        fixture.wait("still-running", false, cx);
+        assert_eq!(closed(), 0, "a thread closed before the user agreed");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        fixture.tap("ok", cx);
+    }
     fixture.wait(active_row(&machine, &parent), true, cx);
     fixture.wait(active_row(&machine, &child), true, cx);
     assert_eq!(closed(), 2);

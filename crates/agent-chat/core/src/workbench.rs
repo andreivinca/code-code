@@ -247,9 +247,10 @@ impl Core {
         }))
     }
 
-    /// The threads the agent of `id` started here, the one that changed last first, each
-    /// with those its own agent started (`spawned`). Only a thread with no message yet is
-    /// given the one that started it, so none is under itself.
+    /// The threads started from `id` here, by its agent or for the user's side questions
+    /// about it (`aside`), the one that changed last first, each with those started from it
+    /// (`spawned`). Only a thread with no message yet is given the one that started it, so
+    /// none is under itself.
     pub(crate) fn spawned_threads(&self, id: &ThreadId) -> CoreResult<serde_json::Value> {
         let threads = self.with_store(|s| s.threads())?;
         Ok(spawned_of(&threads, id))
@@ -348,16 +349,17 @@ fn standing(thread: &loft_protocol::Thread) -> &'static str {
     }
 }
 
-/// The threads among `threads` that the agent of `id` started, with theirs.
+/// The threads among `threads` started from `id`, with those started from them.
 fn spawned_of(threads: &[loft_protocol::Thread], id: &ThreadId) -> serde_json::Value {
     threads
         .iter()
-        .filter(|thread| spawned_by(thread) == Some(id))
+        .filter(|thread| spawned_by(thread).or(thread.aside_of()) == Some(id))
         .map(|thread| {
             serde_json::json!({
                 "thread_id": thread.id,
                 "title": thread.title,
                 "status": standing(thread),
+                "aside": thread.aside_of().is_some(),
                 "project_path": thread.ide_binding.as_ref().map(|binding| &binding.project_path),
                 "spawned": spawned_of(threads, &thread.id),
             })

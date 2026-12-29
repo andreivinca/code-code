@@ -26,18 +26,16 @@ pub fn still_running(thread: &Thread) -> Vec<String> {
     at_work.into_iter().chain(resumes).chain(background).collect()
 }
 
-/// What closes with the thread whose agent started `child`, for people: that thread, on a
-/// line for each thing of it that is `running`.
-pub fn closes_too(child: &Thread, running: Vec<String>) -> Vec<String> {
-    let thread = format!("The thread “{}”", row_title(child));
-    match running.is_empty() {
-        true => vec![thread],
-        false => running.into_iter().map(|line| format!("{thread}: {line}")).collect(),
-    }
+/// What is `running` of `child`, which closes with the thread it was started from, for
+/// people: each line names it.
+pub fn running_of_child(child: &Thread, running: Vec<String>) -> Vec<String> {
+    let title = row_title(child);
+    running.into_iter().map(|line| format!("The thread “{title}”: {line}")).collect()
 }
 
-/// The open threads the agent of `thread` started, with those theirs started: each comes
-/// before the one that started it. None from a host too old to keep who started them.
+/// The open threads started from `thread`, by its agent or for the user's side questions,
+/// with those started from them: each comes before the one it was started from. None from a
+/// host too old to keep that.
 pub async fn open_started_by(client: &Client, thread: &ThreadId) -> anyhow::Result<Vec<Thread>> {
     let Ok(Response::Json { value }) = client.request(Request::ListSpawnedThreads { thread_id: thread.clone() }).await else {
         return Ok(Vec::new());
@@ -54,7 +52,7 @@ pub async fn open_started_by(client: &Client, thread: &ThreadId) -> anyhow::Resu
 }
 
 /// The threads of `spawned`, a host's answer to [`Request::ListSpawnedThreads`], each after
-/// those its agent started.
+/// those started from it.
 fn started_first(spawned: &Value) -> Vec<ThreadId> {
     let threads = spawned.as_array().into_iter().flatten();
     threads
@@ -74,13 +72,13 @@ pub async fn close_each(client: &Client, threads: Vec<ThreadId>, stop: bool) -> 
 }
 
 /// Close `thread` at its host, which `client` is connected to, ending its agent, with the
-/// threads that agent started. While it still runs something, or one of those is open, it
-/// stays open unless `stop` says to end that; answers what.
+/// threads started from it. While it or one of those still runs something, all stay open
+/// unless `stop` says to end that; answers what.
 pub async fn close_at_host(client: &Client, thread: ThreadId, stop: bool) -> anyhow::Result<Vec<String>> {
     let started = open_started_by(client, &thread).await?;
     if !stop {
         let mut running = still_running(&thread_workspace(client, thread.clone()).await?);
-        running.extend(started.iter().rev().flat_map(|child| closes_too(child, still_running(child))));
+        running.extend(started.iter().rev().flat_map(|child| running_of_child(child, still_running(child))));
         if !running.is_empty() {
             return Ok(running);
         }
@@ -281,9 +279,9 @@ mod tests {
 
     #[test]
     fn a_thread_that_closes_with_another_says_what_of_it_runs() {
-        assert_eq!(closes_too(&thread(ThreadStatus::Idle), Vec::new()), ["The thread “one”"]);
+        assert!(running_of_child(&thread(ThreadStatus::Idle), Vec::new()).is_empty());
         let running = thread(ThreadStatus::Running);
-        assert_eq!(closes_too(&running, still_running(&running)), ["The thread “one”: Its agent, which is working"]);
+        assert_eq!(running_of_child(&running, still_running(&running)), ["The thread “one”: Its agent, which is working"]);
     }
 
     #[test]

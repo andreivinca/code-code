@@ -299,6 +299,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_aside_is_listed_with_the_threads_started_from_the_one_it_is_about() {
+        let mut host = Host::new(true);
+        let about = host.thread().await;
+        let (_, _, _working) = host.say(&about, "Fix the build").await;
+        let aside = host.aside(&about).await;
+        let started = host.thread().await;
+        let under = Request::SetThreadParent {
+            thread_id: started.id.clone(),
+            parent: aside.id.clone(),
+        };
+        host.ask(under).await.unwrap();
+
+        let list = Request::ListSpawnedThreads { thread_id: about.id };
+        let Ok(Response::Json { value }) = host.ask(list).await else {
+            panic!("no list");
+        };
+        assert_eq!((&value[0]["thread_id"], &value[0]["aside"]), (&aside.id.as_str().into(), &true.into()));
+        let under_it = &value[0]["spawned"][0];
+        assert_eq!((&under_it["thread_id"], &under_it["aside"]), (&started.id.as_str().into(), &false.into()));
+    }
+
+    #[tokio::test]
     async fn an_agent_that_cannot_fork_is_told_what_was_said() {
         let mut host = Host::new(false);
         let about = host.thread().await;

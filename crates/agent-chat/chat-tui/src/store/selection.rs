@@ -3,7 +3,7 @@
 use agent_chat_model::active::{ActiveThread, is_closed, is_working, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
 use agent_chat_model::defaults::HostDefaults;
 use agent_chat_model::scope::{ChatScope, CreationState, Making, NewThreadRequest, PendingCreation};
-use agent_chat_model::threads::{in_closing_order, started_by};
+use agent_chat_model::threads::{closing_as_idle, started_by};
 use loft_protocol::{HarnessId, IdeBinding, Request, Response, Thread, ThreadActivity, ThreadId, ThreadStatus, ThreadWorkspace, WorkIn};
 
 use super::{ConnState, Store, StoreEvent};
@@ -302,12 +302,8 @@ impl Store {
 
     /// Close every active thread that neither shows nor works.
     pub fn close_idle(&mut self) {
-        let idle = self
-            .active_threads()
-            .into_iter()
-            .filter(|(entry, thread)| self.selected.as_ref() != Some(&entry.id) && !is_working(thread.status))
-            .collect();
-        let idle = in_closing_order(idle, |(entry, thread)| (&entry.id, started_by(thread))).into_iter().map(|(entry, _)| entry.id).collect();
+        let is_idle = |(entry, thread): &(ActiveThread, &Thread)| self.selected.as_ref() != Some(&entry.id) && !is_working(thread.status);
+        let idle = closing_as_idle(self.active_threads(), |(entry, thread)| (&entry.id, started_by(thread)), is_idle).into_iter().map(|(entry, _)| entry.id).collect();
         self.ask(StoreEvent::CloseIdle(idle));
     }
 

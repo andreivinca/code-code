@@ -1,7 +1,7 @@
 //! Closing a thread with everything it started: its agent, at its chat's host, and the
 //! workspace of its own it works in, with the apps and the terminals there, in the
-//! code-code of the machine it is on ([`close_here`]). The threads its agent started close
-//! with it. Every UI asks for it there
+//! code-code of the machine it is on ([`close_here`]). The threads started from it, by its
+//! agent or for the user's side questions, close with it. Every UI asks for it there
 //! ([`close`]); what still runs keeps the thread open until its user agreed to stop it.
 
 use std::future::Future;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use agent_chat_connect::{Stream, thread_workspace};
 use agent_chat_model::active::now_ms;
-use agent_chat_model::closing::{close_at_host, close_each, closes_too, open_started_by, still_running};
+use agent_chat_model::closing::{close_at_host, close_each, open_started_by, running_of_child, still_running};
 use code_code_core::Ide;
 use code_code_core::ide::ProjectRef;
 use code_code_core::machine_name::HERE;
@@ -31,10 +31,10 @@ pub const LEAD: &str = "@lead";
 
 /// Close `thread` of the chat of the project at `project` of this machine's `ide`, or of its
 /// Lead: its agent ends, and the workspace of its own it works in, with what runs there,
-/// unless another open thread works in it. Its files stay. The open threads its agent
-/// started, and those theirs did, close so with it. While something of it still runs, or
-/// is unsaved, or one of those is open, it stays open unless `stop` says to end that;
-/// answers what.
+/// unless another open thread works in it. Its files stay. The open threads started from
+/// it, by its agent or for the user's side questions, and those started from them, close so
+/// with it. While something of any of them still runs, or is unsaved, all stay open unless
+/// `stop` says to end that; answers what.
 pub async fn close_here(ide: &Model<Ide>, project: Option<usize>, thread: ThreadId, stop: bool) -> anyhow::Result<Vec<String>> {
     let (chat, owner, opening) = {
         let ide = ide.read();
@@ -111,7 +111,7 @@ async fn running_of(ide: &Model<Ide>, closing: &[(Option<ProjectRef>, Thread)], 
         }
         match ix + 1 == closing.len() {
             true => lines.extend(running),
-            false => lines.extend(closes_too(thread, running)),
+            false => lines.extend(running_of_child(thread, running)),
         }
     }
     lines

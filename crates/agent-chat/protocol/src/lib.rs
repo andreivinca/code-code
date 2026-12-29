@@ -557,8 +557,8 @@ pub enum Request {
     OpenAside {
         thread_id: ThreadId,
     },
-    /// The threads the thread's agent started, with those theirs started. Answers
-    /// `Response::Json`.
+    /// The threads started from the thread, by its agent or for the user's side questions,
+    /// with those started from them. Answers `Response::Json`.
     ListSpawnedThreads {
         thread_id: ThreadId,
     },

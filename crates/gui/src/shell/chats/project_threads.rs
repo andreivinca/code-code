@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use agent_chat_ui::active::{ActiveDot, ActiveThreads as _, DotState, ThreadSet};
 use agent_chat_ui::chat::{ChatView, SwitchRow};
-use agent_chat_ui::closing::{ThreadClose, close_idle, in_closing_order};
+use agent_chat_ui::closing::{ThreadClose, close_idle, closing_as_idle};
 use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::AppStore;
 use code_code_chat::kept::KeptChat;
@@ -370,8 +370,7 @@ impl ProjectThreads {
     /// Close every active thread neither shown nor at work, but those something of which
     /// still runs.
     pub fn close_idle(&mut self, cx: &mut Context<Self>) {
-        let idle = self.rows(ThreadSet::Active, cx).into_iter().filter(|row| row.dot.state.can_close_as_idle()).collect();
-        let idle = in_closing_order(idle, |row| (&row.dot.id, row.dot.started_by.as_ref()));
+        let idle = closing_as_idle(self.rows(ThreadSet::Active, cx), |row| (&row.dot.id, row.dot.started_by.as_ref()), |row| row.dot.state.can_close_as_idle());
         let threads = idle.into_iter().filter_map(|row| self.closing(&row.owner, &row.dot.id, cx)).collect();
         close_idle(threads, cx);
     }

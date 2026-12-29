@@ -823,8 +823,10 @@ Short records of choices that are not obvious from the code. Newest last.
   own, unless another open thread works there. One tool does both, `close_chat_thread`, which
   agents and every UI call; it closes nothing while something runs or a file is unsaved, but
   answers what, and the UI asks its user before it calls again with `stop`. **Close idle** asks
-  nothing and leaves such threads open. The open threads the agent started, and those theirs
-  did, close with it and count as running until the user agreed; reopening it opens none of them.
+  nothing and leaves such threads open, and those with one under them that is shown or at work.
+  The open threads under it, those its agent started and the one for side questions (D-45), close
+  with it, and so do those under them; the user is asked only when one of them still runs
+  something. Reopening it opens none of them.
 - **Alternatives:** the host alone cannot end what the core runs, nor the core the agent without
   the host. Asking in each UI from what it knows would have missed what runs in a workspace that
   UI does not show.
@@ -918,8 +920,8 @@ Short records of choices that are not obvious from the code. Newest last.
   worktree of its own would not have the changes being asked about.
 - **Consequences:** the side thread does not hear what its parent did after the fork: its agent is told how
   to read it. It is not work
-  the parent's agent started: stopping or closing the parent leaves it, and the parent is not told
-  of it. Both may change the same files, as any two threads of one checkout. A machine whose host is older
+  the parent's agent started: stopping the parent leaves it, and the parent is not told of it.
+  Closing the parent closes it, as every thread under it (D-40). Both may change the same files, as any two threads of one checkout. A machine whose host is older
   refuses, and the question goes back to the composer.
 
 ## D-46 The chat's commands are the same in every interface

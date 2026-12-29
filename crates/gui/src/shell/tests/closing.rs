@@ -17,6 +17,22 @@ impl Fixture {
         self.until("the agent works", cx, |this, _| this.thread(id).status == ThreadStatus::Running);
     }
 
+    /// A new thread of `app` and the one its side questions are asked in, which shows; both
+    /// were answered.
+    fn thread_with_aside(&self, cx: &mut TestAppContext) -> (ThreadId, ThreadId) {
+        let about = self.new_thread(cx);
+        self.until_both_show(&about, &self.app, cx);
+        self.send(&about, cx);
+        let store = cx.update(|cx| self.store(&self.app, cx).unwrap());
+        cx.update(|cx| store.update(cx, |store, cx| store.ask_aside(about.clone(), agent_chat_ui::store::Outgoing::new(String::new(), Vec::new()), cx)));
+        self.until("the side thread shows", cx, |this, cx| {
+            this.chat_thread(&this.app, cx).is_some_and(|shown| this.thread(&shown).aside_of() == Some(&about))
+        });
+        let aside = cx.update(|cx| self.chat_thread(&self.app, cx)).unwrap();
+        self.send(&aside, cx);
+        (about, aside)
+    }
+
     /// Press the × of the thread `id` among the active ones.
     pub(super) fn press_close(&self, id: &ThreadId, cx: &mut TestAppContext) {
         if !self.shows(format!("active-{id}"), cx) {
@@ -101,7 +117,7 @@ fn a_thread_closes_with_the_workspace_of_its_own(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_thread_closes_with_the_ones_its_agent_started_once_the_user_agrees(cx: &mut TestAppContext) {
+fn a_thread_closes_over_one_at_work_under_it_only_once_the_user_agrees(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let parent = fixture.new_thread(cx);
     fixture.until_both_show(&parent, &fixture.app, cx);
@@ -114,7 +130,7 @@ fn a_thread_closes_with_the_ones_its_agent_started_once_the_user_agrees(cx: &mut
     let grandchild = fixture.new_thread(cx);
     fixture.put_under(&grandchild, &child);
     fixture.until_both_show(&grandchild, &fixture.app, cx);
-    fixture.send(&grandchild, cx);
+    fixture.keep_working(&grandchild, cx);
     fixture.show_active_threads(cx);
     fixture.click(format!("active-{parent}"), cx);
     fixture.until_both_show(&parent, &fixture.app, cx);
@@ -133,6 +149,27 @@ fn a_thread_closes_with_the_ones_its_agent_started_once_the_user_agrees(cx: &mut
     fixture.until("the threads close", cx, |this, _| family.iter().all(|id| this.thread(id).active_at_ms == Some(0)));
     fixture.until("the worktree's workspace ends", cx, |this, _| !this.loaded().contains(&worktree));
     fixture.until("closing the last thread hides Chat", cx, |this, cx| this.shows_files_only(&this.app, cx));
+}
+
+#[gpui_kit::test]
+fn a_thread_closes_with_its_side_thread_without_asking_when_nothing_runs(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (about, aside) = fixture.thread_with_aside(cx);
+    fixture.press_close(&about, cx);
+    fixture.until("both close", cx, |this, _| [&about, &aside].iter().all(|id| this.thread(id).active_at_ms == Some(0)));
+    assert!(!fixture.shows("still-running", cx), "closing idle threads asked something");
+}
+
+#[gpui_kit::test]
+fn closing_the_idle_threads_leaves_open_the_one_the_shown_side_thread_is_under(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let idle = fixture.new_thread(cx);
+    fixture.send(&idle, cx);
+    let (about, aside) = fixture.thread_with_aside(cx);
+    fixture.show_active_threads(cx);
+    fixture.click("close-idle", cx);
+    fixture.until("the idle thread closes", cx, |this, _| this.thread(&idle).active_at_ms == Some(0));
+    assert!([&about, &aside].iter().all(|id| fixture.thread(id).active_at_ms != Some(0)));
 }
 
 #[gpui_kit::test]

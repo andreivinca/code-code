@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use agent_chat_model::active::{ActiveDot, DotState, ThreadSet};
 use agent_chat_model::scope::{ChatScope, CreationState};
-use agent_chat_model::threads::in_closing_order;
+use agent_chat_model::threads::closing_as_idle;
 use agent_chat_tui::{Chat, News, StoreEvent};
 use code_code_chat::kept::KeptChat;
 use code_code_chat::link::Opener;
@@ -426,8 +426,8 @@ impl Chats {
 
     /// The active threads neither shown nor at work, in the order to close them in.
     pub fn idle_threads(&self) -> Vec<(ChatOf, ThreadId)> {
-        let idle = self.active_threads().into_iter().filter(|row| row.dot.state.can_close_as_idle()).collect();
-        in_closing_order(idle, |row| (&row.dot.id, row.dot.started_by.as_ref())).into_iter().map(|row| (row.of, row.dot.id)).collect()
+        let idle = closing_as_idle(self.active_threads(), |row| (&row.dot.id, row.dot.started_by.as_ref()), |row| row.dot.state.can_close_as_idle());
+        idle.into_iter().map(|row| (row.of, row.dot.id)).collect()
     }
 
     /// What the active thread `id` of the chat of `of` is titled.
