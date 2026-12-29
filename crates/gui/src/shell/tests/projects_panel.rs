@@ -92,6 +92,14 @@ fn hovering_a_thread_shows_its_own_branch_and_changes(cx: &mut TestAppContext) {
     git(&worktree, &["switch", "-c", "hover-test"]);
     std::fs::write(worktree.join("sample.txt"), "changed").unwrap();
     let ix = fixture.ide.read().active().unwrap();
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let row = |id: &ThreadId| window.find(format!("thread-row-{ix}-{id}")).bounds();
+        let panel = window.find("projects-panel").bounds();
+        assert!(row(&first).right() < panel.right(), "the row of the thread shown stays off the panel's edge");
+        assert_eq!((row(&first).left(), row(&first).right()), (row(&second).left(), row(&second).right()));
+    })
+    .unwrap();
     let row = format!("thread-row-{ix}-{first}");
     assert!(fixture.shows(row.clone(), cx));
     cx.update_window(fixture.window, |_, window, cx| window.hover(row, cx)).unwrap();

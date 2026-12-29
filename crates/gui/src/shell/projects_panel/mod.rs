@@ -223,6 +223,7 @@ impl Render for ProjectsPanel {
         let nothing = (!view.search.trim().is_empty() && items.is_empty()).then(|| div().px_3().py_2().text_sm().text_color(muted).child("No projects match"));
 
         v_flex()
+            .test_support()
             .id("projects-panel")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::on_key))

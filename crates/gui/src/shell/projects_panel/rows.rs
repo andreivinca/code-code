@@ -40,11 +40,6 @@ const THREAD_HEIGHT: Pixels = px(26.);
 const THREAD_GAP: Pixels = px(3.);
 /// The space between a thread's dot and the line to the threads it started.
 const DOT_CLEARANCE: Pixels = px(4.);
-/// The bar at the start of the row of the thread a project shows, which has no fill, so that
-/// it doesn't read as a second project.
-const SELECTED_BAR: Size<Pixels> = size(px(3.), px(16.));
-/// The space before that bar.
-const SELECTED_BAR_INSET: Pixels = px(2.);
 /// The group of a project's row, whose buttons show while the pointer is over it.
 const ROW_GROUP: &str = "project-row";
 const THREAD_GROUP: &str = "project-thread-row";
@@ -240,16 +235,13 @@ fn thread_family(ix: usize, owner: &ProjectRef, family: Family<ActiveDot>, room:
 }
 
 /// The row of `thread`, one of the threads at work of the project `owner` at `ix`, under the
-/// project's row: its dot, in its `room`, and its title, bold after a bar while the project shows it.
+/// project's row: its dot, in its `room`, and its title. It is filled while the project shows it.
 /// Clicking the row opens the thread. Its close button appears on hover.
 fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, room: DotRoom, selected: bool, tree: &Tree<'_>, cx: &App) -> AnyElement {
     let palette = Palette::of(cx);
     let theme = cx.theme();
     let hover = theme.list_hover;
-    let bar = selected.then(|| {
-        let top = (THREAD_HEIGHT - SELECTED_BAR.height) / 2.;
-        div().absolute().left(SELECTED_BAR_INSET).top(top).w(SELECTED_BAR.width).h(SELECTED_BAR.height).rounded_full().bg(rgb(theme::ACCENT))
-    });
+    let active_bg = theme.list_active;
     let tooltip = thread_tooltip(tree.threads, owner, &thread);
     let (threads, close_owner) = (tree.threads.clone(), owner.clone());
     let close_id = thread.id;
@@ -266,7 +258,6 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, room: DotRoom, s
         .id(SharedString::from(format!("thread-row-{ix}-{id}")))
         .group(THREAD_GROUP)
         .aria_selected(selected)
-        .relative()
         .tooltip(tooltip)
         .h(THREAD_HEIGHT)
         .flex_none()
@@ -275,12 +266,11 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, room: DotRoom, s
         .rounded(px(6.))
         .cursor_pointer()
         .text_sm()
-        .map(|el| match chosen {
-            true => el.bg(hover),
-            false => el.hover(|s| s.bg(hover)),
+        .map(|el| match (selected, chosen) {
+            (true, _) => el.bg(active_bg).text_color(rgb(theme::BRIGHT)),
+            (false, true) => el.bg(hover),
+            (false, false) => el.hover(|s| s.bg(hover)),
         })
-        .when(selected, |el| el.font_weight(FontWeight::SEMIBOLD).text_color(rgb(theme::BRIGHT)))
-        .children(bar)
         .child(h_flex().w(room.width).mr(room.after).flex_none().justify_center().child(thread_dot(thread.state, &palette)))
         .child(div().flex_1().min_w_0().mr_1().truncate().child(thread.title))
         .child(div().flex_none().invisible().group_hover(THREAD_GROUP, |s| s.visible()).child(close))
@@ -362,10 +352,6 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
     };
     let chosen = tree.is_chosen(&Choice::Project(ix));
     let held = sliding::is_dragged(list, position, cx);
-    let held_bg = match row.active {
-        true => theme.sidebar.blend(active_bg),
-        false => theme.sidebar.blend(hover),
-    };
     let name_color = match row.active {
         true => rgb(theme::BRIGHT).into(),
         false => fg,
@@ -379,6 +365,12 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
     let dots = (!dotted.is_empty()).then(|| thread_dots(ix, &row.owner, dotted, tree, cx).flex_none());
     let branch = (!row.branch.is_empty()).then(|| branch_label(ix, row.branch.clone(), cx));
     let under_name = (branch.is_some() || dots.is_some()).then(|| h_flex().min_w_0().gap_2().children(branch).children(dots));
+    // Only one row reads as selected: the thread's shown, else its project's.
+    let filled = row.active && !listed.iter().any(|thread| row.selected.as_ref() == Some(&thread.id));
+    let held_bg = match filled {
+        true => theme.sidebar.blend(active_bg),
+        false => theme.sidebar.blend(hover),
+    };
     let thread_rows: Vec<AnyElement> = families(listed, |thread| (&thread.id, thread.started_by.as_ref()))
         .into_iter()
         .map(|family| thread_family(ix, &row.owner, family, UNDER_TILE, row.selected.as_ref(), tree, cx))
@@ -393,7 +385,7 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         .gap(GAP)
         .rounded(px(8.))
         .cursor_pointer()
-        .map(|el| match (row.active, chosen) {
+        .map(|el| match (filled, chosen) {
             (true, _) => el.bg(active_bg),
             (false, true) => el.bg(hover),
             (false, false) => el.hover(|s| s.bg(hover)),

@@ -82,6 +82,9 @@ struct Project {
     kind: String,
     detail: String,
     active: bool,
+    /// Whether the row of the thread it shows is under it: only one row reads as selected,
+    /// that thread's, else its project's.
+    lists_shown_thread: bool,
     run_state: RunState,
     dirty: bool,
     /// How many active threads its chat has.
@@ -95,8 +98,8 @@ struct Project {
 struct Thread {
     of: ChatOf,
     dot: ActiveDot,
-    /// Whether its project is the one shown.
-    active: bool,
+    /// Whether the project shown shows it, with the workspace it works in.
+    shown: bool,
     /// The lines that lead to it from the thread whose agent started it.
     branch: String,
 }
@@ -227,6 +230,8 @@ impl ProjectsPanel {
             let folded = ide.thread_rows_collapsed(ix);
             let of = ChatOf::Project(project.reference());
             let active = ide.active() == Some(ix);
+            let shown = ide.selected_thread().filter(|_| active);
+            let is_shown = |thread: &ActiveDot| shown == Some(thread.id.0.as_str());
             let project = Project {
                 ix,
                 number: numbered.iter().position(|numbered| *numbered == ix).map(|at| at + 1),
@@ -235,6 +240,7 @@ impl ProjectsPanel {
                 kind: project.kind().to_string(),
                 detail: project.detail().to_string(),
                 active,
+                lists_shown_thread: !folded && threads.iter().any(is_shown),
                 run_state: state.as_ref().map_or(RunState::Idle, |state| state.run_state()),
                 dirty: state.as_ref().is_some_and(|state| state.dirty_count() > 0),
                 threads: threads.len(),
@@ -248,7 +254,7 @@ impl ProjectsPanel {
             };
             self.rows.push(Row { gap, depth, what: What::Project(project) });
             let listed = branches::listed(threads, false, |dot| (&dot.id, dot.started_by.as_ref())).into_iter().filter(|_| !folded);
-            self.rows.extend(listed.map(|(branch, dot)| Row { gap: Gap::None, depth, what: What::Thread(Thread { of: of.clone(), dot, active, branch }) }));
+            self.rows.extend(listed.map(|(branch, dot)| Row { gap: Gap::None, depth, what: What::Thread(Thread { of: of.clone(), shown: is_shown(&dot), dot, branch }) }));
         }
         if self.rows.len() == before && !searching {
             let connection = match machine {
@@ -293,7 +299,7 @@ impl Row {
     fn is_shown(&self) -> bool {
         match &self.what {
             What::Project(project) => project.active,
-            What::Thread(thread) => thread.is_shown(),
+            What::Thread(thread) => thread.shown,
             What::Machine(_) | What::Nothing(_) => false,
         }
     }
@@ -319,10 +325,10 @@ impl Row {
     /// The background of its line while it is not selected.
     fn background(&self, hovered: bool) -> Option<Color> {
         match (&self.what, hovered) {
-            (What::Project(project), _) if project.active => Some(theme::ACTIVE),
-            (What::Nothing(_), _) => None,
-            _ if hovered || self.is_shown() => Some(theme::HOVER),
-            _ => None,
+            (What::Project(project), _) if project.active && !project.lists_shown_thread => Some(theme::ACTIVE),
+            (What::Thread(thread), _) if thread.shown => Some(theme::ACTIVE),
+            (What::Nothing(_), _) | (_, false) => None,
+            (_, true) => Some(theme::HOVER),
         }
     }
 
@@ -396,11 +402,6 @@ impl Project {
 }
 
 impl Thread {
-    /// Whether the project shown shows it.
-    fn is_shown(&self) -> bool {
-        self.active && self.dot.state.shown
-    }
-
     fn draw(&self, painter: &mut Painter, line: Rect, at: Rect, selected: bool) {
         painter.hits.add(line, Action::ShowThread(self.of.clone(), self.dot.id.clone()));
         let (mark, color) = dot(self.dot.state.status, self.dot.state.unread());
@@ -420,7 +421,7 @@ impl Thread {
                 right = painter.text_before(right, line.y, &format!(" {word} "), color);
             }
         }
-        let title = match self.is_shown() || selected {
+        let title = match self.shown || selected {
             true => theme::BRIGHT,
             false => theme::MUTED,
         };
@@ -534,7 +535,52 @@ fn kind_mark(kind: &str, looks: &[KindLook]) -> Option<(String, Color)> {
 
 #[cfg(test)]
 mod tests {
+    use agent_chat_model::active::ActiveThread;
+
     use super::*;
+
+    /// The row of a project, shown when `active`, over the row of the thread it shows or not.
+    fn project_row(active: bool, lists_shown_thread: bool) -> Row {
+        let project = Project {
+            ix: 0,
+            number: None,
+            reference: ProjectRef { path: "/app".into(), machine: None },
+            name: "app".into(),
+            kind: FOLDER_KIND.into(),
+            detail: String::new(),
+            active,
+            lists_shown_thread,
+            run_state: RunState::Idle,
+            dirty: false,
+            threads: 1,
+            folded: false,
+            telling: None,
+        };
+        Row { gap: Gap::None, depth: 0, what: What::Project(project) }
+    }
+
+    /// The row of a thread of the project shown, which shows it when `shown`.
+    fn thread_row(shown: bool) -> Row {
+        let thread: loft_protocol::Thread = serde_json::from_value(serde_json::json!({
+            "id": "t", "project_id": "p", "title": "t", "harness": "claude", "cwd": "/app",
+            "model": null, "permission_mode": null, "native_session_id": null,
+            "status": "idle", "created_at_ms": 0, "updated_at_ms": 0,
+        }))
+        .unwrap();
+        let active = ActiveThread { id: thread.id.clone(), unread: false, touched_at_ms: 0 };
+        let dot = ActiveDot::of(&active, &thread, None);
+        let of = ChatOf::Project(ProjectRef { path: "/app".into(), machine: None });
+        Row { gap: Gap::None, depth: 0, what: What::Thread(Thread { of, dot, shown, branch: String::new() }) }
+    }
+
+    #[test]
+    fn only_the_row_of_the_thread_shown_reads_as_selected() {
+        assert_eq!(project_row(true, true).background(false), None);
+        assert_eq!(thread_row(true).background(false), Some(theme::ACTIVE));
+        assert_eq!(project_row(true, false).background(false), Some(theme::ACTIVE));
+        assert_eq!(thread_row(false).background(false), None);
+        assert_eq!(project_row(true, true).background(true), Some(theme::HOVER));
+    }
 
     #[test]
     fn projects_stand_apart_while_they_fit_and_machines_always() {
