@@ -1,6 +1,5 @@
 //! Going through the Projects panel with the keyboard, from its search: Down and Up choose
-//! a row, Enter shows it, and Left and Right on a machine or a project with threads fold
-//! what is under it.
+//! a row, Enter shows it, and Left and Right on a machine fold what is under it.
 
 use agent_chat_ui::chat::in_family_order;
 use gpui_kit::*;
@@ -26,10 +25,8 @@ impl Level<'_> {
         let mut choices = Vec::new();
         for row in &self.own {
             choices.push(Choice::Project(row.ix));
-            if !row.collapsed {
-                let threads = in_family_order(row.threads.iter().collect(), |thread| (&thread.id, thread.started_by.as_ref()));
-                choices.extend(threads.into_iter().map(|thread| Choice::Thread(row.ix, thread.id.clone())));
-            }
+            let threads = in_family_order(row.threads.iter().collect(), |thread| (&thread.id, thread.started_by.as_ref()));
+            choices.extend(threads.into_iter().map(|thread| Choice::Thread(row.ix, thread.id.clone())));
         }
         for (machine, level) in &self.added {
             choices.push(Choice::Machine(machine.name.clone()));
@@ -103,13 +100,12 @@ impl ProjectsPanel {
         true
     }
 
-    /// Fold what is under the machine or project chosen, or unfold it.
+    /// Fold what is under the machine chosen, or unfold it.
     fn fold_choice(&self) -> bool {
-        match &self.chosen {
-            Some(Choice::Machine(name)) => self.toggle_machine(name),
-            Some(Choice::Project(ix)) => self.ide.update(|ide| ide.toggle_thread_rows(*ix)),
-            Some(Choice::Thread(..)) | None => return false,
-        }
+        let Some(Choice::Machine(name)) = &self.chosen else {
+            return false;
+        };
+        self.toggle_machine(name);
         true
     }
 }

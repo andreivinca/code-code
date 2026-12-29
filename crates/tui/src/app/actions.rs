@@ -89,8 +89,6 @@ pub enum Action {
     CloseIdleThreads,
     /// List more of the closed threads.
     LoadMoreThreads,
-    /// Fold the threads of the project at this index under its row, or unfold them.
-    ToggleThreads(usize),
     ShowRightTab(RightPanelTab),
     FindInFiles,
     /// Go to the next match of the search, or the one before.
@@ -327,7 +325,6 @@ impl App {
                     threads.load_more();
                 }
             }
-            Action::ToggleThreads(ix) => self.ide.update(|ide| ide.toggle_thread_rows(ix)),
             Action::ShowRightTab(tab) => self.show_right_tab(tab),
             Action::FindInFiles => self.find_in_files(),
             Action::StepSearch(forward) => {

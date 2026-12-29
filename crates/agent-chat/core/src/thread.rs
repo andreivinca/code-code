@@ -1500,10 +1500,7 @@ impl ThreadActor {
             self.thread.title = title_from(&text);
             self.generate_title(&text, &attachments);
         }
-        // An unattended job is visible while busy. Only chats keep it afterwards.
-        if self.thread.active_at_ms.is_some() {
-            self.thread.active_at_ms = Some(now);
-        }
+        self.thread.active_at_ms = Some(now);
         self.ending = false;
         let previous_status = self.thread.status;
         self.thread.status = ThreadStatus::Running;
@@ -4627,6 +4624,16 @@ mod closing_tests {
         drop(session);
         played.send("second").await;
         assert!(played.thread().active_at_ms.is_some_and(|at| at > 0));
+    }
+
+    #[tokio::test]
+    async fn a_thread_worked_in_stays_active_although_no_window_opened_it() {
+        let mut played = Played::new().await;
+        assert_eq!(played.thread().active_at_ms, None);
+        let session = played.send("first").await;
+        session.emit(completed());
+        played.until(|thread| thread.status == ThreadStatus::Idle).await;
+        assert_eq!(played.thread().shared_activity(now_ms()), Some(true));
     }
 
     #[tokio::test]

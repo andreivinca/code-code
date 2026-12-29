@@ -41,21 +41,4 @@ impl Ide {
         self.projects_view = view;
         self.changed();
     }
-
-    /// Whether the Projects panel folds the rows of the threads at work of the project at
-    /// `ix` under its row.
-    pub fn thread_rows_collapsed(&self, ix: usize) -> bool {
-        self.projects.get(ix).is_some_and(|project| self.state.borrow().thread_rows_collapsed(project.machine().as_deref(), &project.path))
-    }
-
-    /// Fold the rows of the threads at work of the project at `ix` under its row, or
-    /// unfold them; remembered.
-    pub fn toggle_thread_rows(&mut self, ix: usize) {
-        let Some(project) = self.projects.get(ix) else {
-            return;
-        };
-        self.state.borrow_mut().toggle_thread_rows(project.machine().as_deref(), &project.path);
-        self.state.borrow().save_or_report(&self.events);
-        self.changed();
-    }
 }

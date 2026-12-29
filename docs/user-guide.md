@@ -109,8 +109,8 @@ Open a nested folder separately to use its own Makefile.
   its kind's icon, its name, and **Running** or **Building** while its program runs or
   builds; below it, a row for each active thread of its chat, with its dot and title,
   highlighted while the project shows it, and one that another thread's agent started on a
-  branch under that thread. The chevron at the end of the project's row folds
-  those rows into dots under its name, and unfolds them; with the pointer over the row,
+  branch under that thread. A machine's projects list theirs as soon as it is connected, without
+  opening any of them, those an agent there started included. With the pointer over the project's row,
   **+** starts a new thread there. Clicking the project name shows the project's own files,
   hiding Chat if it is visible; the editor area and the other panels stay as they are, open or
   hidden, and the threads keep working. Showing Chat again resumes the project's last thread and
@@ -305,17 +305,17 @@ Open a nested folder separately to use its own Makefile.
   apps, Solution Explorer, configuration and startup selection. Switching never stops anything.
   Clicking a project's row or pressing its number key shows the project's original files and
   hides Chat; showing Chat again restores the last thread's workspace.
-- Under each name, or as dots under it when folded: each active thread of the project's chat,
+- Under each name: each active thread of the project's chat,
   as its header shows them (pulsing while it works, orange while it waits for you, blue when it
   finished unread, white for the thread the chat shows, hollow when idle), then each other
-  thread working in the project's folder. Hover a dot for its thread's title; click a thread's
-  row or dot to open it in the project's chat. The thread each project showed and which
-  projects' threads are folded are remembered, even after a restart. A dot on the right means
+  thread working in the project's folder. Hover a thread's row for its whole title; click it
+  to open it in the project's chat. The thread each project showed is remembered, even after a
+  restart. A dot on the right means
   unsaved changes. Right-click for Remove Project, Copy Full Path, Open Containing Folder.
+  On the phone, long-press a project for **Remove from code-code**.
 - Closing a project asks first: about its unsaved files when it has any, wherever they are
   (the project's own files, its threads' worktrees or sessions, or the machine it is on),
   naming where, with **Save All**, **Don't Save** and **Cancel**; otherwise whether to close
-  On the phone, long-press a project for **Remove from code-code**.
   it. Then its processes stop. When a file you chose to save cannot be saved, nothing closes,
   and the same holds for closing the window. **Don't Save** discards only what you were
   asked about: when a file changed while the question was open, nothing closes and an error
@@ -697,8 +697,8 @@ copied may not reach the clipboard from the older console window.
   that started them, and a machine's projects under the
   machine. A free line sets the projects apart while they all fit. Enter, or a click, shows one's files
   and hides Chat, as on the desktop; Alt+C shows its chat again, at its last thread. Delete closes
-  it, N on a project starts a thread, Left folds its threads into a count, and / searches the
-  projects. The row under the pointer, or selected, has **▾** (fold) and **+** (new thread). `*`
+  it, N on a project starts a thread, and / searches the
+  projects. The row under the pointer, or selected, has **+** (new thread). `*`
   after a name means unsaved changes, and two letters say what kind of project it is (`Rs`, `C#`). A machine's crown shows its Lead.
 - **Adding projects:** **+** at the top of the Projects panel, or on a machine's row, has the
   window's entries: Open .net Solution, Open Folder, [Add SQL Server](#sql-servers) and, for this

@@ -22,8 +22,7 @@ pub struct ChatThread {
     pub thread: String,
 }
 
-/// The thread a project showed last, with the workspace that thread works in, and
-/// whether the Projects panel lists its threads under its row.
+/// The thread a project showed last, with the workspace that thread works in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadSelection {
     /// The machine the project is on; `None` for this one.
@@ -34,9 +33,6 @@ pub struct ThreadSelection {
     /// The thread's id; `None` when the project showed its original workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
-    /// Whether the rows of the project's threads at work are folded under its row.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub collapsed: bool,
 }
 
 /// A thread a chat started in another folder than its own, whose agent works there.
@@ -140,41 +136,19 @@ impl AppState {
     }
 
     /// Remember that the project at `project` on `machine` shows `thread` with its
-    /// workspace, or its original workspace for `None`.
+    /// workspace, or its original workspace for `None`, and say whether it changed.
     pub fn set_thread_selection(&mut self, machine: Option<&str>, project: &Path, thread: Option<String>) -> bool {
-        self.change_selection(machine, project, |selection| selection.thread = thread)
-    }
-
-    /// Whether the rows of the threads at work of the project at `project` on `machine`
-    /// are folded under its row.
-    pub fn thread_rows_collapsed(&self, machine: Option<&str>, project: &Path) -> bool {
-        self.selection_of(machine, project).is_some_and(|selection| selection.collapsed)
-    }
-
-    /// Fold the rows of the threads at work of the project at `project` on `machine`
-    /// under its row, or unfold them.
-    pub fn toggle_thread_rows(&mut self, machine: Option<&str>, project: &Path) {
-        self.change_selection(machine, project, |selection| selection.collapsed = !selection.collapsed);
+        if self.thread_selection(machine, project) == thread {
+            return false;
+        }
+        self.thread_selections.retain(|selection| selection.machine.as_deref() != machine || !paths::same_path(&selection.project, project));
+        self.thread_selections.extend(thread.map(|thread| ThreadSelection { machine: machine.map(str::to_string), project: project.to_path_buf(), thread: Some(thread) }));
+        true
     }
 
     /// What is kept of the project at `project` on `machine`.
     fn selection_of(&self, machine: Option<&str>, project: &Path) -> Option<&ThreadSelection> {
         self.thread_selections.iter().find(|selection| selection.machine.as_deref() == machine && paths::same_path(&selection.project, project))
-    }
-
-    /// Change what is kept of the project at `project` on `machine` as `change` does,
-    /// and say whether it changed; nothing is kept of a project left as it starts.
-    fn change_selection(&mut self, machine: Option<&str>, project: &Path, change: impl FnOnce(&mut ThreadSelection)) -> bool {
-        let before = self.selection_of(machine, project).cloned();
-        let mut selection = before.clone().unwrap_or_else(|| ThreadSelection { machine: machine.map(str::to_string), project: project.to_path_buf(), thread: None, collapsed: false });
-        change(&mut selection);
-        let kept = (selection.thread.is_some() || selection.collapsed).then_some(selection);
-        if kept == before {
-            return false;
-        }
-        self.thread_selections.retain(|selection| selection.machine.as_deref() != machine || !paths::same_path(&selection.project, project));
-        self.thread_selections.extend(kept);
-        true
     }
 
     /// The threads the chat of folder `dir` on `machine` (this one for `None`) started
@@ -379,20 +353,19 @@ mod tests {
     }
 
     #[test]
-    fn a_project_keeps_the_thread_it_showed_and_its_folded_threads_apart() {
-        let older: AppState = serde_json::from_value(json!({ "thread_selections": [{ "project": "/src/app.sln", "thread": "t1" }] })).unwrap();
-        let mut state = older;
+    fn a_project_keeps_the_thread_it_showed() {
+        // Older versions also kept whether its threads were folded.
+        let older = json!({ "thread_selections": [{ "project": "/src/app.sln", "thread": "t1", "collapsed": true }] });
+        let mut state: AppState = serde_json::from_value(older).unwrap();
         let app = Path::new("/src/app.sln");
         assert_eq!(state.thread_selection(None, app).as_deref(), Some("t1"));
-        assert!(!state.thread_rows_collapsed(None, app));
+        assert_eq!(state.thread_selection(Some("workpc"), app), None, "another machine's project is another");
 
-        state.toggle_thread_rows(None, app);
+        assert!(!state.set_thread_selection(None, app, Some("t1".into())));
+        assert!(state.set_thread_selection(None, app, Some("t2".into())));
+        assert_eq!(state.thread_selection(None, app).as_deref(), Some("t2"));
+
         assert!(state.set_thread_selection(None, app, None));
-        assert!(state.thread_rows_collapsed(None, app), "showing the original leaves the rows folded");
-        assert_eq!(state.thread_selection(None, app), None);
-        assert!(!state.thread_rows_collapsed(Some("workpc"), app), "another machine's project is another");
-
-        state.toggle_thread_rows(None, app);
-        assert!(state.thread_selections.is_empty(), "nothing is kept of a project left as it starts");
+        assert!(state.thread_selections.is_empty(), "nothing is kept of a project that shows its original workspace");
     }
 }

@@ -154,8 +154,8 @@ pub fn codex_builtin_commands() -> Vec<SlashCommandInfo> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Thread {
     pub id: ThreadId,
-    /// Host time of the last opening, zero when closed. Older threads have
-    /// no shared state until a client first opens or closes them.
+    /// Host time of the last opening or message, zero when closed. Older threads have
+    /// no shared state until a client first opens, closes or writes in them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_at_ms: Option<i64>,
     pub project_id: ProjectId,

@@ -1,14 +1,12 @@
 //! The rows of the Projects panel's projects: a tile of the project's kind, its name over
-//! its git branch and the dots of its chat's threads (as the chat's header shows them),
-//! and at its end what it is doing (running, building) and whether it has unsaved files.
-//! Unless folded, a row of each of its chat's threads at work follows it, in place of the
-//! dots, which shows the project with that thread; one another of them started is on a
-//! branch under it.
+//! its git branch, and at its end what it is doing (running, building) and whether it has
+//! unsaved files. A row of each of its chat's threads at work follows it, which shows the
+//! project with that thread; one another of them started is on a branch under it.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use agent_chat_ui::active::{ActiveDot, DOT_SIZE, dot as thread_dot, shown_dots};
+use agent_chat_ui::active::{ActiveDot, DOT_SIZE, dot as thread_dot};
 use agent_chat_ui::chat::{Family, families};
 use agent_chat_ui::store::request_in;
 use agent_chat_ui::theme::Palette;
@@ -87,10 +85,8 @@ pub(super) struct Row {
     pub(super) dirty: bool,
     /// The machine the project runs on; `None` for this one.
     pub(super) machine: Option<String>,
-    /// The dots of its chat's threads: those active, then the others at work.
+    /// Its chat's threads: those active, then the others at work.
     pub(super) threads: Vec<ActiveDot>,
-    /// Whether its threads' rows are folded under it, their dots shown instead.
-    pub(super) collapsed: bool,
     /// The thread it shows with its workspace, while it is the project shown.
     pub(super) selected: Option<ThreadId>,
     /// The project, as its chat names it.
@@ -174,37 +170,6 @@ impl Render for ThreadTip {
     }
 }
 
-/// The dots of the threads of row `ix`'s chat, as many as the chat's header shows, the
-/// idle ones left out first and the others counted after them. Hovering one names its
-/// thread; clicking it opens the thread in the project's chat.
-fn thread_dots(ix: usize, owner: &ProjectRef, threads: Vec<ActiveDot>, tree: &Tree<'_>, cx: &App) -> Div {
-    let palette = Palette::of(cx);
-    let states: Vec<_> = threads.iter().map(|thread| thread.state).collect();
-    let shown = shown_dots(&states);
-    let hidden = threads.len() - shown.len();
-    let dots = threads.into_iter().enumerate().filter(|(at, _)| shown.contains(at)).map(|(_, thread)| {
-        let tooltip = thread_tooltip(tree.threads, owner, &thread);
-        let (shell, owner) = (tree.shell.clone(), owner.clone());
-        let id = thread.id.0.clone();
-        div()
-            .id(SharedString::from(format!("thread-dot-{ix}-{id}")))
-            .p(px(2.))
-            .cursor_pointer()
-            .child(thread_dot(thread.state, &palette))
-            .tooltip(tooltip)
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&owner, id.clone(), cx));
-            })
-            .test_support()
-    });
-    h_flex()
-        .gap(px(2.))
-        .ml(px(-2.))
-        .children(dots)
-        .when(hidden > 0, |row| row.child(div().pl_1().text_xs().text_color(cx.theme().muted_foreground).child(format!("+{hidden}"))))
-}
-
 /// The git `branch` of the project at `ix`, under its name.
 fn branch_label(ix: usize, branch: SharedString, cx: &App) -> impl IntoElement {
     h_flex()
@@ -281,28 +246,15 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, room: DotRoom, s
         .into_any_element()
 }
 
-/// What the end of the row of the project at `ix` holds for its chat's threads: a
-/// button that starts a new one, shown while the pointer is over the row, and, with
-/// `threads` at work, one that folds their rows under it or unfolds them.
-fn thread_buttons(ix: usize, owner: &ProjectRef, threads: bool, collapsed: bool, shell: &WeakEntity<Shell>, cx: &App) -> Div {
-    let (s_new, s_fold, owner) = (shell.clone(), shell.clone(), owner.clone());
-    let new_thread = buttons::icon_button(("project-new-thread", ix), IconName::Plus, "New thread", cx).on_click(move |_, _, cx| {
+/// The button that starts a thread in the chat of the project `owner` at `ix`, shown while
+/// the pointer is over the project's row.
+fn new_thread_button(ix: usize, owner: &ProjectRef, shell: &WeakEntity<Shell>, cx: &App) -> Div {
+    let (shell, owner) = (shell.clone(), owner.clone());
+    let button = buttons::icon_button(("project-new-thread", ix), IconName::Plus, "New thread", cx).on_click(move |_, _, cx| {
         cx.stop_propagation();
-        let _ = s_new.update(cx, |shell, cx| shell.new_chat_thread(&owner, cx));
+        let _ = shell.update(cx, |shell, cx| shell.new_chat_thread(&owner, cx));
     });
-    let fold = threads.then(|| {
-        let (icon, says) = match collapsed {
-            true => (IconName::ChevronRight, "Show its threads"),
-            false => (IconName::ChevronDown, "Hide its threads"),
-        };
-        buttons::icon_button(("project-threads-fold", ix), icon, says, cx).on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            if let Some(shell) = s_fold.upgrade() {
-                shell.read(cx).ide().update(|ide| ide.toggle_thread_rows(ix));
-            }
-        })
-    });
-    h_flex().flex_none().child(div().invisible().group_hover(ROW_GROUP, |s| s.visible()).child(new_thread)).children(fold)
+    div().flex_none().invisible().group_hover(ROW_GROUP, |s| s.visible()).child(button)
 }
 
 /// A short word at a row's end, in `color` on a tint of it, after `mark`.
@@ -328,8 +280,8 @@ fn activity(row: &Row) -> Option<Div> {
 }
 
 /// The row of a project at `position` of `list`, whose rows show the projects at `order`
-/// of the engine's list: the tile of its kind, its name over its branch and its chat's dots,
-/// what it is doing, and a dot while it has unsaved files. A right click edits one made from a form, and
+/// of the engine's list: the tile of its kind, its name over its branch, what it is doing,
+/// and a dot while it has unsaved files. A right click edits one made from a form, and
 /// removes it. Dragged, it slides up and down its list.
 /// Its tile shows `number` instead of its kind while Alt picks a project by its number.
 pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, list: &ProjectList, order: &Rc<[usize]>, tree: &Tree<'_>, cx: &App) -> AnyElement {
@@ -357,21 +309,15 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         false => fg,
     };
     let threads = std::mem::take(&mut row.threads);
-    let buttons = thread_buttons(ix, &row.owner, !threads.is_empty(), row.collapsed, shell, cx);
-    let (dotted, listed) = match row.collapsed {
-        true => (threads, Vec::new()),
-        false => (Vec::new(), threads),
-    };
-    let dots = (!dotted.is_empty()).then(|| thread_dots(ix, &row.owner, dotted, tree, cx).flex_none());
+    let new_thread = new_thread_button(ix, &row.owner, shell, cx);
     let branch = (!row.branch.is_empty()).then(|| branch_label(ix, row.branch.clone(), cx));
-    let under_name = (branch.is_some() || dots.is_some()).then(|| h_flex().min_w_0().gap_2().children(branch).children(dots));
     // Only one row reads as selected: the thread's shown, else its project's.
-    let filled = row.active && !listed.iter().any(|thread| row.selected.as_ref() == Some(&thread.id));
+    let filled = row.active && !threads.iter().any(|thread| row.selected.as_ref() == Some(&thread.id));
     let held_bg = match filled {
         true => theme.sidebar.blend(active_bg),
         false => theme.sidebar.blend(hover),
     };
-    let thread_rows: Vec<AnyElement> = families(listed, |thread| (&thread.id, thread.started_by.as_ref()))
+    let thread_rows: Vec<AnyElement> = families(threads, |thread| (&thread.id, thread.started_by.as_ref()))
         .into_iter()
         .map(|family| thread_family(ix, &row.owner, family, UNDER_TILE, row.selected.as_ref(), tree, cx))
         .collect();
@@ -398,11 +344,11 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
                 .min_w_0()
                 .line_height(relative(NAME_LINES_HEIGHT))
                 .child(div().font_weight(FontWeight::MEDIUM).truncate().text_color(name_color).child(row.name.clone()))
-                .children(under_name),
+                .children(branch),
         )
         .children(activity(&row))
         .children(unsaved)
-        .child(buttons)
+        .child(new_thread)
         .on_click(move |_, window, cx| {
             let _ = s_click.update(cx, |s, cx| s.show_project_files(ix, window, cx));
         });

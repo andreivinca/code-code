@@ -87,12 +87,6 @@ struct Project {
     lists_shown_thread: bool,
     run_state: RunState,
     dirty: bool,
-    /// How many active threads its chat has.
-    threads: usize,
-    /// Whether they are folded under its row.
-    folded: bool,
-    /// The thread that tells the most.
-    telling: Option<DotState>,
 }
 
 struct Thread {
@@ -142,11 +136,11 @@ impl ProjectsPanel {
                 What::Thread(thread) => return Some(Action::CloseThread(thread.of.clone(), thread.dot.id.clone())),
                 _ => {}
             },
-            KeyCode::Left | KeyCode::Right => match &self.rows.get(self.selected)?.what {
-                What::Project(project) if project.threads > 0 => return Some(Action::ToggleThreads(project.ix)),
-                What::Machine(machine) => return Some(Action::ToggleMachine(machine.name.clone())),
-                _ => {}
-            },
+            KeyCode::Left | KeyCode::Right => {
+                if let What::Machine(machine) = &self.rows.get(self.selected)?.what {
+                    return Some(Action::ToggleMachine(machine.name.clone()));
+                }
+            }
             KeyCode::Char('n') => {
                 if let What::Project(project) = &self.rows.get(self.selected)?.what {
                     return Some(Action::NewThread(project.reference.clone()));
@@ -227,7 +221,6 @@ impl ProjectsPanel {
             let handle = project.handle(ide.frontend());
             let state = handle.as_ref().map(|handle| handle.read());
             let threads = chats.of_project(project);
-            let folded = ide.thread_rows_collapsed(ix);
             let of = ChatOf::Project(project.reference());
             let active = ide.active() == Some(ix);
             let shown = ide.selected_thread().filter(|_| active);
@@ -240,12 +233,9 @@ impl ProjectsPanel {
                 kind: project.kind().to_string(),
                 detail: project.detail().to_string(),
                 active,
-                lists_shown_thread: !folded && threads.iter().any(is_shown),
+                lists_shown_thread: threads.iter().any(is_shown),
                 run_state: state.as_ref().map_or(RunState::Idle, |state| state.run_state()),
                 dirty: state.as_ref().is_some_and(|state| state.dirty_count() > 0),
-                threads: threads.len(),
-                folded,
-                telling: DotState::most_telling(threads.iter().map(|thread| thread.state)),
             };
             // The first project is right under its machine.
             let gap = match self.rows.len() > before {
@@ -253,8 +243,8 @@ impl ProjectsPanel {
                 false => Gap::None,
             };
             self.rows.push(Row { gap, depth, what: What::Project(project) });
-            let listed = branches::listed(threads, false, |dot| (&dot.id, dot.started_by.as_ref())).into_iter().filter(|_| !folded);
-            self.rows.extend(listed.map(|(branch, dot)| Row { gap: Gap::None, depth, what: What::Thread(Thread { of: of.clone(), shown: is_shown(&dot), dot, branch }) }));
+            let listed = branches::listed(threads, false, |dot| (&dot.id, dot.started_by.as_ref()));
+            self.rows.extend(listed.into_iter().map(|(branch, dot)| Row { gap: Gap::None, depth, what: What::Thread(Thread { of: of.clone(), shown: is_shown(&dot), dot, branch }) }));
         }
         if self.rows.len() == before && !searching {
             let connection = match machine {
@@ -375,23 +365,12 @@ impl Project {
         }
     }
 
-    /// Draw what is at the end of its row: what runs, its threads while they are folded, and
-    /// its buttons while the user is `on_it`; the column it starts at.
+    /// Draw what is at the end of its row: what runs, and the button that starts a thread
+    /// while the user is `on_it`; the column it starts at.
     fn draw_end(&self, painter: &mut Painter, line: Rect, on_it: bool) -> u16 {
         let mut right = line.right() - 1;
         if on_it {
             right = painter.button_before(line.right(), line.y, " + ", theme::FOREGROUND, Action::NewThread(self.reference.clone()));
-        }
-        if self.threads > 0 && (on_it || self.folded) {
-            let arrow = match self.folded {
-                true => " ▸",
-                false => " ▾",
-            };
-            right = painter.button_before(right, line.y, arrow, theme::MUTED, Action::ToggleThreads(self.ix));
-        }
-        if self.threads > 0 && self.folded {
-            let (mark, color) = self.telling.map_or(("○", theme::MUTED), |state| dot(state.status, state.unread()));
-            right = painter.text_before(right, line.y, &format!(" {mark} {}", self.threads), color);
         }
         match self.run_state {
             RunState::Running => painter.text_before(right, line.y, " ▶ Running", theme::RUNNING),
@@ -552,9 +531,6 @@ mod tests {
             lists_shown_thread,
             run_state: RunState::Idle,
             dirty: false,
-            threads: 1,
-            folded: false,
-            telling: None,
         };
         Row { gap: Gap::None, depth: 0, what: What::Project(project) }
     }

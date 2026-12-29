@@ -885,8 +885,17 @@ fn the_drawer_follows_a_remote_approval_without_opening_a_chat(cx: &mut TestAppC
     let row = ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, watcher.thread_id()).into());
     fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
     fixture.wait(row.clone(), false, cx);
+    let id = watcher.thread_id().clone();
+    let status = |cx: &mut TestAppContext| {
+        fixture.phone.read_with(cx, |phone, cx| {
+            let store = phone.agents.read(cx).store(&fixture.profile.id)?.read(cx);
+            store.workspace.threads.iter().find(|thread| thread.id == id).map(|thread| thread.status)
+        })
+    };
+    assert_eq!(status(cx), Some(loft_protocol::ThreadStatus::WaitingApproval));
     fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
-    fixture.wait(row, true, cx);
+    until("the drawer hears that the turn ended", cx, |cx| status(cx) == Some(loft_protocol::ThreadStatus::Idle));
+    fixture.wait(row, false, cx);
     assert!(fixture.drawer_open(cx));
     assert_eq!(fixture.machine.calls("OpenChat"), 1);
     assert!(fixture.back(cx));
