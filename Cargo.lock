@@ -251,6 +251,7 @@ dependencies = [
  "loft-protocol",
  "loft-store",
  "loft-view",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

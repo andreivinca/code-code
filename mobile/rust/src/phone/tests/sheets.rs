@@ -119,6 +119,39 @@ fn a_new_thread_uses_the_model_picked_in_another_project_on_that_machine(cx: &mu
     }, cx);
 }
 
+/// The machine keeps the permission mode picked, so it counts for new threads of its other
+/// projects, whose chats never had one picked.
+#[gpui_kit::test]
+fn a_new_thread_uses_the_permission_mode_picked_in_another_project_on_that_machine(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: fixture.the_project_named(PROJECT) }, cx);
+    let row = fixture.conversation();
+    fixture.tap(row.clone(), cx);
+    // The machine has only the scripted agent, which a new thread takes with its model.
+    fixture.tap("model-picker", cx);
+    fixture.tap("sheet-model-0", cx);
+    fixture.wait("sheet-content", true, cx);
+    fixture.tap("model-picker", cx);
+    fixture.tap("sheet-permissions", cx);
+    fixture.tap("sheet-mode-Full access", cx);
+    fixture.back(cx);
+    fixture.wait("sheet-content", true, cx);
+    fixture.tap("chat-back", cx);
+    fixture.wait(row, false, cx);
+    fixture.tap("chat-back", cx);
+    fixture.wait("chat-back", true, cx);
+
+    let web = fixture.runtime.block_on(async {
+        fixture.machine.connect().await.unwrap().0.call(calls::open_project(fixture.machine.home().join("web"))).await.unwrap()
+    });
+    let dir = web.dir.to_string_lossy().into_owned();
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: web }, cx);
+    fixture.tap("new-thread", cx);
+    fixture.wait_until("the new project's thread has full access", || {
+        fixture.threads_in(&dir).iter().any(|thread| thread.permission_mode == Some(loft_protocol::PermissionMode::FullAccess))
+    }, cx);
+}
+
 /// The composer's pill opens the sheet of the agents, the models and the
 /// other settings, where a setting's own page sets it on the thread.
 #[gpui_kit::test]

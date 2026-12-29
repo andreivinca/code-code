@@ -173,8 +173,9 @@ Open a nested folder separately to use its own Makefile.
   threads something still runs in.
   The host's
   connection shows only while it is being made or made again. Pick the agent and model
-  below the composer; a new thread of the chat starts with the agent, model, effort and
-  permission mode you last picked in that chat, even after a restart. The ring beside the model
+  below the composer. A new thread starts with the agent, model and permission mode you last
+  picked on that machine, in any project and from the desktop, the phone or the terminal, even
+  after a restart, and with the effort you last picked in that chat for that model. The ring beside the model
   fills as the agent's context does; click it for the thread's **Usage**: the context window (with
   Claude and Kiro, unfold it for what fills it) and **Compact now**, the limits of your plan and
   when they reset (shown for the agents that report them: Claude, Codex and Antigravity), and the thread's tokens and cost.

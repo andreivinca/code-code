@@ -1,9 +1,10 @@
 //! Which thread the chat shows, which are active, and making new ones.
 
 use agent_chat_model::active::{ActiveThread, is_closed, is_working, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
+use agent_chat_model::defaults::HostDefaults;
 use agent_chat_model::scope::{ChatScope, CreationState, Making, NewThreadRequest, PendingCreation};
 use agent_chat_model::threads::{in_closing_order, started_by};
-use loft_protocol::{DEFAULT_MODEL_SETTING, DefaultModel, HarnessId, IdeBinding, Request, Response, Thread, ThreadActivity, ThreadId, ThreadStatus, ThreadWorkspace, WorkIn};
+use loft_protocol::{HarnessId, IdeBinding, Request, Response, Thread, ThreadActivity, ThreadId, ThreadStatus, ThreadWorkspace, WorkIn};
 
 use super::{ConnState, Store, StoreEvent};
 
@@ -393,26 +394,23 @@ impl Store {
         self.pending = Some(PendingCreation::Starting(id.clone()));
         let starting = async move {
             // Read as the thread is made: another client can change the default meanwhile.
-            let default = match client.request(Request::GetSettings).await {
-                Ok(Response::Json { value }) => value.get(DEFAULT_MODEL_SETTING).and_then(|value| serde_json::from_value::<DefaultModel>(value.clone()).ok()),
-                _ => None,
-            };
-            if let Some(choice) = &default {
-                request.harness = choice.agent.clone();
+            let defaults = HostDefaults::read(&client).await;
+            if let Some(model) = &defaults.model {
+                request.harness = model.agent.clone();
             }
-            anyhow::Ok((making.start(&client, request).await?, default))
+            anyhow::Ok((making.start(&client, request).await?, defaults))
         };
         self.run(starting, move |store, started| store.on_started(&id, &agent, started));
     }
 
-    fn on_started(&mut self, request: &str, agent: &HarnessId, started: anyhow::Result<(ThreadId, Option<DefaultModel>)>) {
+    fn on_started(&mut self, request: &str, agent: &HarnessId, started: anyhow::Result<(ThreadId, HostDefaults)>) {
         if !matches!(&self.pending, Some(PendingCreation::Starting(id)) if id == request) {
             return;
         }
         self.pending = None;
         match started {
-            Ok((id, default)) => {
-                self.apply_choice(&id, agent, default);
+            Ok((id, defaults)) => {
+                self.apply_choice(&id, agent, defaults);
                 self.select_thread(id);
             }
             Err(error) => self.fail(format!("Couldn't start the thread: {error:#}")),

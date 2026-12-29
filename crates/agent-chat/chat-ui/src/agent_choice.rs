@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 pub(crate) use agent_chat_model::choice::Pick;
 pub use agent_chat_model::choice::{AgentChoice, AgentChoices, KeptInMemory};
+use agent_chat_model::defaults::{HostDefaults, keep_on_host};
 use gpui_kit::Context;
-use loft_protocol::{DEFAULT_MODEL_SETTING, DefaultModel, ErrorCode, HarnessId, Request, ThreadId};
+use loft_protocol::{ErrorCode, HarnessId, Request, ThreadId};
 
 use crate::store::AppStore;
 
@@ -30,18 +31,12 @@ impl AppStore {
         let Some(base) = base else {
             return;
         };
-        // Only a model selection changes the machine default. Replaying a
-        // choice, changing effort or editing permissions must leave it alone.
-        if let Pick::Model(Some(model)) = &pick {
-            let choice = DefaultModel { agent: base.agent.clone(), model: model.clone() };
-            let request = Request::ChangeSetting {
-                key: DEFAULT_MODEL_SETTING.into(),
-                value: serde_json::json!(choice),
-                from: None,
-            };
+        // Only what the user picks changes the machine's defaults: replaying a
+        // choice in a new thread must leave them alone.
+        if let Some(request) = keep_on_host(&base.agent, &pick) {
             self.request_result(request, cx, |store, result, cx| {
                 if let Err(err) = result && err.code != ErrorCode::Unsupported {
-                    store.toast_error(format!("Couldn't save the default model: {}", err.message), cx);
+                    store.toast_error(format!("Couldn't save it for new threads: {}", err.message), cx);
                 }
             });
         }
@@ -54,27 +49,10 @@ impl AppStore {
         self.agent_choices.get().map_or(agent, |choice| choice.agent)
     }
 
-    /// The host's last selection takes precedence over an older chat choice.
-    /// Effort is model-specific and permissions never travel between chats.
-    pub(crate) fn apply_choice(&mut self, thread: &ThreadId, agent: &HarnessId, default: Option<DefaultModel>, cx: &mut Context<Self>) {
-        let local = self.agent_choices.get();
-        let choice = match default {
-            Some(default) => {
-                let local = local.filter(|choice| choice.agent == default.agent);
-                AgentChoice {
-                    effort: local.as_ref().filter(|choice| choice.model.as_ref() == Some(&default.model)).and_then(|choice| choice.effort.clone()),
-                    permission_mode: local.and_then(|choice| choice.permission_mode),
-                    agent: default.agent,
-                    model: Some(default.model),
-                }
-            }
-            None => {
-                let Some(choice) = local.filter(|choice| &choice.agent == agent) else {
-                    return;
-                };
-                choice
-            }
-        };
+    /// Have `thread`, just made with `agent`, run with what the user last picked on the
+    /// host (`defaults`), else in this chat.
+    pub(crate) fn apply_choice(&mut self, thread: &ThreadId, agent: &HarnessId, defaults: HostDefaults, cx: &mut Context<Self>) {
+        let choice = defaults.choice(agent, self.agent_choices.get());
         if choice.model.is_some() {
             self.request(Request::SetModel { thread_id: thread.clone(), model: choice.model }, cx, |_, _, _| {});
         }

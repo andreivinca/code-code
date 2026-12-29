@@ -187,6 +187,8 @@ pub struct Core {
     /// kept in `<home>/setup-approved.json`.
     setup_approved: Mutex<HashMap<String, String>>,
     default_model: Mutex<Option<loft_protocol::DefaultModel>>,
+    /// The permission mode picked last, `Some(None)` being the agent's default.
+    default_permission_mode: Mutex<Option<Option<loft_protocol::PermissionMode>>>,
     /// For a thread whose worktree was just made again: a notice for the
     /// conversation and a note for the agent. Empty in the chat, which
     /// makes no worktrees.
@@ -205,6 +207,24 @@ pub struct Core {
 }
 
 pub type CoreResult<T> = std::result::Result<T, ErrorBody>;
+
+/// The files beside the configuration that keep what new threads start with.
+const DEFAULT_MODEL_FILE: &str = "default-model.json";
+const DEFAULT_PERMISSION_MODE_FILE: &str = "default-permission-mode.json";
+
+/// What `file` keeps for new threads, if anything was kept.
+fn kept_default<T: serde::de::DeserializeOwned>(opts: &CoreOptions, file: &str) -> Option<T> {
+    let bytes = std::fs::read(opts.config_file.as_ref()?.with_file_name(file)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Keep `value` for new threads in `file`, when the host has a configuration to keep it by.
+fn keep_default<T: serde::Serialize>(opts: &CoreOptions, file: &str, value: &T) -> CoreResult<()> {
+    let Some(config) = &opts.config_file else {
+        return Ok(());
+    };
+    code_code_storage::save_json(&config.with_file_name(file), value).map_err(internal)
+}
 
 /// The extension a stored file keeps: its own, if it is a plain one.
 fn file_extension(name: &str) -> String {
@@ -269,9 +289,8 @@ impl Core {
             file_walk: tokio::sync::Mutex::new(()),
             pending_setup: Mutex::new(HashMap::new()),
             setup_approved: Mutex::new(HashMap::new()),
-            default_model: Mutex::new(opts.config_file.as_ref()
-                .and_then(|path| std::fs::read(path.with_file_name("default-model.json")).ok())
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())),
+            default_model: Mutex::new(kept_default(&opts, DEFAULT_MODEL_FILE)),
+            default_permission_mode: Mutex::new(kept_default(&opts, DEFAULT_PERMISSION_MODE_FILE)),
             pending_notes: Mutex::new(HashMap::new()),
             limit_resumes: Mutex::new(HashMap::new()),
             limit_wake: Arc::new(tokio::sync::Notify::new()),
@@ -1046,7 +1065,11 @@ impl Core {
             Request::GetSettings => {
                 let saved = lock(&self.default_model);
                 let choice = saved.as_ref().filter(|choice| self.harness(&choice.agent).is_some());
-                Ok(Response::Json { value: serde_json::json!({ (loft_protocol::DEFAULT_MODEL_SETTING): choice }) })
+                let mut value = serde_json::json!({ (loft_protocol::DEFAULT_MODEL_SETTING): choice });
+                if let Some(mode) = *lock(&self.default_permission_mode) {
+                    value[loft_protocol::DEFAULT_PERMISSION_MODE_SETTING] = serde_json::json!(mode);
+                }
+                Ok(Response::Json { value })
             }
             Request::ChangeSetting { key, value, from: None } if key == loft_protocol::DEFAULT_MODEL_SETTING => {
                 let choice: loft_protocol::DefaultModel = serde_json::from_value(value)
@@ -1055,11 +1078,16 @@ impl Core {
                     return Err(ErrorBody::new(ErrorCode::BadRequest, "unknown agent or empty model"));
                 }
                 let mut saved = lock(&self.default_model);
-                if let Some(path) = &self.opts().config_file {
-                    let file = path.with_file_name("default-model.json");
-                    code_code_storage::save_json(&file, &choice).map_err(internal)?;
-                }
+                keep_default(self.opts(), DEFAULT_MODEL_FILE, &choice)?;
                 *saved = Some(choice);
+                Ok(Response::Text { text: key })
+            }
+            Request::ChangeSetting { key, value, from: None } if key == loft_protocol::DEFAULT_PERMISSION_MODE_SETTING => {
+                let mode: Option<loft_protocol::PermissionMode> = serde_json::from_value(value)
+                    .map_err(|err| ErrorBody::new(ErrorCode::BadRequest, err.to_string()))?;
+                let mut saved = lock(&self.default_permission_mode);
+                keep_default(self.opts(), DEFAULT_PERMISSION_MODE_FILE, &mode)?;
+                *saved = Some(mode);
                 Ok(Response::Text { text: key })
             }
             Request::AddProject { path, name } => self.add_project(path, name),

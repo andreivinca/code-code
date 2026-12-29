@@ -132,8 +132,8 @@ impl AppStore {
                 }
                 store.pending = None;
                 match started {
-                    Ok((id, default)) => {
-                        store.apply_choice(&id, &agent, default, cx);
+                    Ok((id, defaults)) => {
+                        store.apply_choice(&id, &agent, defaults, cx);
                         store.select_thread(id.clone(), cx);
                         cx.emit(StoreEvent::ThreadCreated { thread_id: id });
                     }

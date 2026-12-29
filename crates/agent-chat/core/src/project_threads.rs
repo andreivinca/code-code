@@ -672,6 +672,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_last_permission_mode_is_kept_on_its_host_across_restarts() {
+        async fn kept(host: &Host) -> Option<serde_json::Value> {
+            let Response::Json { value } = host.core.handle(Request::GetSettings).await.unwrap() else {
+                panic!()
+            };
+            value.get(loft_protocol::DEFAULT_PERMISSION_MODE_SETTING).cloned()
+        }
+        let mut host = Host::new().await;
+        assert_eq!(kept(&host).await, None);
+        for mode in [serde_json::json!("full-access"), serde_json::Value::Null] {
+            let key = loft_protocol::DEFAULT_PERMISSION_MODE_SETTING.to_owned();
+            host.core.handle(Request::ChangeSetting { key, value: mode.clone(), from: None }).await.unwrap();
+            host = host.restarted().await;
+            assert_eq!(kept(&host).await, Some(mode));
+        }
+    }
+
+    #[tokio::test]
     async fn a_worktree_thread_starts_its_agent_in_a_worktree_made_from_the_pinned_commit() {
         let host = Host::new().await;
         let pinned = host.fixture.head();

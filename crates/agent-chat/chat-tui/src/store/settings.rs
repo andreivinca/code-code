@@ -3,9 +3,10 @@
 
 use agent_chat_model::choice::{AgentChoice, Pick};
 use agent_chat_model::completion::bare_commands;
+use agent_chat_model::defaults::{HostDefaults, keep_on_host};
 use agent_chat_model::limits::{EarlyReset, PlanLimits, reset_outcome};
 use agent_chat_model::names::{COPILOT, harness_name, pretty_model};
-use loft_protocol::{DEFAULT_MODEL_SETTING, DefaultModel, ErrorCode, HarnessId, ModelInfo, Request, Response, SlashCommandInfo, Thread, ThreadId};
+use loft_protocol::{ErrorCode, HarnessId, ModelInfo, Request, Response, SlashCommandInfo, Thread, ThreadId};
 
 use super::Store;
 
@@ -144,14 +145,12 @@ impl Store {
         let Some(base) = last.or_else(|| self.thread(id).map(AgentChoice::of)) else {
             return;
         };
-        if let Pick::Model(Some(model)) = &pick {
-            let default = DefaultModel { agent: base.agent.clone(), model: model.clone() };
-            let body = Request::ChangeSetting { key: DEFAULT_MODEL_SETTING.into(), value: serde_json::json!(default), from: None };
+        if let Some(body) = keep_on_host(&base.agent, &pick) {
             self.request_result(body, |store, result| {
                 if let Err(error) = result
                     && error.code != ErrorCode::Unsupported
                 {
-                    store.fail(format!("Couldn't save the default model: {}", error.message));
+                    store.fail(format!("Couldn't save it for new threads: {}", error.message));
                 }
             });
         }
@@ -159,12 +158,10 @@ impl Store {
         self.picked_in = Some(id.clone());
     }
 
-    /// Have the thread `id`, just made with `agent`, run with the host's `default` model
-    /// and with what was picked for it, else with what was picked last for `agent`.
-    pub(super) fn apply_choice(&self, id: &ThreadId, agent: &HarnessId, default: Option<DefaultModel>) {
-        let Some(choice) = choice_for_new_thread(self.kept.choices.get(), agent, default) else {
-            return;
-        };
+    /// Have the thread `id`, just made with `agent`, run with what the user last picked on
+    /// the host (`defaults`), else in this chat.
+    pub(super) fn apply_choice(&self, id: &ThreadId, agent: &HarnessId, defaults: HostDefaults) {
+        let choice = defaults.choice(agent, self.kept.choices.get());
         let thread_id = || id.clone();
         if choice.model.is_some() {
             self.request(Request::SetModel { thread_id: thread_id(), model: choice.model });
@@ -202,39 +199,10 @@ impl Store {
     }
 }
 
-/// What a thread just made with `agent` runs with, after the user's `last` choice in this
-/// chat and the host's `default` model, which comes first. An effort goes with its model.
-fn choice_for_new_thread(last: Option<AgentChoice>, agent: &HarnessId, default: Option<DefaultModel>) -> Option<AgentChoice> {
-    let Some(default) = default else {
-        return last.filter(|choice| choice.agent == *agent);
-    };
-    let last = last.filter(|choice| choice.agent == default.agent);
-    let effort = last.as_ref().filter(|choice| choice.model.as_ref() == Some(&default.model)).and_then(|choice| choice.effort.clone());
-    Some(AgentChoice { agent: default.agent, model: Some(default.model), effort, permission_mode: last.and_then(|choice| choice.permission_mode) })
-}
-
 #[cfg(test)]
 impl Store {
     /// As if `harness` had told `limits`.
     pub(crate) fn tell_limits(&mut self, harness: HarnessId, limits: PlanLimits) {
         self.limits.insert(harness, limits);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use loft_protocol::PermissionMode;
-
-    use super::*;
-
-    #[test]
-    fn a_new_thread_follows_the_hosts_default_and_keeps_the_mode() {
-        let claude = HarnessId::claude();
-        let last = AgentChoice { agent: claude.clone(), model: Some("opus".into()), effort: Some("high".into()), permission_mode: Some(PermissionMode::Auto) };
-        let default = |model: &str| Some(DefaultModel { agent: claude.clone(), model: model.into() });
-        assert_eq!(choice_for_new_thread(Some(last.clone()), &claude, default("opus")), Some(last.clone()));
-        let sonnet = choice_for_new_thread(Some(last.clone()), &claude, default("sonnet")).unwrap();
-        assert_eq!((sonnet.model.as_deref(), sonnet.effort, sonnet.permission_mode), (Some("sonnet"), None, Some(PermissionMode::Auto)));
-        assert_eq!(choice_for_new_thread(Some(last), &HarnessId("codex".into()), None), None);
     }
 }

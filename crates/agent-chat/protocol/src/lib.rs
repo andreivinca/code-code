@@ -137,6 +137,10 @@ pub enum ThreadActivity {
 
 pub const DEFAULT_MODEL_SETTING: &str = "chat.default_model";
 
+/// The last permission mode selected in the UI on this host, null being the agent's
+/// default; left out while none was selected.
+pub const DEFAULT_PERMISSION_MODE_SETTING: &str = "chat.default_permission_mode";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {

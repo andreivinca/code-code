@@ -6,6 +6,7 @@
 use agent_chat_connect::Where;
 use agent_chat_model::active::ShownBefore;
 use agent_chat_model::closing::Closes;
+use agent_chat_model::defaults::HostDefaults;
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity, Window};
 use loft_client::model::WorkspaceModel;
 use loft_client::{Client, ClientEvent};
@@ -349,7 +350,7 @@ pub struct ChatDefaults {
     pub harness: HarnessId,
 }
 
-type StartedThread = (ThreadId, Option<loft_protocol::DefaultModel>);
+type StartedThread = (ThreadId, HostDefaults);
 
 impl AppStore {
     /// Connect to `place` and list the threads of this folder and scope.
@@ -912,12 +913,16 @@ impl AppStore {
         let agent = harness.clone();
         let Some(client) = self.client.clone() else { return };
         let request = NewThreadRequest::new(dir, harness);
-        let starting = self.runtime.spawn(async move { making.start(&client, request).await });
+        let starting = self.runtime.spawn(async move {
+            // The thread moved keeps its agent, so the host's model does not count.
+            let defaults = HostDefaults { model: None, ..HostDefaults::read(&client).await };
+            anyhow::Ok((making.start(&client, request).await?, defaults))
+        });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let started = starting.await.map_err(anyhow::Error::from).flatten();
             let _ = this.update(cx, |store, cx| match started {
-                Ok(id) => {
-                    store.apply_choice(&id, &agent, None, cx);
+                Ok((id, defaults)) => {
+                    store.apply_choice(&id, &agent, defaults, cx);
                     if let Some(folders) = &store.other_folders {
                         folders.add(&id);
                     }
@@ -941,16 +946,12 @@ impl AppStore {
         Some(self.runtime.spawn(async move {
             // Read at creation time so another client can change the default
             // while this chat stays open. Older hosts have no settings API.
-            let default = match client.request(Request::GetSettings).await {
-                Ok(Response::Json { value }) => value.get(loft_protocol::DEFAULT_MODEL_SETTING)
-                    .and_then(|value| serde_json::from_value::<loft_protocol::DefaultModel>(value.clone()).ok()),
-                _ => None,
-            };
-            if let Some(choice) = &default {
-                request.harness = choice.agent.clone();
+            let defaults = HostDefaults::read(&client).await;
+            if let Some(model) = &defaults.model {
+                request.harness = model.agent.clone();
             }
             let id = making.start(&client, request).await?;
-            Ok((id, default))
+            Ok((id, defaults))
         }))
     }
 
