@@ -73,6 +73,8 @@ pub enum Action {
     SearchProjects,
     ToggleMachine(String),
     ConnectMachine(String),
+    /// Have a machine measure how busy it is again.
+    RefreshLoad(String),
     AddMachine(usize),
     EditMachine(String),
     RemoveMachine(String),
@@ -299,6 +301,11 @@ impl App {
                 let mut view = self.ide.read().projects_view().clone();
                 view.toggle(&name);
                 self.ide.update(|ide| ide.set_projects_view(view));
+            }
+            Action::RefreshLoad(name) => {
+                if let Some(machine) = self.ide.read().machine(&name) {
+                    machine.refresh_load();
+                }
             }
             Action::ConnectMachine(name) => {
                 if let Some(machine) = self.ide.read().machine(&name) {

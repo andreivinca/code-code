@@ -78,6 +78,8 @@ impl TerminalId {
 pub enum Event {
     /// The list of projects, the one shown, or what the list says about one changed.
     ProjectsChanged,
+    /// Another machine said how busy it is now, or a refresh of that started or ended ([`RemoteMachine::load`](crate::plugin::remote::RemoteMachine::load)).
+    MachineLoadChanged,
     /// Something a workspace holds changed; its frontends read it again.
     WorkspaceChanged(WorkspaceId),
     /// Files of a workspace's project changed on disk; `structure` says files were

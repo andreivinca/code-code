@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use code_code_core::events::{Event, Events};
 use code_code_core::machine_name::{HERE, own_name, reached_through};
-use code_code_core::plugin::remote::{Connection, RemoteMachine as _, Window};
+use code_code_core::plugin::remote::{Connection, MachineLoad, RemoteMachine as _, Window};
 use code_code_core::runtime;
 use code_code_remote_protocol::{DEFAULT_PROGRAM, Welcome};
 
@@ -45,7 +45,8 @@ impl Hosts {
 
     /// The connection to `machine`, made when there is none (or it ended): through the
     /// connection to the machine that added it, when another one did. It follows the
-    /// machine's lists of projects and of machines when the machine is added.
+    /// machine's lists of projects and of machines, and how busy another machine is, when
+    /// the machine is added.
     pub(crate) fn get(&self, machine: &str, events: &Events) -> Rc<Host> {
         self.connected(machine, events, true)
     }
@@ -76,6 +77,9 @@ impl Hosts {
         if let Some(added) = self.added_machine(machine) {
             host.follow_projects(added.heard());
             host.follow_machines(added.heard_machines());
+            if machine != HERE {
+                host.watch_load();
+            }
         }
         host
     }
@@ -114,6 +118,16 @@ impl Hosts {
     /// What the code-code of `machine` said of itself when last connected.
     pub(crate) fn welcome(&self, machine: &str) -> Option<Welcome> {
         self.connections.borrow().get(machine)?.welcome().cloned()
+    }
+
+    /// How busy `machine` is, as it last said, while connected.
+    pub(crate) fn load(&self, machine: &str) -> Option<MachineLoad> {
+        self.connections.borrow().get(machine)?.load()
+    }
+
+    /// Whether the user is to see that `machine` measures itself again.
+    pub(crate) fn is_refreshing_load(&self, machine: &str) -> bool {
+        self.connections.borrow().get(machine).is_some_and(|host| host.is_refreshing_load())
     }
 
     /// Where code-code is on `machine`, when it was given; `None` for the `PATH`.

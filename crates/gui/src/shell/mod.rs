@@ -171,6 +171,7 @@ impl Shell {
                 // The Projects panel shows whether a project runs or has unsaved files.
                 self.projects.update(cx, |_, cx| cx.notify());
             }
+            Event::MachineLoadChanged => self.projects.update(cx, |_, cx| cx.notify()),
             Event::DiskChanged { workspace, structure } => {
                 if let Some(view) = self.views.get(&workspace).cloned() {
                     view.update(cx, |view, cx| view.on_disk_changed(structure, cx));

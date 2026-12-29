@@ -21,14 +21,18 @@ use super::open::open_button;
 use super::rows::{self, ProjectList, Row};
 use code_code_core::ide::ProjectsView;
 use code_code_core::machine_name::{is_under, own_name, reached_through};
-use code_code_core::plugin::remote::Connection;
+use code_code_core::plugin::remote::{Connection, MachineLoad};
 use code_code_touch_kit::{BRANCH_LINE, Branch, tree, tree_part};
+use code_code_view_ui::load_bars;
 
 use crate::theme;
 use crate::ui::{buttons, sliding};
 
 /// The height of a machine's row.
-const MACHINE_HEIGHT: Pixels = px(34.);
+const MACHINE_HEIGHT: Pixels = px(36.);
+
+/// The width of the line around a machine's row.
+const MACHINE_BORDER: Pixels = px(1.);
 
 /// The space under a machine's row.
 const MACHINE_GAP: Pixels = px(2.);
@@ -50,6 +54,10 @@ pub(super) struct Machine {
     /// The warning to show when its code-code speaks another protocol
     /// ([`RemoteMachine::mismatch`](code_code_core::plugin::remote::RemoteMachine::mismatch)).
     pub(super) mismatch: Option<String>,
+    /// How busy it is, once it said.
+    pub(super) load: Option<MachineLoad>,
+    /// Whether it measures that again, as the user asked.
+    pub(super) refreshing_load: bool,
 }
 
 /// What the tree of the list is drawn from.
@@ -191,7 +199,8 @@ impl<'a> Tree<'a> {
     }
 
     /// The row of `machine`, drawn as a band unlike a project's row: the computer it is,
-    /// lined up with the projects' tiles, a green dot while this engine reaches it, its
+    /// lined up with the projects' tiles, or how busy that is once it said (hovered, in
+    /// percents; clicked, measured again), a green dot while this engine reaches it, its
     /// name, a warning when its code-code speaks another protocol, the address it is
     /// reached at, unless that is its name, and through which machine, when it is not the
     /// root (hovered, it says how this engine
@@ -213,6 +222,25 @@ impl<'a> Tree<'a> {
         let address = Some(own_name(&machine.name)).filter(|address| *address != machine.label).map(str::to_string);
         let reached = address.into_iter().chain(via).collect::<Vec<_>>().join(" ");
         let name = machine.name.clone();
+        let load = machine.load.map(|load| {
+            let described = SharedString::from(load.describe());
+            let (shell, name) = (self.shell.clone(), name.clone());
+            h_flex()
+                .id(SharedString::from(format!("load-of-{name}")))
+                .w(rows::TILE_SIZE)
+                .h_full()
+                .flex_none()
+                .justify_center()
+                .cursor_pointer()
+                .role(Role::Button)
+                .aria_label(described.clone())
+                .child(load_bars(&load, machine.refreshing_load, fg, cx))
+                .tooltip(move |window, cx| load_tooltip(described.clone(), cx).build(window, cx))
+                .on_click(move |_, _, cx| {
+                    let _ = shell.update(cx, |s, _| s.refresh_load(&name));
+                })
+        });
+        let icon = load.is_none().then(|| div().w(rows::TILE_SIZE).flex_none().flex().justify_center().child(Icon::new(AssetIcon::Monitor).with_size(rows::TILE_ICON_SIZE).text_color(name_color)));
         let (panel, toggled) = (self.panel.clone(), name.clone());
         let label = h_flex()
             .id(SharedString::from(format!("expand-{name}")))
@@ -224,13 +252,13 @@ impl<'a> Tree<'a> {
             .h_full()
             .gap(rows::GAP)
             .cursor_pointer()
-            .child(div().w(rows::TILE_SIZE).flex_none().flex().justify_center().child(Icon::new(AssetIcon::Monitor).with_size(rows::TILE_ICON_SIZE).text_color(name_color)))
+            .children(icon)
             .child(
                 h_flex()
-                    .flex_none()
+                    .min_w_0()
                     .gap_1p5()
                     .children(online)
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(machine.label.clone())),
+                    .child(div().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(machine.label.clone())),
             )
             .children(warning)
             .child(div().flex_1().min_w_0().truncate().text_sm().text_color(muted).child(reached))
@@ -255,17 +283,17 @@ impl<'a> Tree<'a> {
             .h(MACHINE_HEIGHT)
             .flex_none()
             .mb(MACHINE_GAP)
-            .pl(rows::INSET)
+            .pl(rows::INSET - MACHINE_BORDER)
             .pr_1()
             .gap_1()
             .rounded(px(8.))
-            .border_1()
+            .border(MACHINE_BORDER)
             .border_color(border)
             .map(|row| match self.is_chosen(&Choice::Machine(name.clone())) {
                 true => row.bg(theme.sidebar.blend(hover)),
                 false => row.bg(theme.sidebar.blend(hover.opacity(0.5))).hover(|row| row.bg(theme.sidebar.blend(hover))),
             })
-            .child(label)
+            .child(h_flex().flex_1().min_w_0().h_full().gap(rows::GAP).children(load).child(label))
             .children(reconnect)
             .children((self.lead != Some(name.as_str())).then(|| self.lead_button(&name, cx)))
             .child(open_button(SharedString::from(format!("open-on-{name}")), Some(name.clone()), &[], self.shell, cx))
@@ -305,6 +333,17 @@ impl<'a> Tree<'a> {
 fn project_list(machine: Option<&str>, holder: Div) -> Stateful<Div> {
     let id: SharedString = format!("project-list-{}", machine.unwrap_or_default()).into();
     sliding::confine(holder.id(id), ProjectList(machine.map(str::to_string)), px(0.))
+}
+
+/// The tooltip that says how busy a machine is, `described`: its numbers as wide as each
+/// other, in a rounded box with room around them.
+fn load_tooltip(described: SharedString, cx: &App) -> Tooltip {
+    Tooltip::new(described)
+        .px(px(12.))
+        .py(px(6.))
+        .rounded(px(10.))
+        .font_family(cx.theme().mono_font_family.clone())
+        .text_size(theme::MONO_FONT_SIZE)
 }
 
 /// What a machine's row says of `connection` when hovered.

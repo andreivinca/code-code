@@ -12,7 +12,7 @@ use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use serde_json::Value;
 
 use crate::messages::{Listing, Request, Response};
-use crate::version::{OWN_UIS, Peer, THREADS};
+use crate::version::{MACHINE_LOAD, OWN_UIS, Peer, THREADS};
 
 /// A request, how long its answer may take and what the answer holds.
 pub struct Call<T> {
@@ -110,6 +110,12 @@ pub fn watch_projects() -> Call<Vec<RemoteProjectInfo>> {
 /// The names of the machines added there, which it says again each time they change.
 pub fn watch_machines() -> Call<Vec<String>> {
     Call::new(Request::WatchMachines, Wait::Quick, holding!(Response::Machines))
+}
+
+/// Have the machine say how busy it is now and every half a minute from now on; asked again, it
+/// measures again at once.
+pub fn watch_load() -> Call<()> {
+    Call::new(Request::WatchLoad, Wait::Quick, done).since(MACHINE_LOAD, "say how busy its machine is")
 }
 
 /// What is in the folder at `path` there, else in the home folder.

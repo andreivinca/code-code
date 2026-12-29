@@ -469,6 +469,52 @@ fn a_project_closed_there_is_not_opened_again_when_the_connection_ends() {
 }
 
 #[test]
+fn a_machine_says_how_busy_it_is_once_asked_and_until_the_connection_ends() {
+    let there = There::new("load");
+    let events = Events::default();
+    let heard = events.subscribe();
+    let host = there.connected_as("box", there.tools(), events);
+    assert_eq!(host.load(), None);
+    host.watch_load();
+    let says = || {
+        runtime::block_on(smol::future::or(
+            async { while !matches!(heard.recv().await.unwrap(), Event::MachineLoadChanged) {} },
+            async {
+                runtime::sleep(Duration::from_secs(10)).await;
+                panic!("the machine did not say how busy it is");
+            },
+        ));
+    };
+    says();
+    assert!(!host.is_refreshing_load());
+    host.refresh_load();
+    says();
+    assert!(host.is_refreshing_load());
+    says();
+    says();
+    assert!(!host.is_refreshing_load(), "the refresh never ended");
+    let load = host.load().unwrap();
+    assert!(load.cpu_percent <= 100);
+    assert!(load.memory.used_bytes > 0 && load.memory.used_bytes <= load.memory.total_bytes, "{load:?}");
+    host.end(Ending::because("the network went away"));
+    assert_eq!(host.load(), None);
+}
+
+#[test]
+fn a_machine_too_old_to_say_how_busy_it_is_is_not_asked() {
+    let (out, outgoing) = unbounded();
+    let (_to_host, incoming) = unbounded();
+    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let peer = Peer { protocol: Some(protocol::MACHINE_LOAD - 1), ..Peer::this() };
+    let welcome: Welcome = serde_json::from_value(json!({ "version": peer.version, "protocol": peer.protocol, "frontend": FrontendId::next() })).unwrap();
+    host.on_message(ServerMessage::Welcome(welcome));
+    host.watch_load();
+    runtime::block_on(runtime::sleep(Duration::from_millis(50)));
+    assert!(outgoing.is_empty());
+    assert!(!host.has_ended());
+}
+
+#[test]
 fn losing_the_writer_fails_pending_calls_even_if_the_reader_stays_open() {
     let (out, outgoing) = unbounded();
     let (_to_host, incoming) = unbounded();

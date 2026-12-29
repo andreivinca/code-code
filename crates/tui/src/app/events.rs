@@ -32,8 +32,8 @@ impl App {
                     self.refresh_changes();
                 }
             }
-            // What a terminal shows is read as it is drawn.
-            Event::TerminalChanged { .. } => {}
+            // What a terminal shows, and how busy a machine is, is read as it is drawn.
+            Event::TerminalChanged { .. } | Event::MachineLoadChanged => {}
             Event::Error { title, message, .. } => self.toasts.show(title, message),
             Event::OpenUrl(url) => self.toasts.show("An app is ready", url),
             Event::CopyToClipboard(text) => self.copy(text),

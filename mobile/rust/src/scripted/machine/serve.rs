@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use bytes::Bytes;
 use code_code_chat::closing::CLOSE_CHAT_THREAD;
 use code_code_core::events::FrontendId;
-use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo};
+use code_code_core::plugin::remote::{MachineLoad, RemoteCloseReview, RemoteProjectInfo, Usage};
 use code_code_core::plugin::view::{FieldKind, Form, FormField};
 use code_code_core::workspace::{Command, Reply};
 use code_code_remote_protocol::codec::Codec;
@@ -25,6 +25,13 @@ use super::{SQL_KIND, ScriptedMachine, kind_of, looks, opened};
 
 /// The computer, as its code-code names it.
 const COMPUTER: &str = "me@scripted";
+
+/// How busy it says it is, its disk nearly full.
+const LOAD: MachineLoad = MachineLoad {
+    cpu_percent: 34,
+    memory: Usage { used_bytes: 12 << 30, total_bytes: 32 << 30 },
+    disk: Some(Usage { used_bytes: 470 << 30, total_bytes: 500 << 30 }),
+};
 
 /// The largest chat frame, as the host's clients take them.
 const MAX_FRAME: usize = 256 * 1024 * 1024;
@@ -274,6 +281,11 @@ impl ScriptedMachine {
             Request::WatchMachines => {
                 state.machine_watchers.push(out.clone());
                 Ok(Response::Machines(state.machine_names()))
+            }
+            Request::WatchLoad => {
+                *state.calls.entry("WatchLoad".to_owned()).or_default() += 1;
+                say(out, &ServerMessage::Load(LOAD));
+                Ok(Response::Reply(Reply::Done))
             }
             Request::TestForm { kind, values } if kind == SQL_KIND => Ok(Response::Tested(format!("Reached {} from {COMPUTER}", values.get("engine").map_or("", String::as_str)))),
             Request::CreateProject { kind, values } if kind == SQL_KIND => {

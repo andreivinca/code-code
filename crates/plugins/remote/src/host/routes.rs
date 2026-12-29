@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{Event, Question};
-use code_code_core::plugin::remote::{Connection, RemoteProjectInfo, this_computer};
+use code_code_core::plugin::remote::{Connection, LoadRefresh, RemoteProjectInfo, this_computer};
 use code_code_core::runtime;
 use code_code_remote_protocol::calls::{self, Call, Wait};
 use code_code_remote_protocol::{self as protocol, Request, Response};
@@ -69,6 +69,49 @@ impl Host {
     /// Stop following the machines added there.
     pub(crate) fn unfollow_machines(&self) {
         self.machines.stop();
+    }
+
+    /// Have the machine say how busy it is from now on, unless it was asked already; one
+    /// whose code-code is too old to say is not asked.
+    pub(crate) fn watch_load(self: &Rc<Self>) {
+        if !self.watches_load.replace(true) {
+            self.ask_load();
+        }
+    }
+
+    /// The user asks the machine to measure itself again.
+    pub(crate) fn refresh_load(self: &Rc<Self>) {
+        self.load_refresh.set(Some(LoadRefresh::start()));
+        self.events.emit(Event::MachineLoadChanged);
+        self.ask_load();
+    }
+
+    /// The machine measured itself: the refresh the user asked for, if any, ends once it
+    /// showed for long enough.
+    pub(super) fn end_load_refresh(&self) {
+        let Some(mut refresh) = self.load_refresh.get() else {
+            return;
+        };
+        let left = refresh.answer();
+        self.load_refresh.set(Some(refresh));
+        if left.is_zero() {
+            return;
+        }
+        let events = self.events.clone();
+        runtime::spawn(async move {
+            runtime::sleep(left).await;
+            events.emit(Event::MachineLoadChanged);
+        })
+        .detach();
+    }
+
+    /// Have the machine say how busy it is now, and from now on.
+    fn ask_load(self: &Rc<Self>) {
+        let host = self.clone();
+        runtime::spawn(async move {
+            let _ = host.call(calls::watch_load()).await;
+        })
+        .detach();
     }
 
     /// Send the list `followed` holds to `to` now, as `watch` answers it, and each time

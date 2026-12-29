@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use code_code_core::events::{DocumentId, FrontendId, WorkspaceId};
 use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::icons::KindLook;
-use code_code_core::plugin::remote::{MachineChange, Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
+use code_code_core::plugin::remote::{MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use code_code_core::workspace::{Command, Reply};
@@ -16,7 +16,7 @@ use crate::screen;
 use crate::text::TextDelta;
 use crate::version::Peer;
 #[cfg(doc)]
-use crate::version::{OWN_UIS, THREADS, TUNNEL_QUESTIONS};
+use crate::version::{MACHINE_LOAD, OWN_UIS, THREADS, TUNNEL_QUESTIONS};
 use crate::wire::plain;
 use crate::workspace::WorkspaceUpdate;
 
@@ -157,6 +157,9 @@ pub enum Request {
     MoveProject { path: PathBuf, to: usize },
     /// Answers [`Response::Reply`]: change the machines added there. Since protocol [`OWN_UIS`].
     ChangeMachines { change: MachineChange },
+    /// Answers [`Response::Reply`]: say how busy the machine is, a [`ServerMessage::Load`]
+    /// now and every half a minute from now on; asked again, it measures again at once. Since protocol [`MACHINE_LOAD`].
+    WatchLoad,
 }
 
 /// What a server says.
@@ -191,6 +194,8 @@ pub enum ServerMessage {
     Error { workspace: WorkspaceId, title: String, message: String },
     /// The machines added there changed, for a client that watches them.
     Machines(Vec<String>),
+    /// How busy the machine is now, for a client that watches it ([`Request::WatchLoad`]).
+    Load(MachineLoad),
     /// What the code-code at the other end of tunnel `tunnel` said.
     Tunnelled { tunnel: u64, message: Value },
     /// Tunnel `tunnel` closed: its connection ended, for `reason`. `program_missing`

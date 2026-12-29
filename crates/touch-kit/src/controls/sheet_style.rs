@@ -15,7 +15,7 @@ use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_kit_material::tokens::shape::list_corners;
 use gpui_kit_material::tokens::typography::{TEXT_SETTINGS_BODY, TypeRole};
 
-use super::group;
+use super::{TOUCH_TARGET, group};
 
 const BADGE: f32 = 52.;
 /// The height of the title of a header without a badge.
@@ -32,6 +32,9 @@ pub(super) const FOOT: Pixels = px(16.);
 
 pub(super) type BackAction = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+/// Draws what a header has at its end.
+type DrawEnd = Rc<dyn Fn(&App) -> AnyElement>;
+
 /// A sheet supplies its identity and optional navigation. Layout, typography
 /// and the Material badge are owned here, including on nested pages.
 #[derive(Clone)]
@@ -41,16 +44,18 @@ pub struct SheetHeader {
     icon: Option<IconName>,
     subtitle: Option<(Option<IconName>, SharedString)>,
     pub(super) back: Option<(&'static str, BackAction)>,
+    /// A button at its end.
+    end: Option<DrawEnd>,
 }
 
 impl SheetHeader {
     pub fn new(title: impl Into<SharedString>, icon: IconName) -> Self {
-        Self { title: title.into(), icon: Some(icon), subtitle: None, back: None }
+        Self { title: title.into(), icon: Some(icon), subtitle: None, back: None, end: None }
     }
 
     /// Only `title`, without a badge: the name of what a menu is of.
     pub fn named(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), icon: None, subtitle: None, back: None }
+        Self { title: title.into(), icon: None, subtitle: None, back: None, end: None }
     }
 
     pub fn subtitle(mut self, icon: Option<IconName>, text: impl Into<SharedString>) -> Self {
@@ -63,14 +68,22 @@ impl SheetHeader {
         self
     }
 
+    /// Have the button `end` draws, a [`TOUCH_TARGET`] tall, at the end of the title's line.
+    pub fn end(mut self, end: impl Fn(&App) -> AnyElement + 'static) -> Self {
+        self.end = Some(Rc::new(end));
+        self
+    }
+
     /// How tall the header is.
     pub(super) fn height(&self) -> Pixels {
         let content = if self.icon.is_some() || self.back.is_some() {
-            BADGE
+            px(BADGE)
+        } else if self.end.is_some() {
+            TOUCH_TARGET
         } else {
-            TITLE_HEIGHT
+            px(TITLE_HEIGHT)
         };
-        px(2. * HEADER_PADDING + HANDLE_HEIGHT + HANDLE_GAP + TOP + content + BOTTOM)
+        px(2. * HEADER_PADDING + HANDLE_HEIGHT + HANDLE_GAP + TOP + BOTTOM) + content
     }
 
     pub(super) fn render(self, cx: &App) -> Div {
@@ -128,7 +141,8 @@ impl SheetHeader {
             .items_center()
             .gap(px(16.))
             .children(badge.map(|badge| div().id("sheet-badge").test_support().flex_none().size(px(BADGE)).child(badge)))
-            .child(title);
+            .child(title)
+            .children(self.end.map(|end| end(cx)));
         v_flex()
             .relative()
             .flex_none()

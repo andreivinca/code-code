@@ -9,7 +9,7 @@ use code_code_core::ide::{ProjectEntry, ProjectRef};
 use code_code_core::machine_name::{is_under, own_name, reached_through};
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::plugin::icons::KindLook;
-use code_code_core::plugin::remote::Connection;
+use code_code_core::plugin::remote::{Connection, LoadBar, MachineLoad};
 use code_code_core::workspace::RunState;
 use code_code_tui_kit::theme;
 use loft_protocol::ThreadStatus;
@@ -29,6 +29,9 @@ const NUMBERED: usize = 9;
 
 /// The columns a machine's level is drawn further in than the one that added it.
 const INDENT: u16 = 2;
+
+/// The bars of how busy a machine is, from the lowest to the full one.
+const LEVELS: [&str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 
 #[derive(Default)]
 pub struct ProjectsPanel {
@@ -103,6 +106,10 @@ struct Machine {
     label: String,
     connection: Connection,
     mismatched: bool,
+    /// How busy it is, once it said.
+    load: Option<MachineLoad>,
+    /// Whether it measures that again, as the user asked.
+    refreshing_load: bool,
     expanded: bool,
     /// How its Lead's threads stand, if any tells something.
     lead: Option<DotState>,
@@ -265,7 +272,7 @@ impl ProjectsPanel {
                 continue;
             }
             let expanded = searching || view.is_expanded(&name);
-            let machine = Machine { label: entry.label(), connection: entry.machine().connection(), mismatched: entry.machine().mismatch().is_some(), expanded, lead: chats.lead_state(&Some(name.clone())), name: name.clone() };
+            let machine = Machine { label: entry.label(), connection: entry.machine().connection(), mismatched: entry.machine().mismatch().is_some(), load: entry.machine().load(), refreshing_load: entry.machine().is_refreshing_load(), expanded, lead: chats.lead_state(&Some(name.clone())), name: name.clone() };
             self.rows.push(Row { gap: Gap::Always, depth, what: What::Machine(machine) });
             if expanded {
                 self.add_level(ide, chats, Some(&name), depth + 1);
@@ -419,10 +426,15 @@ impl Machine {
             Connection::Offline(_) => ("○", theme::ERROR),
         };
         let arrow = match self.expanded {
-            true => "▾ ▣",
-            false => "▸ ▣",
+            true => "▾",
+            false => "▸",
         };
-        painter.text(at.x, at.y, 3, arrow, theme::MUTED);
+        painter.text(at.x, at.y, 1, arrow, theme::MUTED);
+        let mark = at.x + 2;
+        let x = 1 + match self.load {
+            Some(load) => self.draw_load(painter, mark, line.y, load),
+            None => mark + painter.text(mark, line.y, 1, "▣", theme::MUTED),
+        };
         let open = Action::ShowMenu(MenuOf::Open(Some(self.name.clone())), Position { x: line.right().saturating_sub(3), y: line.y + 1 });
         let mut right = painter.button_before(line.right(), line.y, " + ", theme::FOREGROUND, open);
         let crown = match self.lead {
@@ -436,7 +448,6 @@ impl Machine {
         if self.mismatched {
             right = painter.text_before(right, line.y, " Other version", theme::WARNING);
         }
-        let x = at.x + 4;
         let mut end = x + painter.text(x, line.y, right.saturating_sub(x + 2), &self.label, Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD));
         end += 1 + painter.text(end + 1, line.y, 1, light, color);
         let address = own_name(&self.name);
@@ -446,6 +457,24 @@ impl Machine {
         let rule = usize::from(right.saturating_sub(end + 1));
         painter.text(end + 1, line.y, rule as u16, &"─".repeat(rule), theme::BORDER);
     }
+
+    /// Draw the bars of `load` on the line `y`, from the column `x`, which measure it again
+    /// when clicked, and are dots until that is done; the column they end at.
+    fn draw_load(&self, painter: &mut Painter, x: u16, y: u16, load: MachineLoad) -> u16 {
+        load.bars().fold(x, |x, bar| {
+            let (mark, color) = match (self.refreshing_load, bar.is_high()) {
+                (true, _) => ("·", theme::ACCENT),
+                (false, true) => (level(bar), theme::ERROR),
+                (false, false) => (level(bar), theme::MUTED),
+            };
+            x + painter.button(x, y, mark, color, Action::RefreshLoad(self.name.clone()))
+        })
+    }
+}
+
+/// The character that shows how much of `bar` is used.
+fn level(bar: LoadBar) -> &'static str {
+    LEVELS[usize::from(bar.percent) * (LEVELS.len() - 1) / 100]
 }
 
 /// A line of the list.
@@ -556,6 +585,11 @@ mod tests {
         assert_eq!(project_row(true, false).background(false), Some(theme::ACTIVE));
         assert_eq!(thread_row(false).background(false), None);
         assert_eq!(project_row(true, true).background(true), Some(theme::HOVER));
+    }
+
+    #[test]
+    fn a_bar_is_as_high_as_what_is_used() {
+        assert_eq!([0, 50, 99, 100].map(|percent| level(LoadBar { name: "CPU", percent, usage: None })), ["▁", "▄", "▇", "█"]);
     }
 
     #[test]

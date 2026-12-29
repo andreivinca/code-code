@@ -179,7 +179,7 @@ export const tools: Groups = {
     add_machine: "Add another machine’s code-code over SSH.",
     edit_machine: "Change where a machine is reached.",
     list_machines:
-      "List the machines added, and the computers and phones connected to this one.",
+      "List the machines added and how busy each one is, and the computers and phones connected to this one.",
     remove_machine: "Remove a machine. What runs there goes on.",
     list_remote_directory:
       "List the folders, and the files that open as projects, in a folder of a machine.",

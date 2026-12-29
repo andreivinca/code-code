@@ -34,14 +34,16 @@ fn without_machines_the_home_offers_to_add_one(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn projects_keeps_the_machine_actions_separate_from_expanding_the_list(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size};
+    use gpui_kit::{SharedString, point, px, size};
 
     let fixture = Fixture::for_navigation(cx);
     let band = fixture.of_machine("machine-{id}");
     let project = fixture.of_machine("{id}-project-0");
     let lead = fixture.of_machine("lead-of-{id}");
     let open = fixture.of_machine("open-on-{id}");
+    let load = fixture.of_machine("load-of-{id}");
     fixture.wait(project.clone(), false, cx);
+    fixture.wait(load.clone(), false, cx);
     for width in [320., 360.] {
         cx.simulate_window_resize(fixture.window, size(px(width), px(780.)));
         cx.run_until_parked();
@@ -51,17 +53,42 @@ fn projects_keeps_the_machine_actions_separate_from_expanding_the_list(cx: &mut 
             let row = window.find(project.clone()).bounds();
             let lead = window.find(lead.clone()).bounds();
             let open = window.find(open.clone()).bounds();
+            let load = window.find(load.clone()).bounds();
             let add = window.find("add-machine").bounds();
             assert_eq!(machine.size, size(px(width - 32.), px(60.)));
             assert_eq!(row.size.height, px(56.));
             assert!(row.left() > machine.left() && row.top() > machine.bottom());
             assert!(add.bottom() <= machine.top());
+            assert_eq!(load.center(), point(machine.left() + px(26.), machine.center().y), "the bars aren't where the icon was");
             assert!(lead.right() <= open.left() && open.right() <= machine.right());
-            for action in [lead, open, add] {
+            for action in [load, lead, open, add] {
                 assert!(action.size.width >= px(44.) && action.size.height >= px(44.), "{action:?}");
             }
         }).unwrap();
     }
+    assert_eq!(fixture.machine.calls("WatchLoad"), 1);
+    fixture.tap(load, cx);
+    fixture.wait("sheet-title", false, cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    assert_eq!(fixture.machine.calls("WatchLoad"), 1, "opening the details measured the machine again");
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("sheet-badge").is_none() && window.try_find("sheet-subtitle").is_none());
+        let labels = ["CPU", "RAM", "Disk"].map(|part| window.find(SharedString::from(format!("load-part-{part}"))).label().map(str::to_owned));
+        assert_eq!(labels, ["CPU 34%", "RAM 37%", "Disk 94%"].map(|label| Some(label.to_owned())));
+        let (sheet, title) = (window.find("sheet-content").bounds(), window.find("sheet-title").bounds());
+        let (refresh, first) = (window.find("refresh-load").bounds(), window.find("load-part-CPU").bounds());
+        assert_eq!(refresh.center().y, title.center().y);
+        assert_eq!(refresh.right(), first.right(), "the button doesn't end where the parts do");
+        assert!(title.right() <= refresh.left() && refresh.bottom() <= first.top());
+        assert!(window.find("load-part-Disk").bounds().bottom() <= sheet.bottom());
+    }).unwrap();
+    fixture.tap("refresh-load", cx);
+    fixture.wait_until("asking the machine again how busy it is", || fixture.machine.calls("WatchLoad") == 2, cx);
+    assert!(fixture.shows(&"refresh-load".into(), cx), "measuring again closed the details");
+    fixture.back(cx);
+    fixture.wait("sheet-content", true, cx);
+    assert!(fixture.shows(&project.clone().into(), cx), "asking how busy the machine is collapsed it");
     fixture.tap(band.clone(), cx);
     assert!(!fixture.shows(&project.clone().into(), cx));
     fixture.tap(lead, cx);

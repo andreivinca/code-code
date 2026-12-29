@@ -14,7 +14,7 @@ use anyhow::{Context as _, Result, anyhow};
 use code_code_core::events::Question;
 use code_code_core::plugin::Capabilities;
 use code_code_core::plugin::icons::KindLook;
-use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::plugin::remote::{LoadRefresh, MachineLoad, RemoteProjectInfo};
 use code_code_remote_client::ssh::{self, Credentials, DeviceKey, PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session, calls};
 use code_code_remote_protocol::DEFAULT_PROGRAM;
@@ -100,6 +100,10 @@ pub enum Connection {
         projects: Vec<RemoteProjectInfo>,
         /// The names of the machines it added, as it last said.
         machines: Vec<String>,
+        /// How busy it is, once it said.
+        load: Option<MachineLoad>,
+        /// The last time the user asked it to measure that again.
+        load_refresh: Option<LoadRefresh>,
     },
     /// The machine showed another host key than the one trusted for it: the
     /// user trusts the new one only once they know why it changed.
@@ -143,6 +147,19 @@ impl Connection {
             Connection::Connected { machines, .. } => machines,
             _ => &[],
         }
+    }
+
+    /// How busy the machine is, as it last said; `None` while it isn't online.
+    pub fn load(&self) -> Option<MachineLoad> {
+        match self {
+            Connection::Connected { load, .. } => *load,
+            _ => None,
+        }
+    }
+
+    /// Whether the user is to see that the machine measures itself again.
+    pub fn is_refreshing_load(&self) -> bool {
+        matches!(self, Connection::Connected { load_refresh: Some(refresh), .. } if refresh.is_shown())
     }
 
     /// The folder the machine's Lead works in, its home folder, as the chat names
@@ -509,7 +526,7 @@ impl Machine {
         self.kinds = session.welcome().looks.clone();
         assets::learn(&self.kinds);
         self.current.send_replace(Some(session.clone()));
-        self.connection = Connection::Connected { session, projects, machines };
+        self.connection = Connection::Connected { session, projects, machines, load: None, load_refresh: None };
         cx.notify();
     }
 
@@ -527,6 +544,46 @@ impl Machine {
             *machines = changed;
             cx.notify();
         }
+    }
+
+    /// The machine said how busy it is now.
+    fn load_changed(&mut self, changed: MachineLoad, cx: &mut Context<Self>) {
+        if let Connection::Connected { load, .. } = &mut self.connection {
+            *load = Some(changed);
+            cx.notify();
+        }
+        self.end_load_refresh(cx);
+    }
+
+    /// Have the machine measure how busy it is again; what it finds comes as it says it.
+    pub fn refresh_load(&mut self, cx: &mut Context<Self>) {
+        let Connection::Connected { load_refresh, .. } = &mut self.connection else {
+            return;
+        };
+        *load_refresh = Some(LoadRefresh::start());
+        cx.notify();
+        let asking = self.with_session(|session| async move { session.call(calls::watch_load()).await });
+        cx.spawn(async move |this, cx| {
+            if let Err(err) = asking.await {
+                tracing::warn!("couldn't ask a machine how busy it is: {err:#}");
+                let _ = this.update(cx, |machine, cx| machine.end_load_refresh(cx));
+            }
+        })
+        .detach();
+    }
+
+    /// The machine measured itself, or won't: the refresh the user asked for, if any, ends
+    /// once it showed for long enough.
+    fn end_load_refresh(&mut self, cx: &mut Context<Self>) {
+        let Connection::Connected { load_refresh: Some(refresh), .. } = &mut self.connection else {
+            return;
+        };
+        let left = refresh.answer();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(left).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// The machine wasn't reached, or the connection ended, for `reason`: try
@@ -587,18 +644,18 @@ impl<T> Drop for Stopped<T> {
 
 impl EventEmitter<Pinned> for Machine {}
 
-/// Watch the projects of the machine's new connection `session` and the machines
-/// it added, and follow what it says until it ends.
+/// Watch the projects of the machine's new connection `session`, the machines
+/// it added and how busy it is, and follow what it says until it ends.
 async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedReceiver<Event>, cx: &mut AsyncApp) {
     let watching = {
         let session = session.clone();
-        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { tokio::join!(session.call(calls::watch_projects()), session.call(calls::watch_machines())) }))
+        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { tokio::join!(session.call(calls::watch_projects()), session.call(calls::watch_machines()), session.call(calls::watch_load())) }))
     };
     let Ok(watching) = watching else {
         return;
     };
-    let watched = watching.await.map_err(anyhow::Error::from).and_then(|(projects, machines)| Ok((projects?, machines)));
-    let (projects, machines) = match watched {
+    let watched = watching.await.map_err(anyhow::Error::from).and_then(|(projects, machines, load)| Ok((projects?, machines, load)));
+    let (projects, machines, load) = match watched {
         Ok(watched) => watched,
         Err(err) => {
             dialed.update(cx, |machine, cx| machine.lost(format!("{err:#}"), cx));
@@ -609,6 +666,9 @@ async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedR
         tracing::warn!("couldn't list the machines added on a machine: {err:#}");
         Vec::new()
     });
+    if let Err(err) = load {
+        tracing::debug!("a machine doesn't say how busy it is: {err:#}");
+    }
     if !dialed.update(cx, |machine, cx| machine.connected(session.clone(), projects, machines, cx)) {
         session.close();
         return;
@@ -617,6 +677,7 @@ async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedR
         let followed = match event {
             Event::Projects(projects) => dialed.update(cx, |machine, cx| machine.projects_changed(projects, cx)),
             Event::Machines(machines) => dialed.update(cx, |machine, cx| machine.machines_changed(machines, cx)),
+            Event::Load(load) => dialed.update(cx, |machine, cx| machine.load_changed(load, cx)),
             Event::Ended(reason) => dialed.update(cx, |machine, cx| machine.lost(reason, cx)),
         };
         if !followed {

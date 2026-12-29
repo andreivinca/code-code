@@ -118,7 +118,13 @@ Open a nested folder separately to use its own Makefile.
   recently used thread or starts one if there is no history.
   A machine's row is a band with a
   computer icon, its name, whether it is online and the address it is reached at (and
-  through which machine); its projects and the machines it added hang below it, further in, on the
+  through which machine). Once it is connected, three bars take the icon's place: how much of its
+  CPU, memory and disk (the one its home folder is on) is used, in that order, red above 85%; hover
+  them for the percents. The machine
+  measures itself every 30 seconds, and at once when you click them: they rise and
+  fall until it is done. The terminal UI and the phone show
+  the same bars; tapped on the phone, they open a sheet with how much of each is used and a
+  button to measure again. Its projects and the machines it added hang below it, further in, on the
   branches of a line down from its icon. A machine starts collapsed; click it to expand it, which connects to it
   and shows its projects (or says that none is open), then the machines it added, as deep as
   they go; click it again to collapse it; **Reconnect**

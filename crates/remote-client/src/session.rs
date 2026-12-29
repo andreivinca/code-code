@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use bytes::BytesMut;
-use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::plugin::remote::{MachineLoad, RemoteProjectInfo};
 use code_code_remote_protocol::calls::{self, Call, Wait, unexpected};
 use code_code_remote_protocol::codec::Codec;
 use code_code_remote_protocol::{self as protocol, ClientMessage, Request, Response, ServerMessage, Welcome};
@@ -61,6 +61,8 @@ pub enum Event {
     Projects(Vec<RemoteProjectInfo>),
     /// The names of the machines it added, whole, each time they change (after [`calls::watch_machines`]).
     Machines(Vec<String>),
+    /// How busy its machine is, each time it measures itself (after [`calls::watch_load`]).
+    Load(MachineLoad),
     /// The connection ended, for this reason. Nothing follows.
     Ended(String),
 }
@@ -746,6 +748,7 @@ where
             }
             ServerMessage::Projects(projects) => shared.publish(Event::Projects(projects)),
             ServerMessage::Machines(machines) => shared.publish(Event::Machines(machines)),
+            ServerMessage::Load(load) => shared.publish(Event::Load(load)),
             ServerMessage::Tunnelled { tunnel, message } => {
                 if let Some(route) = lock(&shared.routes).tunnels.get(&tunnel) {
                     let _ = route.send(Tunnelled::Message(message));

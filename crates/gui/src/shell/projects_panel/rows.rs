@@ -46,8 +46,9 @@ pub(super) const TILE_SIZE: Pixels = px(26.);
 /// The size of the icon in a row's tile, and of a machine's icon: whole pixels that leave
 /// the same whole margin on each side of it, so it sits in the middle at any scale.
 pub(super) const TILE_ICON_SIZE: Pixels = px(14.);
-/// The space before a row's tile, and before a machine's icon, which lines up with it.
-pub(super) const INSET: Pixels = px(10.);
+/// The space before a row's tile, and before a machine's icon, which lines up with it: what
+/// leaves the tile as far from its row's side as from its top.
+pub(super) const INSET: Pixels = px(7.);
 /// The space between a row's tile and its name.
 pub(super) const GAP: Pixels = px(10.);
 /// The room for a thread's dot and around it: in line with the projects' tiles, or close to

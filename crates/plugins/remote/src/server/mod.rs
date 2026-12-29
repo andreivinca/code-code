@@ -2,13 +2,15 @@
 //! connection is a session: a frontend of this engine, like the window, that
 //! shows the workspaces it attached to and sends them commands. What changes in
 //! them is sent back as [`WorkspaceUpdate`](code_code_remote_protocol::WorkspaceUpdate)s, a few at a time; the lists of projects
-//! and of machines, when the session watches them, as a whole. A session also
+//! and of machines, when the session watches them, as a whole; and how busy this machine
+//! is, every half a minute, when it watches that. A session also
 //! reaches the machines added here through tunnels: this machine connects to them,
 //! and passes the messages on; and the agent-chat host here through chats.
 
 mod attached;
 mod chat;
 mod listing;
+mod load;
 mod session;
 mod tunnel;
 mod window;

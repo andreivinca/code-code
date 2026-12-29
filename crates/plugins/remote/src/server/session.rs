@@ -17,7 +17,7 @@ use code_code_core::Ide;
 use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
 use code_code_core::ide::{CloseReview, ConnectedClient, switch_checkout_branch};
 use code_code_core::plugin::remote::{AgentTools, RemoteProjectInfo, this_computer};
-use code_code_core::runtime::{self, LocalFuture, Model, WeakModel};
+use code_code_core::runtime::{self, LocalFuture, Model, Task, WeakModel};
 use code_code_core::workspace::{Command, Navigate, Pending, Reply, Workspace};
 use code_code_remote_protocol::text::TextDelta;
 use code_code_remote_protocol::{self as protocol, ClientMessage, Hello, PRIVATE_EDITORS, Peer, Request, Response, ServerMessage, TUNNEL_QUESTIONS, Welcome};
@@ -26,6 +26,7 @@ use smol::channel::{Receiver, Sender};
 
 use super::attached::{Attached, Unsent, project_closed};
 use super::chat::Chat;
+use super::load;
 use super::tunnel::Tunnel;
 use super::window::ClientWindow;
 use crate::hosts::{Hosts, Reach};
@@ -81,6 +82,8 @@ pub(super) struct Session {
     watched_projects: Watched<Vec<RemoteProjectInfo>>,
     /// The machines added here as the client last had them, while it watches them.
     watched_machines: Watched<Vec<String>>,
+    /// What says to the client how busy this machine is, while it watches that.
+    load: Option<Task<()>>,
     /// The tunnels the client opened, by id.
     tunnels: HashMap<u64, Tunnel>,
     /// The id of the next tunnel.
@@ -128,6 +131,7 @@ impl Session {
             reviews: HashMap::new(),
             watched_projects: Watched(None),
             watched_machines: Watched(None),
+            load: None,
             tunnels: HashMap::new(),
             next_tunnel: 1,
             chats: HashMap::new(),
@@ -349,6 +353,10 @@ impl Session {
             Request::WatchMachines => Self::answer(this, id, |session| {
                 let machines = session.machines()?;
                 Ok(Response::Machines(session.watched_machines.watch(machines)))
+            }),
+            Request::WatchLoad => Self::answer(this, id, |session| {
+                session.load = Some(load::watch(session.out.clone()));
+                Ok(Response::Reply(Reply::Done))
             }),
             Request::OpenTunnel { machine, hello } => Self::answer(this, id, |session| session.open_tunnel(machine, hello)),
             Request::OpenChat => Self::answer(this, id, Self::open_chat),
@@ -579,7 +587,7 @@ impl Session {
                     session.send(ServerMessage::Stopping);
                 }
             }
-            Event::PasteRequested { .. } => {}
+            Event::PasteRequested { .. } | Event::MachineLoadChanged => {}
         }
     }
 

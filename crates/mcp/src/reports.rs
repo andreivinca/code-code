@@ -217,6 +217,7 @@ pub fn machines_json(ide: &Ide) -> Value {
                 "computer": entry.machine().computer(),
                 "connection": connection,
                 "offline_reason": reason,
+                "load": entry.machine().load(),
                 "expanded": view.expanded.contains(&name),
                 "lead_shown": lead.as_ref() == Some(&name),
                 "projects": projects,

@@ -22,6 +22,7 @@ use crate::chat::ChatLink;
 use crate::core_seat::CoreSeat;
 use crate::events::{Events, FrontendId, WorkspaceId};
 use crate::ide::{ProjectRef, ThreadBinding};
+pub use crate::plugin::machine_load::{LoadBar, LoadRefresh, MachineLoad, Usage};
 use crate::plugin::view::{Form, FormValues};
 use crate::plugin::{PreparedThread, ThreadChoices};
 use crate::runtime::{LocalFuture, Model};
@@ -147,6 +148,16 @@ pub trait RemoteMachine {
     /// one: it is connected all the same, and what one says that the other doesn't know
     /// fails. `None` while it speaks this one, or until it has said.
     fn mismatch(&self) -> Option<String>;
+
+    /// How busy it is, as it last said ([`Event::MachineLoadChanged`](crate::events::Event::MachineLoadChanged));
+    /// `None` while not connected, until it has said, or when its code-code is too old to say.
+    fn load(&self) -> Option<MachineLoad>;
+
+    /// Have it measure how busy it is at once; what it finds comes in [`Self::load`].
+    fn refresh_load(&self);
+
+    /// Whether the user is to see that it measures itself again ([`Self::refresh_load`]).
+    fn is_refreshing_load(&self) -> bool;
 
     /// Connect, unless connected or connecting; its projects come in [`Self::projects`].
     fn connect(&self);

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::machine_name::joined;
-use code_code_core::plugin::remote::{Connection, Core, Flow, MachineChange, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose, Window};
+use code_code_core::plugin::remote::{Connection, Core, Flow, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose, Window};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::runtime::LocalFuture;
 use code_code_core::runtime;
@@ -95,6 +95,18 @@ impl RemoteMachine for CodeCodeMachine {
 
     fn mismatch(&self) -> Option<String> {
         self.reach.hosts.welcome(&self.name)?.peer.mismatch()
+    }
+
+    fn load(&self) -> Option<MachineLoad> {
+        self.reach.hosts.load(&self.name)
+    }
+
+    fn refresh_load(&self) {
+        self.reach.host(&self.name).refresh_load();
+    }
+
+    fn is_refreshing_load(&self) -> bool {
+        self.reach.hosts.is_refreshing_load(&self.name)
     }
 
     fn project_file_openings(&self) -> Vec<Opening> {

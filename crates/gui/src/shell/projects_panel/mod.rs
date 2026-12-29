@@ -147,7 +147,7 @@ impl ProjectsPanel {
     /// The machines added here, in the order they were added, then those they added.
     fn machines(&self) -> Vec<Machine> {
         let ide = self.ide.read();
-        ide.machines().iter().map(|entry| Machine { name: entry.name(), label: entry.label(), connection: entry.machine().connection(), mismatch: entry.machine().mismatch() }).collect()
+        ide.machines().iter().map(|entry| Machine { name: entry.name(), label: entry.label(), connection: entry.machine().connection(), mismatch: entry.machine().mismatch(), load: entry.machine().load(), refreshing_load: entry.machine().is_refreshing_load() }).collect()
     }
 
     /// The machine whose Lead the Lead panel shows; `None` for this one.

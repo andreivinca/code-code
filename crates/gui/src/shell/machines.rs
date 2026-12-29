@@ -100,6 +100,13 @@ impl Shell {
         self.sync(window, cx);
     }
 
+    /// Have `machine` measure how busy it is again.
+    pub(super) fn refresh_load(&self, machine: &str) {
+        if let Some(machine) = self.ide.read().machine(machine) {
+            machine.refresh_load();
+        }
+    }
+
     /// The Lead the Lead panel shows, as the engine has it, and the names of every
     /// machine added, whose Leads' chats the panel keeps.
     pub(super) fn lead(&self) -> (ShownLead, Vec<String>) {

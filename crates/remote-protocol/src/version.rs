@@ -10,7 +10,12 @@ use serde::{Deserialize, Serialize};
 /// says that the other doesn't know fails.
 /// Version 2 groups the pre-release thread and terminal changes together.
 /// Version 4 adds the workspace's `OpenTerminalIn` and `FileBytes`.
-pub const PROTOCOL: u32 = 4;
+/// Version 5 adds how busy a machine is.
+pub const PROTOCOL: u32 = 5;
+
+/// The first protocol where a machine says how busy it is
+/// ([`Request::WatchLoad`](crate::Request::WatchLoad)).
+pub const MACHINE_LOAD: u32 = 5;
 
 /// The first protocol with what the UIs of a machine say to its own code-code, which they
 /// show: they serve it their window ([`Request::AttachWindow`](crate::Request::AttachWindow)),

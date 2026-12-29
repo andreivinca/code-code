@@ -24,7 +24,7 @@ pub use messages::{
     ClientMessage, Entry, Hello, Listing, Request, Response, ServerMessage, Welcome, WindowCall, answer_tunnel, chat, chat_ended, chat_frame, close_chat, close_tunnel, hello, tunnel, tunnel_asks,
     tunnel_ended, tunnelled,
 };
-pub use version::{OWN_UIS, PRIVATE_EDITORS, PROTOCOL, Peer, TERMINAL_WATCH, THREADS, TUNNEL_QUESTIONS};
+pub use version::{MACHINE_LOAD, OWN_UIS, PRIVATE_EDITORS, PROTOCOL, Peer, TERMINAL_WATCH, THREADS, TUNNEL_QUESTIONS};
 pub use wire::{decode, encode, read, request_id, response_id, write, write_all};
 pub use workspace::{RowInfos, WorkspaceData, WorkspaceUpdate, shown_screens};
 

@@ -412,7 +412,9 @@ argument like them, and are rejected for a project of another kind. The .NET plu
 `list_machines` lists the machines added, then those they added as far as they are known
 (reached through them: `host` `workpc/buildbox`, `added_by` `workpc`): each one's `host`, the `computer` it said it is
 (`user@hostname`, once connected), its `connection` (`idle`, `connecting`, `online`, or
-`offline` with `offline_reason`), whether it is expanded in the Projects panel (`expanded`), whether
+`offline` with `offline_reason`), how busy it is (`load`: `cpu_percent`, and `used_bytes` and
+`total_bytes` of its `memory` and of the `disk` its home folder is on, measured in the last 30 seconds; null while it is not online, or
+when its code-code is too old to say), whether it is expanded in the Projects panel (`expanded`), whether
 the Lead panel shows its Lead (`lead_shown`), how many of its projects are listed, and the
 project files its plugins open (`opens`: `kind` and menu `label`, once it said). It gives
 this machine's name too (`this_computer`), and whether its Lead shows (`lead_shown_here`). `clients`

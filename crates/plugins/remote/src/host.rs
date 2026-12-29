@@ -4,8 +4,8 @@
 //! UI, straight to this machine's own code-code, which it serves its window.
 //! It attaches the remote workspaces this engine shows, keeps their copies up to
 //! date, passes on the commands its frontends send them, and follows the machine's
-//! lists of projects and of machines for a machine added here or there. It also
-//! carries this engine's chats with the agent-chat host there.
+//! lists of projects and of machines, and how busy it is, for a machine added here or
+//! there. It also carries this engine's chats with the agent-chat host there.
 
 mod attachments;
 mod routes;
@@ -22,7 +22,7 @@ use std::time::Duration;
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{DocumentId, Event, Events, WorkspaceId};
 use code_code_core::machine_name::{HERE, label};
-use code_code_core::plugin::remote::{Connection, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, Window, this_computer};
+use code_code_core::plugin::remote::{Connection, LoadRefresh, MachineLoad, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, Window, this_computer};
 use code_code_core::runtime::{self, WeakModel};
 use code_code_remote_protocol::calls::{self, Call, Wait};
 use code_code_remote_protocol::{self as protocol, ClientMessage, Peer, Request, Response, ServerMessage, THREADS, Welcome};
@@ -74,6 +74,12 @@ pub struct Host {
     /// Where the names of the machines it added go each time they change, while this
     /// connection follows them.
     machines: Followed<Vec<String>>,
+    /// Whether the machine was asked to say how busy it is.
+    watches_load: Cell<bool>,
+    /// How busy the machine is, as it last said.
+    load: Cell<Option<MachineLoad>>,
+    /// The last time the user asked it to measure itself again.
+    load_refresh: Cell<Option<LoadRefresh>>,
     /// The tunnels through this machine that are open, by their id there: where what
     /// comes through each goes.
     tunnels: RefCell<HashMap<u64, TunnelRoute>>,
@@ -175,6 +181,9 @@ impl Host {
             over,
             projects: Followed::new(),
             machines: Followed::new(),
+            watches_load: Cell::new(false),
+            load: Cell::new(None),
+            load_refresh: Cell::new(None),
             tunnels: RefCell::new(HashMap::new()),
             chats: RefCell::new(HashMap::new()),
             window: RefCell::new(None),
@@ -261,6 +270,16 @@ impl Host {
     /// What its code-code said of itself, once it did.
     pub(crate) fn welcome(&self) -> Option<&Welcome> {
         self.welcome.get()
+    }
+
+    /// How busy the machine is, as it last said, while connected.
+    pub(crate) fn load(&self) -> Option<MachineLoad> {
+        self.load.get().filter(|_| !self.has_ended())
+    }
+
+    /// Whether the user is to see that the machine measures itself again.
+    pub(crate) fn is_refreshing_load(&self) -> bool {
+        self.load_refresh.get().is_some_and(|refresh| refresh.is_shown())
     }
 
     /// Whether its code-code speaks protocol `since`, as far as it said.
@@ -431,6 +450,11 @@ impl Host {
             }
             ServerMessage::Projects(projects) => self.projects.heard(projects),
             ServerMessage::Machines(machines) => self.machines.heard(machines),
+            ServerMessage::Load(load) => {
+                self.load.set(Some(load));
+                self.end_load_refresh();
+                self.events.emit(Event::MachineLoadChanged);
+            }
             ServerMessage::Tunnelled { tunnel, message } => {
                 if let Some(route) = self.tunnels.borrow().get(&tunnel) {
                     let _ = route.to.try_send(Incoming::Message(message));

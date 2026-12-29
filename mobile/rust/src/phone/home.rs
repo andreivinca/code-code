@@ -8,6 +8,7 @@
 //! its machine's list. The same list of one machine
 //! alone, under its name and a way back, is what is below its Lead.
 
+mod load;
 mod removal;
 
 use std::collections::HashSet;
@@ -15,8 +16,9 @@ use std::collections::HashSet;
 use agent_chat_ui::active::{DotState, dot as thread_dot, lead_crown, shown_dots};
 use agent_chat_ui::chat::drawer_button;
 use code_code_core::machine_name::{is_within, joined, reached_through};
-use code_code_core::plugin::remote::RemoteProjectInfo;
-use code_code_touch_kit::{GROUP_RADIUS, with_rem_size};
+use code_code_core::plugin::remote::{MachineLoad, RemoteProjectInfo};
+use code_code_touch_kit::{GROUP_RADIUS, TOUCH_TARGET, with_rem_size};
+use code_code_view_ui::load_bars;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Button;
 use code_code_touch_kit::{BRANCH_LINE, Branch, ContextSheetExt as _, SheetHeader, open_menu, tree};
@@ -276,6 +278,21 @@ impl HomeScreen {
         button.into_any_element()
     }
 
+    /// The bars of `load`, how busy machine `id` is: tapped, they open that in full, where it
+    /// is measured again, which they show while `refreshing`. The button takes the room of the band's icon, its touch target reaching
+    /// past it.
+    fn load_button(&self, id: &str, load: MachineLoad, refreshing: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let machine = id.to_owned();
+        let bars = load_bars(&load, refreshing, p.foreground, cx).into_any_element();
+        let button = ui::drawn_action(SharedString::from(format!("load-of-{id}")), bars, load.describe(), p, cx.listener(move |home, _, window, cx| {
+            cx.stop_propagation();
+            if let Some(machine) = home.fleet.read(cx).connected(&machine).cloned() {
+                load::open(&machine, window, cx);
+            }
+        }));
+        div().flex_none().mx((ui::ICON_SIZE - TOUCH_TARGET) / 2.).child(button).into_any_element()
+    }
+
     /// The button that opens a project on machine `id`.
     fn open_button(&self, id: &str, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let machine = id.to_owned();
@@ -304,7 +321,7 @@ impl HomeScreen {
         (self.dots_loading || !self.dots.is_empty()).then(|| with_rem_size(CHAT_REM_SIZE, drawer_button(&self.dots, self.dots_loading, &drawn_as_in_chat)).into_any_element())
     }
 
-    /// `machine`'s band: the computer it is, a green dot while online, its name
+    /// `machine`'s band: the computer it is, or how busy that is once it said, a green dot while online, its name
     /// and otherwise what keeps it from being, over the address it is reached
     /// at; then, online, the buttons to its Lead and to open a project there.
     /// Tapped, it shows or hides what is under it while online,
@@ -323,6 +340,11 @@ impl HomeScreen {
         };
         let lead = connection.and_then(Connection::lead_home).map(|home| self.lead_button(&id, home, p, cx));
         let open = online.then(|| self.open_button(&id, p, cx));
+        let refreshing = connection.is_some_and(Connection::is_refreshing_load);
+        let mark = match connection.and_then(Connection::load) {
+            Some(load) => self.load_button(&id, load, refreshing, p, cx),
+            None => Icon::new(IconName::Monitor).with_size(ui::ICON_SIZE).text_color(name_color).into_any_element(),
+        };
         let tapped = id.clone();
         let unmet = connection.is_none();
         let band = TileScale::Regular
@@ -339,7 +361,7 @@ impl HomeScreen {
             .gap_2()
             .rounded(GROUP_RADIUS)
             .bg(p.elevated)
-            .child(Icon::new(IconName::Monitor).with_size(ui::ICON_SIZE).text_color(name_color))
+            .child(mark)
             .child(
                 v_flex()
                     .flex_1()

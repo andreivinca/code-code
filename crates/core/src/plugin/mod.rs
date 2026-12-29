@@ -19,6 +19,7 @@ pub mod fixture;
 mod folder;
 pub mod icons;
 pub mod make;
+mod machine_load;
 mod maker;
 mod registry;
 pub mod remote;
