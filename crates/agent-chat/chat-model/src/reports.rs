@@ -40,6 +40,21 @@ pub fn reset_unix(secs: i64) -> Option<String> {
     chrono::DateTime::from_timestamp(secs, 0).map(local_time)
 }
 
+/// [`local_time`] of a Unix time in milliseconds.
+pub fn local_time_ms(ms: i64) -> Option<String> {
+    chrono::DateTime::from_timestamp_millis(ms).map(local_time)
+}
+
+/// When the user wrote the message `item`, as [`local_time`] says it.
+pub fn time_written(item: &loft_protocol::Item) -> Option<String> {
+    local_time_ms(item.started_at_ms.unwrap_or(item.updated_at_ms))
+}
+
+/// What the end of the completed `turn` says: when it was, as [`local_time`] says it.
+pub fn completed_label(turn: &loft_protocol::Turn) -> String {
+    turn.ended_at_ms.and_then(local_time_ms).unwrap_or_else(|| "Done".to_owned())
+}
+
 /// The number at `key`, else 0.
 pub fn num(v: &Value, key: &str) -> f64 {
     v.get(key).and_then(Value::as_f64).unwrap_or(0.)

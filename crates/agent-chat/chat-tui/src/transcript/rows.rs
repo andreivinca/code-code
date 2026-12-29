@@ -6,6 +6,7 @@ use agent_chat_model::active::now_ms;
 use agent_chat_model::artifacts::published;
 use agent_chat_model::items::{compact_count, human_duration, in_background, relative_to, summarize, tool_label};
 use agent_chat_model::names::{effort_label, harness_name, pretty_model};
+use agent_chat_model::reports::{completed_label, local_time_ms, time_written};
 use agent_chat_model::spawned::spawned_thread_id;
 use agent_chat_model::threads::row_title;
 use code_code_tui_kit::markdown::{self, Line, width_of};
@@ -170,7 +171,7 @@ impl Look<'_> {
         lines.extend(attachments.iter().map(|file| Row::of(theme::ACCENT, format!("▣ {}", text::fit(&file.name, columns.saturating_sub(2))))));
         self.shorten(&mut lines, &item.id.0);
         lines.insert(0, Row::default());
-        lines.push(Row::default());
+        lines.push(Row::of(theme::MUTED, time_written(item).unwrap_or_default()));
         let mut rows: Vec<Row> = lines
             .into_iter()
             .map(|mut row| {
@@ -435,9 +436,9 @@ impl Look<'_> {
     fn footer(&self, ix: usize) -> Vec<Row> {
         let turn = &self.model.turns[ix];
         let (says, color) = match turn.status {
-            TurnStatus::Failed => ("Failed", theme::ERROR),
-            TurnStatus::Interrupted => ("Stopped", theme::MUTED),
-            _ => ("Done", theme::MUTED),
+            TurnStatus::Failed => ("Failed".to_owned(), theme::ERROR),
+            TurnStatus::Interrupted => ("Stopped".to_owned(), theme::MUTED),
+            _ => (completed_label(turn), theme::MUTED),
         };
         let after = |facts: Vec<String>| facts.into_iter().map(|fact| format!(" · {fact}")).collect::<String>();
         let ran = Row::of(color, says).and(theme::FAINT, after(ran_with(turn)));
@@ -514,7 +515,8 @@ impl Look<'_> {
     }
 
     fn queued(&self, message: &QueuedMessage) -> Vec<Row> {
-        let says = Row::of(theme::MUTED, "◷ Next: ").and(STEP, first_line(&message.text)).fit(self.columns);
+        let written = local_time_ms(message.queued_at_ms).map_or_else(String::new, |time| format!("{time} · "));
+        let says = Row::of(theme::MUTED, format!("◷ {written}Next: ")).and(STEP, first_line(&message.text)).fit(self.columns);
         let buttons = Row::of(Style::new(), "")
             .button("Send now", theme::ACCENT, Action::SendQueued(message.id))
             .button("Edit", theme::MUTED, Action::EditQueued(message.id))

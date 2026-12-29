@@ -449,6 +449,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_message_shows_when_it_was_written_not_when_it_left_the_queue() {
+        let mut message = said("1", "go");
+        message.started_at_ms = Some(1_000_000_000_000);
+        message.updated_at_ms = 1_000_003_600_000;
+        let mut transcript = Transcript::default();
+        transcript.update(&conversation("running", vec![message]), 1, &[], Rect::new(0, 0, 40, 12));
+        let written = agent_chat_model::reports::local_time_ms(1_000_000_000_000).unwrap();
+        assert_eq!(drawn(&mut transcript).0[2], format!(" ┃ {written}"));
+    }
+
+    #[test]
     fn what_shows_stays_while_more_comes_and_older_turns_are_read() {
         let long = (0..30).map(|line| format!("line {line}")).collect::<Vec<_>>().join("\n\n");
         let mut model = conversation("completed", vec![said("5", "go"), wrote("6", &long)]);

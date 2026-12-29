@@ -963,9 +963,9 @@ impl ThreadActor {
         };
         let message = self.queue.remove(index);
         let sent = if self.turn.is_some() {
-            self.steer(message.text.clone(), message.attachments.clone())
+            self.steer_written_at(message.text.clone(), message.attachments.clone(), message.queued_at_ms)
         } else {
-            self.send_message(message.text.clone(), message.attachments.clone())
+            self.send_written_at(message.text.clone(), message.attachments.clone(), message.queued_at_ms)
         };
         if sent.is_err() {
             self.queue.insert(index, message);
@@ -983,7 +983,7 @@ impl ThreadActor {
             return;
         }
         let next = self.queue.remove(0);
-        match self.send_message(next.text.clone(), next.attachments.clone()) {
+        match self.send_written_at(next.text.clone(), next.attachments.clone(), next.queued_at_ms) {
             Ok(_) => {
                 if let Err(err) = self.save_queue() {
                     tracing::error!(thread = %self.thread.id, err = %err.message, "save queue");
@@ -1338,6 +1338,23 @@ impl ThreadActor {
         text: String,
         attachments: Vec<AttachmentRef>,
     ) -> CoreResult<Response> {
+        self.send_written_at(text, attachments, now_ms())
+    }
+
+    /// Whether the agent's last turn was still going at `at_ms`.
+    fn was_working_at(&self, at_ms: i64) -> CoreResult<bool> {
+        let turns = self.core.with_store(|s| s.turns(&self.thread.id))?;
+        Ok(turns.last().and_then(|turn| turn.ended_at_ms).is_some_and(|ended| at_ms < ended))
+    }
+
+    /// Start a turn with a message written at `written_at_ms`: before now, if it waited in the
+    /// queue. The agent is told when that was before its last turn ended.
+    fn send_written_at(
+        &mut self,
+        text: String,
+        attachments: Vec<AttachmentRef>,
+        written_at_ms: i64,
+    ) -> CoreResult<Response> {
         if self.turn.is_some() {
             return Err(ErrorBody::new(
                 ErrorCode::Conflict,
@@ -1385,6 +1402,7 @@ impl ThreadActor {
         }
 
         let now = now_ms();
+        let written_while_working = self.was_working_at(written_at_ms)?;
         let ordinal = self
             .core
             .with_store(|s| s.next_turn_ordinal(&self.thread.id))?;
@@ -1450,7 +1468,7 @@ impl ThreadActor {
             },
             updated_at_ms: now,
             parent_id: None,
-            started_at_ms: Some(now),
+            started_at_ms: Some(written_at_ms),
         };
         next_ord += 1;
         // A new worktree in place of one that was cleaned up: said in the
@@ -1512,6 +1530,11 @@ impl ThreadActor {
         }
         self.questions.clear();
         self.turn = Some(turn.clone());
+        let text = if written_while_working && !is_slash_command(&text) {
+            format!("{text}\n\n{}", written_while_working_note(written_at_ms, now))
+        } else {
+            text
+        };
 
         // Compact a conversation that sat idle first; the message follows
         // once that's done.
@@ -1549,8 +1572,19 @@ impl ThreadActor {
     /// the turn now, and the agent takes it in at its next step. With no
     /// turn running it's an ordinary message.
     fn steer(&mut self, text: String, attachments: Vec<AttachmentRef>) -> CoreResult<Response> {
+        self.steer_written_at(text, attachments, now_ms())
+    }
+
+    /// [`Self::steer`] with a message written at `written_at_ms`: before now, if it waited in
+    /// the queue.
+    fn steer_written_at(
+        &mut self,
+        text: String,
+        attachments: Vec<AttachmentRef>,
+        written_at_ms: i64,
+    ) -> CoreResult<Response> {
         let Some(turn) = self.turn.clone() else {
-            return self.send_message(text, attachments);
+            return self.send_written_at(text, attachments, written_at_ms);
         };
         let can_steer = self
             .core
@@ -1565,7 +1599,7 @@ impl ThreadActor {
                 "this agent can't take a message mid-turn; it will be sent when the turn ends",
             ));
         }
-        let item = self.new_item(
+        let mut item = self.new_item(
             Some(turn.id.clone()),
             ItemBody::UserMessage {
                 text: text.clone(),
@@ -1573,6 +1607,7 @@ impl ThreadActor {
             },
             ItemStatus::Completed,
         )?;
+        item.started_at_ms = Some(written_at_ms);
         let mut events = vec![Event::ItemUpserted { item }];
         events.extend(self.moot_questions());
         self.questions.clear();
@@ -4107,6 +4142,16 @@ fn is_slash_command(text: &str) -> bool {
     !rest.is_empty() && !rest.contains('/')
 }
 
+/// What the agent is told after a message written at `written_at_ms`, while its last turn was
+/// still going, and sent at `sent_at_ms`.
+fn written_while_working_note(written_at_ms: i64, sent_at_ms: i64) -> String {
+    format!(
+        "[Written at {}, while you were still working on your last turn, and delivered at {}: whoever wrote it had not seen how that turn ended.]",
+        crate::workbench::utc(written_at_ms),
+        crate::workbench::utc(sent_at_ms),
+    )
+}
+
 /// "2 h 5 min", "45 min", "3 days".
 fn idle_for(ms: i64) -> String {
     let mins = ms / 60_000;
@@ -4411,6 +4456,37 @@ mod closing_tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert_eq!((effort(&played, 0).as_deref(), effort(&played, 1).as_deref()), (Some("medium"), Some("high")));
+    }
+
+    #[tokio::test]
+    async fn a_message_queued_while_the_agent_worked_says_so_and_keeps_its_time() {
+        let mut played = Played::new().await;
+        let mut session = played.send("first").await;
+        played.ask(Request::Enqueue { thread_id: played.id.clone(), text: "second".into(), attachments: vec![] }).await;
+        played.ask(Request::Enqueue { thread_id: played.id.clone(), text: "/compact".into(), attachments: vec![] }).await;
+        let queue = played.core.with_store(|store| store.queue(&played.id)).unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        session.emit(completed());
+        let prompt = next_prompt(&mut session).await;
+        assert!(prompt.starts_with("second\n\n[Written at "), "{prompt}");
+        let items = played.core.with_store(|store| store.items(&played.id)).unwrap();
+        let second = items
+            .iter()
+            .find(|item| matches!(&item.body, ItemBody::UserMessage { text, .. } if text == "second"))
+            .expect("the conversation shows the message as it was written");
+        assert_eq!(second.started_at_ms, Some(queue[0].queued_at_ms));
+        assert!(second.updated_at_ms > queue[0].queued_at_ms);
+
+        session.emit(HarnessEvent::TurnStarted);
+        session.emit(completed());
+        assert_eq!(next_prompt(&mut session).await, "/compact");
+
+        session.emit(HarnessEvent::TurnStarted);
+        session.emit(completed());
+        played.until(|thread| thread.status == ThreadStatus::Idle).await;
+        played.ask(Request::SendMessage { thread_id: played.id.clone(), text: "third".into(), attachments: vec![] }).await;
+        assert_eq!(next_prompt(&mut session).await, "third");
     }
 
     /// The agent asks which color to use, and doesn't stop for the answer.

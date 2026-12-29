@@ -874,6 +874,13 @@ fn render_item_spaced(
                 );
                 pic_ix += 1;
             }
+            let written = agent_chat_model::reports::time_written(item)
+                .map(|time| div().text_xs().text_color(p.faint_foreground).child(time));
+            let (under_text, under_attachments) = if text.is_empty() {
+                (None, written)
+            } else {
+                (written, None)
+            };
             v_flex()
                 .items_end()
                 .gap_1p5()
@@ -990,10 +997,12 @@ fn render_item_spaced(
                                             "Copy message",
                                             p,
                                         )),
-                                ),
+                                )
+                                .children(under_text),
                             ),
                     )
                 })
+                .children(under_attachments)
                 .into_any_element()
         }
 
@@ -1801,6 +1810,13 @@ fn render_queued(
                             _ => "Queued",
                         }),
                 )
+                .children(agent_chat_model::reports::local_time_ms(q.queued_at_ms).map(|time| {
+                    div()
+                        .pr_1p5()
+                        .text_xs()
+                        .text_color(p.faint_foreground)
+                        .child(time)
+                }))
                 .when_some(prev_id, |d, prev_id| {
                     d.child(
                         action("queued-up", Some(IconName::ChevronUp), None)
@@ -3446,9 +3462,9 @@ fn render_turn_footer(
         return div().into_any_element();
     };
     let (icon, label, color) = match turn.status {
-        TurnStatus::Completed => (IconName::CircleCheck, "Done", p.faint_foreground),
-        TurnStatus::Interrupted => (IconName::CircleStop, "Stopped", p.faint_foreground),
-        TurnStatus::Failed => (IconName::CircleX, "Failed", p.danger),
+        TurnStatus::Completed => (IconName::CircleCheck, agent_chat_model::reports::completed_label(turn), p.faint_foreground),
+        TurnStatus::Interrupted => (IconName::CircleStop, "Stopped".to_owned(), p.faint_foreground),
+        TurnStatus::Failed => (IconName::CircleX, "Failed".to_owned(), p.danger),
         TurnStatus::Running => return div().into_any_element(),
     };
     let mut parts = Vec::new();

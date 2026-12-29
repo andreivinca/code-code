@@ -1038,6 +1038,7 @@ pub struct Item {
     #[serde(default)]
     pub parent_id: Option<ItemId>,
     /// When the item began (older items don't have it).
+    /// A user's message: when it was written, before `updated_at_ms` if it waited in the queue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at_ms: Option<i64>,
 }

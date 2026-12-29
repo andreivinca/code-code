@@ -467,7 +467,7 @@ fn count(n: u64) -> String {
 }
 
 /// `2026-11-11T06:17:37Z`
-fn utc(ms: i64) -> String {
+pub(crate) fn utc(ms: i64) -> String {
     let (days, secs) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000) / 1000);
     // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
     let z = days + 719_468;

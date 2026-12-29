@@ -196,7 +196,9 @@ Open a nested folder separately to use its own Makefile.
   leaves it running. A thread the agent started in code-code shows as a card with its status;
   clicking it opens that thread, in its own project's chat. The agent goes on by itself when that
   thread is done, after a message that starts with `[code-code, not the user]`; stopping an agent
-  while it works stops the threads it started too. A queued message's pencil puts it back in the composer to edit. Drag
+  while it works stops the threads it started too. A queued message's pencil puts it back in the composer to edit.
+  Each message shows when you wrote it, and each reply when it was done. One that waited in the queue keeps that time, and tells the
+  agent it was written while it still worked, before you saw how its turn ended. Drag
   its right edge to resize.
 - **Images in chat** appear as thumbnails below the tools that read them, even when
   you collapse the step or turn. Click one to open the gallery. Use the arrow keys
