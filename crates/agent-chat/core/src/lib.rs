@@ -19,6 +19,7 @@ mod asides;
 mod checkout_gates;
 mod checkpoints;
 mod cleanup;
+mod closing;
 pub mod copilot;
 // Copied whole: some of it serves forks, which the chat doesn't offer yet.
 #[allow(dead_code)]
@@ -41,7 +42,7 @@ use loft_harness::Harness;
 use loft_protocol::{
     Delta, ErrorBody, ErrorCode, Event, EventEnvelope, HarnessId, Item, ItemId, ItemStatus,
     PermissionMode, Project, ProjectId, Request, RequestStatus, Response, Snapshot, Thread,
-    ThreadId, ThreadStatus, Topic, TurnStatus, WorkIn,
+    ThreadActivity, ThreadId, ThreadStatus, Topic, TurnStatus, WorkIn,
 };
 use loft_store::{Store, now_ms};
 use std::collections::HashMap;
@@ -202,6 +203,8 @@ pub struct Core {
     queued_ids: std::sync::atomic::AtomicU64,
     /// Held while a project's thread is made, so a request sent twice makes one thread.
     creating: tokio::sync::Mutex<()>,
+    /// Held while a thread closes with those under it (`closing.rs`).
+    closing: tokio::sync::Mutex<()>,
     /// Held while a folder is looked up and added, so clients adding it at once get one project.
     adding: Mutex<()>,
     opts: CoreOptions,
@@ -298,6 +301,7 @@ impl Core {
             // From the clock, so ids from before a restart aren't given again.
             queued_ids: std::sync::atomic::AtomicU64::new(now_ms().max(0) as u64),
             creating: tokio::sync::Mutex::new(()),
+            closing: tokio::sync::Mutex::new(()),
             adding: Mutex::new(()),
             opts,
         })
@@ -1384,10 +1388,13 @@ impl Core {
             } => Ok(Response::Text {
                 text: self.read_thread_text(&thread_id, detail)?,
             }),
-            Request::SetThreadActive { thread_id, activity, stop } => {
-                self.thread_call(&thread_id, |reply| ThreadCmd::SetActive { activity, stop, reply })
-                    .await
-            }
+            Request::SetThreadActive { thread_id, activity, stop } => match activity {
+                ThreadActivity::Close => self.close_thread(&thread_id, stop).await,
+                ThreadActivity::Open | ThreadActivity::Import => {
+                    let import = activity == ThreadActivity::Import;
+                    self.thread_call(&thread_id, |reply| ThreadCmd::Open { import, reply }).await
+                }
+            },
             Request::SetThreadParent { thread_id, parent } => {
                 let known = self.with_store(|s| s.thread(&parent))?.is_some();
                 if !known || parent == thread_id {
@@ -1561,6 +1568,7 @@ impl Core {
             ide_binding: None,
             checkout_origin: None,
             active_at_ms: None,
+            closed_with: Vec::new(),
             workspace_revision: 0,
             private_created: false,
             seen_branch: None,

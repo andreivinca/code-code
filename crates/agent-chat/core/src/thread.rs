@@ -4,6 +4,7 @@
 //! streaming deltas into periodic item snapshots.
 
 use code_code_checkout::Lease as TurnPass;
+use crate::closing::{Closed, Closing};
 use crate::{Core, CoreResult, internal, worktrees};
 use loft_harness::{
     HandoffContext, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, TurnInput,
@@ -136,12 +137,13 @@ pub(crate) enum ThreadCmd {
         effort: Option<String>,
         reply: Reply,
     },
-    SetActive {
-        activity: loft_protocol::ThreadActivity,
-        /// With a close: stop what still runs of the thread too.
-        stop: bool,
+    /// Make the thread active; with `import`, only when nobody decided yet.
+    Open {
+        import: bool,
         reply: Reply,
     },
+    /// Close the thread along with others (`crate::closing`).
+    Close(Closing),
     Rename {
         title: String,
         reply: Reply,
@@ -424,6 +426,7 @@ impl ThreadActor {
                         let _ = done.send(());
                         return;
                     }
+                    Some(ThreadCmd::Close(closing)) => self.close(closing).await,
                     Some(ThreadCmd::ReconnectAgent { reply }) => {
                         let result = if self.is_at_work() {
                             Err(ErrorBody::new(ErrorCode::Conflict,
@@ -636,34 +639,20 @@ impl ThreadActor {
                 };
                 let _ = reply.send(res);
             }
-            ThreadCmd::SetActive { activity, stop, reply } => {
-                use loft_protocol::ThreadActivity::*;
-                if activity == Import && self.thread.active_at_ms.is_some() {
+            ThreadCmd::Open { import, reply } => {
+                if import && self.thread.active_at_ms.is_some() {
                     let _ = reply.send(Ok(Response::Ok));
                     return;
                 }
                 let mut thread = self.thread.clone();
-                thread.active_at_ms = Some(match activity {
-                    Open | Import => now_ms(),
-                    Close => 0,
-                });
-                let resumes = thread.limit.as_mut().filter(|limit| activity == Close && limit.resume);
-                let kept_from_resuming = resumes.map(|limit| limit.resume = false).is_some();
+                thread.active_at_ms = Some(now_ms());
                 let result = self.core.commit(vec![Event::ThreadUpdated {
                     thread: thread.clone(),
                 }]).map(|_| {
                     self.thread = thread;
+                    self.ending = false;
                     Response::Ok
                 });
-                if result.is_ok() {
-                    if kept_from_resuming {
-                        self.core.limit_changed(&self.thread.id, self.thread.limit);
-                    }
-                    match activity {
-                        Open | Import => self.ending = false,
-                        Close => self.end_agent(stop),
-                    }
-                }
                 let _ = reply.send(result);
             }
             ThreadCmd::SetParent { parent, reply } => {
@@ -921,6 +910,7 @@ impl ThreadActor {
                 let _ = reply.send(res);
             }
             ThreadCmd::Delete { .. }
+            | ThreadCmd::Close(_)
             | ThreadCmd::Shutdown { .. }
             | ThreadCmd::ReconnectAgent { .. }
             | ThreadCmd::PrepareWorkspace { .. }
@@ -2333,6 +2323,21 @@ impl ThreadActor {
             || !self.requests.is_empty()
             || self.handovers > 0
             || self.items.values().any(|id| self.core.live().contains_key(id))
+    }
+
+    /// Hold still while the thread is kept closed along with others, then end its agent.
+    async fn close(&mut self, closing: Closing) {
+        let _ = closing.record.send(self.thread.clone());
+        let Ok(Closed { thread, done }) = closing.closed.await else {
+            return;
+        };
+        let limit_changed = self.thread.limit != thread.limit;
+        self.thread = thread;
+        if limit_changed {
+            self.core.limit_changed(&self.thread.id, self.thread.limit);
+        }
+        self.end_agent(closing.stop);
+        let _ = done.send(());
     }
 
     /// The thread was closed: its agent ends, with all it started. What still runs is

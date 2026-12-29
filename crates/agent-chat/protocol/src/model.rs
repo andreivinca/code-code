@@ -117,6 +117,10 @@ pub struct Thread {
     /// no shared state until a client first opens, closes or writes in them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_at_ms: Option<i64>,
+    /// The other threads the host closed in the same change when it last closed this one:
+    /// those above and under it. Each has an event of its own, which may come later.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed_with: Vec<ThreadId>,
     pub project_id: ProjectId,
     pub title: String,
     pub harness: HarnessId,
@@ -459,6 +463,7 @@ impl Thread {
         let Thread {
             id,
             active_at_ms,
+            closed_with,
             project_id,
             title,
             harness,
@@ -494,6 +499,7 @@ impl Thread {
         Thread {
             id: id.clone(),
             active_at_ms: *active_at_ms,
+            closed_with: closed_with.clone(),
             project_id: project_id.clone(),
             title: title.clone(),
             harness: harness.clone(),

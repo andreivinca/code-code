@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use agent_chat_connect::{Stream, thread_workspace};
 use agent_chat_model::active::now_ms;
-use agent_chat_model::closing::{close_at_host, close_each, open_started_by, running_of_child, still_running};
+use agent_chat_model::closing::{ask_to_close, close_at_host, open_started_by, running_of_child, still_running};
 use code_code_core::Ide;
 use code_code_core::ide::ProjectRef;
 use code_code_core::machine_name::HERE;
@@ -53,8 +53,8 @@ pub async fn close_here(ide: &Model<Ide>, project: Option<usize>, thread: Thread
     })
     .await?;
     let mut closing: Vec<_> = started.into_iter().map(|thread| (owner_of(&thread), thread)).collect();
+    let asked_id = asked.id.clone();
     closing.push((owner, asked));
-    let threads: Vec<ThreadId> = closing.iter().map(|(_, thread)| thread.id.clone()).collect();
     let ending = workspaces_ending(ide, &client, &closing).await?;
     if !stop {
         let running = running_of(ide, &closing, &ending).await;
@@ -62,9 +62,7 @@ pub async fn close_here(ide: &Model<Ide>, project: Option<usize>, thread: Thread
             return Ok(running);
         }
     }
-    // Together, before the workspaces: an agent told that one it started stopped would
-    // start working again were it still open.
-    runtime::run(async move { close_each(&client, threads, stop).await }).await?;
+    runtime::run(async move { ask_to_close(&client, asked_id, stop).await }).await?;
     for (owner, thread) in &ending {
         ide.update(|ide| ide.close_thread_workspace(owner, &thread.0));
     }

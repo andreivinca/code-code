@@ -347,7 +347,6 @@ fn a_stopped_agent_is_left_alone_and_so_is_a_closed_one() {
         fixture.rests_after(&closed, 1).await;
         let child = fixture.start(HANG, Some(&closed)).await;
         fixture.request(Request::SetThreadActive { thread_id: ThreadId(closed.clone()), activity: ThreadActivity::Close, stop: true }).await;
-        fixture.request(Request::Interrupt { thread_id: ThreadId(child.clone()) }).await;
         fixture.rests_after(&child, 1).await;
         runtime::sleep(A_WHILE).await;
         assert_eq!((fixture.follows(), fixture.read(&closed).await["turns"].as_u64()), (0, Some(1)));

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use agent_chat_connect::Where;
 use agent_chat_model::active::{ActiveThread, ShownBefore, dots_of, history_of};
-use agent_chat_model::closing::{Closed, Closes};
+use agent_chat_model::closing::{Closed, Closes, close_together};
 use agent_chat_model::limits::PlanLimits;
 use agent_chat_model::scope::{ChatScope, CreationState, NewThreadRequest, PendingCreation};
 use agent_chat_model::threads::started_by;
@@ -499,7 +499,7 @@ impl Store {
         });
     }
 
-    fn on_workspace_event(&mut self, event: &EventEnvelope) {
+    pub(super) fn on_workspace_event(&mut self, event: &EventEnvelope) {
         let before = match &event.event {
             Event::ThreadUpdated { thread } | Event::ThreadCreated { thread } => self.workspace.thread(&thread.id).map(Before::of),
             _ => None,
@@ -530,20 +530,39 @@ impl Store {
         let was_active = self.is_active(&thread.id);
         let status = before.as_ref().map(|before| before.status);
         let activity = before.as_ref().and_then(|before| before.active_at_ms) != thread.active_at_ms;
-        let closed = thread.active_at_ms == Some(0) && self.closes.told(&thread.id) != Closed::Reopened;
-        if closed && activity && self.selected.as_ref() == Some(&thread.id) {
-            self.follow_close();
-        }
+        let shown_closed = self.take_closes(thread, activity);
         if thread.active_at_ms != Some(0) {
             self.follow_status(thread, status);
         }
         if activity || (thread.active_at_ms.is_none() && status != Some(thread.status)) {
             self.follow_host_threads();
         }
+        // Only now does the list of active threads lack all that closed.
+        if shown_closed {
+            self.follow_close();
+        }
         // Another client opened it again, or its agent works: its workspace can show.
         if !was_active && self.is_active(&thread.id) && self.requested_thread() == Some(&thread.id) {
             self.refresh_selection();
         }
+    }
+
+    /// When `thread` is closed, which it `just` became or was, take those that closed with
+    /// it as closed too; whether the thread shown is one of them, and was not opened again.
+    fn take_closes(&mut self, thread: &Thread, just: bool) -> bool {
+        if thread.active_at_ms != Some(0) {
+            return false;
+        }
+        let told = self.closes.told(&thread.id);
+        if !just {
+            return false;
+        }
+        let mut shown_closed = self.selected.as_ref() == Some(&thread.id) && told != Closed::Reopened;
+        for id in close_together(&mut self.workspace.threads, thread) {
+            let told = self.closes.told(&id);
+            shown_closed |= self.selected.as_ref() == Some(&id) && told != Closed::Reopened;
+        }
+        shown_closed
     }
 
     /// The host's threads came: those it no longer has go, and the open ones are followed.

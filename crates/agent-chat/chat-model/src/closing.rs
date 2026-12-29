@@ -63,12 +63,21 @@ fn started_first(spawned: &Value) -> Vec<ThreadId> {
         .collect()
 }
 
-/// Close `threads` at their host, which `client` is connected to, one after the other.
-pub async fn close_each(client: &Client, threads: Vec<ThreadId>, stop: bool) -> anyhow::Result<()> {
-    for thread_id in threads {
-        client.request(Request::SetThreadActive { thread_id, activity: ThreadActivity::Close, stop }).await?;
-    }
+/// Have the host `client` is connected to close `thread` with every open one under it.
+pub async fn ask_to_close(client: &Client, thread: ThreadId, stop: bool) -> anyhow::Result<()> {
+    client.request(Request::SetThreadActive { thread_id: thread, activity: ThreadActivity::Close, stop }).await?;
     Ok(())
+}
+
+/// Take the threads the host closed in one change with `closed`, which it just told, as
+/// closed in `threads` at once, before their own events come. Returns those that were open.
+pub fn close_together(threads: &mut [Thread], closed: &Thread) -> Vec<ThreadId> {
+    let open = threads.iter_mut().filter(|thread| thread.active_at_ms != Some(0) && closed.closed_with.contains(&thread.id));
+    open.map(|thread| {
+        thread.active_at_ms = Some(0);
+        thread.id.clone()
+    })
+    .collect()
 }
 
 /// Close `thread` at its host, which `client` is connected to, ending its agent, with the
@@ -83,8 +92,7 @@ pub async fn close_at_host(client: &Client, thread: ThreadId, stop: bool) -> any
             return Ok(running);
         }
     }
-    let threads = started.into_iter().map(|started| started.id).chain([thread]).collect();
-    close_each(client, threads, stop).await?;
+    ask_to_close(client, thread, stop).await?;
     Ok(Vec::new())
 }
 

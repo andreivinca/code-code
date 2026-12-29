@@ -160,6 +160,39 @@ fn a_thread_closes_with_its_side_thread_without_asking_when_nothing_runs(cx: &mu
     assert!(!fixture.shows("still-running", cx), "closing idle threads asked something");
 }
 
+/// With another active thread, `is_aside_shown` or the thread it is about, closing the latter
+/// shows the other one and opens neither again.
+fn close_with_aside_beside_another(is_aside_shown: bool, cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let other = fixture.new_thread(cx);
+    fixture.until_both_show(&other, &fixture.app, cx);
+    fixture.send(&other, cx);
+    let (about, aside) = fixture.thread_with_aside(cx);
+    if !is_aside_shown {
+        fixture.show_active_threads(cx);
+        fixture.click(format!("active-{about}"), cx);
+        fixture.until_both_show(&about, &fixture.app, cx);
+    }
+    fixture.press_close(&about, cx);
+    fixture.until_both_show(&other, &fixture.app, cx);
+    fixture.until("both close", cx, |this, _| [&about, &aside].iter().all(|id| this.thread(id).active_at_ms == Some(0)));
+    // An opening of either would reach the host by then.
+    std::thread::sleep(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!([&about, &aside].iter().all(|id| fixture.thread(id).active_at_ms == Some(0)), "a closed thread opened again");
+    assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(other));
+}
+
+#[gpui_kit::test]
+fn closing_a_thread_whose_side_thread_shows_opens_neither_again(cx: &mut TestAppContext) {
+    close_with_aside_beside_another(true, cx);
+}
+
+#[gpui_kit::test]
+fn closing_a_thread_that_shows_does_not_open_its_side_thread(cx: &mut TestAppContext) {
+    close_with_aside_beside_another(false, cx);
+}
+
 #[gpui_kit::test]
 fn closing_the_idle_threads_leaves_open_the_one_the_shown_side_thread_is_under(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);

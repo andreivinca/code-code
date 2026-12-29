@@ -536,12 +536,14 @@ pub enum Request {
         turn_id: TurnId,
     },
     /// Change membership in the active list without changing the conversation.
-    /// Closing a thread ends its agent, with all it started: at once when nothing of
-    /// it runs, else once that is done.
+    /// Closing a thread closes every open one under it in the same change: those its agent
+    /// started and the one for the user's side questions, with those under them. It ends
+    /// their agents, with all they started: at once when nothing of one runs, else once
+    /// that is done.
     SetThreadActive {
         thread_id: ThreadId,
         activity: ThreadActivity,
-        /// With `Close`: the person agreed to stop what still runs of the thread.
+        /// With `Close`: the person agreed to stop what still runs of the threads.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stop: bool,
     },

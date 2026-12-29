@@ -1,7 +1,7 @@
 //! Keep the selected workspace, active threads and live subagents in sync with the host.
 use std::collections::HashSet;
 
-use agent_chat_model::closing::Closed;
+use agent_chat_model::closing::{Closed, close_together};
 use gpui_kit::Context;
 use loft_protocol::{Event, EventEnvelope, ForkKind, Thread, ThreadId, ThreadStatus, Topic};
 
@@ -68,19 +68,18 @@ impl AppStore {
 
     fn on_thread_updated(&mut self, thread: &Thread, changes: ThreadChanges, cx: &mut Context<Self>) {
         let was_active = self.is_active(&thread.id);
-        let closed = (thread.active_at_ms == Some(0)).then(|| self.closes.told(&thread.id));
-        if changes.activity && self.selected.as_ref() == Some(&thread.id) {
-            match closed {
-                Some(Closed::ShowsNext) => self.follow_close(true, cx),
-                Some(Closed::Plain) => self.follow_close(false, cx),
-                Some(Closed::Reopened) | None => {}
-            }
-        }
+        let shown_closed = self.take_closes(thread, changes.activity);
         if thread.active_at_ms != Some(0) {
             self.follow_status(thread, changes.previous);
         }
         if changes.activity || (thread.active_at_ms.is_none() && changes.previous != Some(thread.status)) {
             self.follow_host_threads(cx);
+        }
+        // Only now does the list of active threads lack all that closed.
+        match shown_closed {
+            Some(Closed::ShowsNext) => self.follow_close(true, cx),
+            Some(Closed::Plain) => self.follow_close(false, cx),
+            Some(Closed::Reopened) | None => {}
         }
         // Another client opened it again, or its agent works: its workspace can show.
         if !was_active && self.is_active(&thread.id) && self.requested_thread() == Some(&thread.id) {
@@ -95,6 +94,26 @@ impl AppStore {
         if changes.commands {
             cx.emit(StoreEvent::CommandsUpdated);
         }
+    }
+
+    /// When `thread` is closed, which it `just` became or was, take those that closed with
+    /// it as closed too; how to follow that, when the thread shown is one of them.
+    fn take_closes(&mut self, thread: &Thread, just: bool) -> Option<Closed> {
+        if thread.active_at_ms != Some(0) {
+            return None;
+        }
+        let told = self.closes.told(&thread.id);
+        if !just {
+            return None;
+        }
+        let mut shown_closed = (self.selected.as_ref() == Some(&thread.id)).then_some(told);
+        for id in close_together(&mut self.workspace.threads, thread) {
+            let told = self.closes.told(&id);
+            if self.selected.as_ref() == Some(&id) {
+                shown_closed = Some(told);
+            }
+        }
+        shown_closed
     }
 
     /// The daemon's thread list is in: let go of threads it no longer has

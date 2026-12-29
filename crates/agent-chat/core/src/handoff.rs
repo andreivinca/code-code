@@ -624,6 +624,7 @@ mod tests {
             ide_binding: None,
             checkout_origin: None,
             active_at_ms: None,
+            closed_with: Vec::new(),
             workspace_revision: 0,
             private_created: false,
             seen_branch: None,

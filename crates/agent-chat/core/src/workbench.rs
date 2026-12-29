@@ -353,7 +353,7 @@ fn standing(thread: &loft_protocol::Thread) -> &'static str {
 fn spawned_of(threads: &[loft_protocol::Thread], id: &ThreadId) -> serde_json::Value {
     threads
         .iter()
-        .filter(|thread| spawned_by(thread).or(thread.aside_of()) == Some(id))
+        .filter(|thread| started_from(thread) == Some(id))
         .map(|thread| {
             serde_json::json!({
                 "thread_id": thread.id,
@@ -365,6 +365,12 @@ fn spawned_of(threads: &[loft_protocol::Thread], id: &ThreadId) -> serde_json::V
             })
         })
         .collect()
+}
+
+/// The thread `thread` is under: the one whose agent started it, or whose side questions
+/// it is for.
+pub(crate) fn started_from(thread: &loft_protocol::Thread) -> Option<&ThreadId> {
+    spawned_by(thread).or(thread.aside_of())
 }
 
 /// The thread whose agent started `thread`, if one did.

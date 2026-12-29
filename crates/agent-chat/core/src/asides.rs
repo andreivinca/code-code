@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use loft_protocol::{
     ErrorBody, ErrorCode, Event, ForkKind, HandoffStrategy, Item, ItemBody, ItemId, ItemStatus,
-    Response, Thread, ThreadActivity, ThreadId, ThreadParent, ThreadStatus, Turn,
+    Response, Thread, ThreadId, ThreadParent, ThreadStatus, Turn,
 };
 use loft_store::now_ms;
 
@@ -31,9 +31,8 @@ impl Core {
             return self.make_aside(&about);
         };
         if aside.shared_activity(now_ms()) != Some(true) {
-            self.thread_call(&aside.id, |reply| ThreadCmd::SetActive {
-                activity: ThreadActivity::Open,
-                stop: false,
+            self.thread_call(&aside.id, |reply| ThreadCmd::Open {
+                import: false,
                 reply,
             })
             .await?;
@@ -63,6 +62,7 @@ impl Core {
             created_at_ms: now,
             updated_at_ms: now,
             active_at_ms: Some(now),
+            closed_with: Vec::new(),
             started_at_ms: None,
             parent: Some(ThreadParent {
                 thread_id: about.id.clone(),
@@ -156,7 +156,7 @@ mod tests {
         Capabilities, Harness, HarnessEvent, SessionCommand, SessionConfig, SessionEnds,
         SessionHandle,
     };
-    use loft_protocol::{HarnessId, Request, TurnStatus};
+    use loft_protocol::{HarnessId, Request, ThreadActivity, TurnStatus};
     use tokio::sync::mpsc;
 
     use super::*;
@@ -318,6 +318,51 @@ mod tests {
         assert_eq!((&value[0]["thread_id"], &value[0]["aside"]), (&aside.id.as_str().into(), &true.into()));
         let under_it = &value[0]["spawned"][0];
         assert_eq!((&under_it["thread_id"], &under_it["aside"]), (&started.id.as_str().into(), &false.into()));
+    }
+
+    #[tokio::test]
+    async fn closing_a_thread_closes_all_under_it_in_one_change() {
+        let mut host = Host::new(true);
+        let about = host.thread().await;
+        let (_, _, mut working) = host.say(&about, "Fix the build").await;
+        let aside = host.aside(&about).await;
+        let (_, _, mut asked) = host.say(&aside, "Why a mutex?").await;
+        let started = host.thread().await;
+        let under = Request::SetThreadParent {
+            thread_id: started.id.clone(),
+            parent: aside.id.clone(),
+        };
+        host.ask(under).await.unwrap();
+        let (_, _, _started) = host.say(&started, "Look").await;
+        let other = host.thread().await;
+        let (_, _, _other) = host.say(&other, "Go on").await;
+
+        let mut bus = host.core.subscribe();
+        let close = Request::SetThreadActive {
+            thread_id: about.id.clone(),
+            activity: ThreadActivity::Close,
+            stop: true,
+        };
+        host.ask(close).await.unwrap();
+        let mut closed = Vec::new();
+        while closed.len() < 3 {
+            let crate::BusMsg::Event(change) = bus.recv().await.unwrap() else {
+                continue;
+            };
+            let Event::ThreadUpdated { thread } = &change.event else {
+                panic!("something else changed before all closed: {change:?}");
+            };
+            assert_eq!((thread.active_at_ms, thread.closed_with.len()), (Some(0), 2));
+            closed.push(thread.id.clone());
+        }
+        assert_eq!(closed, [about.id.clone(), aside.id.clone(), started.id.clone()]);
+        for ends in [&mut working, &mut asked] {
+            assert!(matches!(ends.commands.recv().await, Some(SessionCommand::Interrupt | SessionCommand::Query { .. })));
+        }
+        for thread in [&about, &aside, &started] {
+            assert_eq!(host.kept(thread).status, ThreadStatus::Idle);
+        }
+        assert_eq!(host.kept(&other).shared_activity(now_ms()), Some(true));
     }
 
     #[tokio::test]

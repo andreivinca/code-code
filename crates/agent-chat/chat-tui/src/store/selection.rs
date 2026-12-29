@@ -545,6 +545,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn threads_closed_in_one_change_are_all_closed_at_the_first_event() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let open = |thread: &mut Thread| {
+            thread.started_at_ms = Some(1);
+            thread.active_at_ms = Some(now_ms());
+        };
+        let mut store = chat_of(&runtime, vec![thread("parent", open), thread("aside", open), thread("other", open)]);
+        let id = |id: &str| ThreadId(id.into());
+        store.selected = Some(id("aside"));
+        store.knows_threads = true;
+        store.follow_host_threads();
+        let mut parent = thread("parent", open);
+        parent.active_at_ms = Some(0);
+        parent.closed_with = vec![id("aside")];
+        let event = loft_protocol::Event::ThreadUpdated { thread: parent };
+        store.on_workspace_event(&loft_protocol::EventEnvelope { seq: 1, at_ms: 1, event });
+
+        assert_eq!(store.selected(), None);
+        assert_eq!(store.used_last(&id("aside")), Some(id("other")));
+        assert_eq!(store.active_threads().len(), 1);
+        let asked = store.take_events();
+        assert!(matches!(asked.as_slice(), [.., StoreEvent::ActiveThreadClosed(closed)] if *closed == id("aside")), "{asked:?}");
+    }
+
+    #[test]
     fn the_program_showing_the_chat_closes_its_threads() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let open = |thread: &mut Thread| {

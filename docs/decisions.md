@@ -826,7 +826,9 @@ Short records of choices that are not obvious from the code. Newest last.
   nothing and leaves such threads open, and those with one under them that is shown or at work.
   The open threads under it, those its agent started and the one for side questions (D-45), close
   with it, and so do those under them; the user is asked only when one of them still runs
-  something. Reopening it opens none of them.
+  something. The host closes them all in one change for one request, and each closed thread says
+  which closed with it (`closed_with`), so a UI takes them all as closed at the first it hears of.
+  Reopening it opens none of them.
 - **Alternatives:** the host alone cannot end what the core runs, nor the core the agent without
   the host. Asking in each UI from what it knows would have missed what runs in a workspace that
   UI does not show.
