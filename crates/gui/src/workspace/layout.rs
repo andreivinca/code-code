@@ -54,8 +54,8 @@ impl Column {
 pub(super) enum ColumnWidth {
     /// As wide as its panels, or as the panel was left.
     Panels(Pixels),
-    /// All the width the rest leaves: the column while the editor area is hidden, and
-    /// its last panel then.
+    /// All the width the rest leaves: the column while the editor area is hidden
+    /// ([`WorkspaceView::column_width`]), and its last panel then.
     Fill,
 }
 
@@ -82,10 +82,13 @@ impl WorkspaceView {
     }
 
     /// How wide the left column is: as its panels, or all the width the right panel
-    /// leaves while the editor area is hidden; `None` while every panel of it is hidden.
+    /// leaves while the editor area is hidden, unless the column ends in the Projects
+    /// panel, a list that leaves that width to the right panel; `None` while every panel
+    /// of it is hidden.
     pub(super) fn column_width(&self, column: &Column) -> Option<ColumnWidth> {
         let total = column.width()?;
-        Some(if self.editor_area_visible() {
+        let ends_in_projects = matches!(column.0.last(), Some((ColumnPanel::Projects, _)));
+        Some(if self.editor_area_visible() || (ends_in_projects && self.right_panel_visible()) {
             ColumnWidth::Panels(total)
         } else {
             ColumnWidth::Fill

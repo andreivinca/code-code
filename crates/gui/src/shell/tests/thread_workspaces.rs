@@ -97,7 +97,7 @@ fn another_project_picked_while_a_threads_workspace_opens_stays(cx: &mut TestApp
     .unwrap();
     fixture.until("notes shows", cx, |this, cx| this.shown_dir().as_deref() == Some(this.notes.as_path()) && this.notice(cx).is_none());
     std::thread::sleep(Duration::from_millis(200));
-    fixture.until("notes still shows", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
+    fixture.until("notes still shows", cx, |this, cx| this.shows_files_only(&this.notes, cx));
 }
 
 #[gpui_kit::test]
@@ -128,7 +128,7 @@ fn first_visit_finds_closed_history_without_a_saved_selection(cx: &mut TestAppCo
         }).await.unwrap();
         id
     });
-    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.show_chat_of(&fixture.notes, cx);
     fixture.until("the existing thread reopens", cx, |this, cx| {
         this.chat_thread(&this.notes, cx).as_ref() == Some(&id)
             && this.thread(&id).active_at_ms.is_some_and(|at| at > 0)

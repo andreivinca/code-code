@@ -90,7 +90,7 @@ fn leaving_a_pending_thread_project_change_keeps_the_source_draft(cx: &mut TestA
     fixture.until_both_show(&id, &fixture.app, cx);
     fixture.click(format!("thread-composer-{id}"), cx);
     cx.update_window(fixture.window, |_, window, cx| window.input("keep", cx)).unwrap();
-    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.show_chat_of(&fixture.notes, cx);
     fixture.until("notes is open", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
     let (source, target, store) = cx.update(|cx| {
         let chats = &fixture.shell.read(cx).chat.read(cx).chats;
@@ -102,7 +102,7 @@ fn leaving_a_pending_thread_project_change_keeps_the_source_draft(cx: &mut TestA
         store.update(cx, |store, cx| store.set_creation(CreationState::Loading, cx));
         target.update(cx, |view, cx| view.start_new_from(source, id.clone(), cx));
     });
-    fixture.click(fixture.project_row(&fixture.app), cx);
+    fixture.show_chat_of(&fixture.app, cx);
     fixture.until_both_show(&id, &fixture.app, cx);
     cx.update(|cx| store.update(cx, |store, cx| store.set_creation(ready, cx)));
     fixture.until("the background creation finishes", cx, |this, cx| this.chat_thread(&this.notes, cx).is_some());

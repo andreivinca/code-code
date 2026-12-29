@@ -607,8 +607,9 @@ impl App {
         });
     }
 
+    /// Show the files of the project at `ix` in place of any chat ([`Ide::show_files`]).
     fn show_project(&mut self, ix: usize) {
-        let shown = self.ide.update(|ide| ide.resume_project(ix));
+        let shown = self.ide.update(|ide| ide.show_files(ix));
         if let Err(error) = shown {
             self.toasts.show("Could not open the project", format!("{error:#}"));
         }
@@ -980,20 +981,22 @@ impl App {
         }
     }
 
-    /// Hide the Chat panel, or show the chat of the project shown.
+    /// Hide the Chat panel, or show the chat of the project shown ([`Ide::resume_chat`]).
     fn toggle_chat(&mut self) {
         let (shown, active) = {
             let ide = self.ide.read();
             (ide.chat_shown().is_some(), ide.active())
         };
-        let ix = active.filter(|_| !shown);
-        if ix.is_none() && !shown {
-            return self.toasts.show("No chat to show", "Open a project first: its chat's agents work in its folder.");
-        }
-        self.show_chat(ix);
-        match ix {
-            Some(_) => self.focus_panel(Panel::Chat),
-            None => self.leave_hidden_panel(),
+        match (shown, active) {
+            (true, _) => {
+                self.show_chat(None);
+                self.leave_hidden_panel();
+            }
+            (false, Some(active)) => {
+                self.resume_chat(active);
+                self.focus_panel(Panel::Chat);
+            }
+            (false, None) => self.toasts.show("No chat to show", "Open a project first: its chat's agents work in its folder."),
         }
     }
 

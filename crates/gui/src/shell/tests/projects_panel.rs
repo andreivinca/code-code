@@ -4,23 +4,59 @@ use super::*;
 use gpui_kit::test::TestEventExt as _;
 
 #[gpui_kit::test]
-fn project_rows_resume_the_last_thread_and_its_worktree(cx: &mut TestAppContext) {
+fn a_projects_chat_shown_again_resumes_the_last_thread_and_its_worktree(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, second) = fixture.two_threads(cx);
     fixture.show_active_threads(cx);
     fixture.click(format!("active-{first}"), cx);
     fixture.until_both_show(&first, &worktree, cx);
-    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.show_chat_of(&fixture.notes, cx);
     fixture.until("first visit starts a notes thread", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
     fixture.show_active_threads(cx);
     fixture.click(format!("close-active-{first}"), cx);
     fixture.until("the background worktree thread closed", cx, |this, cx| this.chat_thread(&this.app, cx).is_none());
-    fixture.click(fixture.project_row(&fixture.app), cx);
+    fixture.show_chat_of(&fixture.app, cx);
     fixture.reopen_shown(&first, cx);
     fixture.until_both_show(&first, &worktree, cx);
     let ix = fixture.ide.read().projects().iter().position(|project| project.path() == fixture.app).unwrap();
     fixture.click(format!("thread-row-{ix}-{second}"), cx);
     fixture.until_both_show(&second, &fixture.app, cx);
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_project_shows_its_files_in_place_of_the_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, _) = fixture.two_threads(cx);
+    let ix = fixture.ide.read().active().unwrap();
+    for (editor, right) in [(false, true), (true, true), (true, false), (false, false)] {
+        fixture.click(format!("thread-row-{ix}-{first}"), cx);
+        fixture.until_both_show(&first, &worktree, cx);
+        fixture.ide.update(|ide| {
+            ide.change_window(|window| window.set_editor_area_visible(editor));
+            ide.change_window(|window| window.set_right_panel_visible(right));
+        });
+        let width = |cx: &mut TestAppContext| {
+            assert!(fixture.shows("projects-panel", cx));
+            cx.update_window(fixture.window, |_, window, _| window.find("projects-panel").bounds().size.width).unwrap()
+        };
+        let before = width(cx);
+        fixture.click(fixture.project_row(&fixture.app), cx);
+        fixture.until("the project's own files show without a chat", cx, |this, _| {
+            this.shown_dir().as_ref() == Some(&this.app) && this.ide.read().chat_shown().is_none() && this.ide_thread().is_none()
+        });
+        assert!(!fixture.shows("chat-panel", cx));
+        let shown = {
+            let ide = fixture.ide.read();
+            (ide.window().editor_area_visible(), ide.window().right_panel_visible())
+        };
+        assert_eq!(shown, (editor, right), "the click changed the other panels");
+        if editor || right {
+            assert_eq!(width(cx), before, "the Projects panel took the chat's room: editor={editor}, right={right}");
+        }
+        assert!(fixture.thread(&first).active_at_ms.is_some_and(|at| at > 0), "the click closed the thread");
+        fixture.click("toggle-chat", cx);
+        fixture.until_both_show(&first, &worktree, cx);
+    }
 }
 
 #[gpui_kit::test]
@@ -56,6 +92,14 @@ fn only_the_row_of_the_thread_shown_is_selected(cx: &mut TestAppContext) {
     fixture.click(format!("thread-row-{ix}-{first}"), cx);
     fixture.until_both_show(&first, &worktree, cx);
     assert_eq!((selected(&first, cx), selected(&second, cx)), (Some(true), Some(false)));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let row = |id: &ThreadId| window.find(format!("thread-row-{ix}-{id}")).bounds();
+        let panel = window.find("projects-panel").bounds();
+        assert!(row(&first).right() < panel.right(), "the row of the thread shown stays off the panel's edge");
+        assert_eq!((row(&first).left(), row(&first).right()), (row(&second).left(), row(&second).right()));
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -92,14 +136,6 @@ fn hovering_a_thread_shows_its_own_branch_and_changes(cx: &mut TestAppContext) {
     git(&worktree, &["switch", "-c", "hover-test"]);
     std::fs::write(worktree.join("sample.txt"), "changed").unwrap();
     let ix = fixture.ide.read().active().unwrap();
-    cx.update_window(fixture.window, |_, window, cx| {
-        window.render_frame(cx);
-        let row = |id: &ThreadId| window.find(format!("thread-row-{ix}-{id}")).bounds();
-        let panel = window.find("projects-panel").bounds();
-        assert!(row(&first).right() < panel.right(), "the row of the thread shown stays off the panel's edge");
-        assert_eq!((row(&first).left(), row(&first).right()), (row(&second).left(), row(&second).right()));
-    })
-    .unwrap();
     let row = format!("thread-row-{ix}-{first}");
     assert!(fixture.shows(row.clone(), cx));
     cx.update_window(fixture.window, |_, window, cx| window.hover(row, cx)).unwrap();

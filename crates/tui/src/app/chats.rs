@@ -302,6 +302,15 @@ impl App {
         self.sync();
     }
 
+    /// Show the chat of the project at `ix` at its last conversation.
+    pub(super) fn resume_chat(&mut self, ix: usize) {
+        let shown = self.ide.update(|ide| ide.resume_chat(ix));
+        if let Err(error) = shown {
+            self.tell("Could not show the chat", format!("{error:#}"));
+        }
+        self.sync();
+    }
+
     /// Start a new thread in the chat of `project`, showing both.
     pub(super) fn new_thread(&mut self, project: ProjectRef) {
         let ix = self.ide.read().index_of(&project);

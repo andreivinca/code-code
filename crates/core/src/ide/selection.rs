@@ -172,10 +172,20 @@ impl Ide {
         Ok(())
     }
 
-    /// A project row resumes its last conversation when Chat is visible.
-    pub fn resume_project(&mut self, ix: usize) -> anyhow::Result<()> {
+    /// Show the files of the project at `ix`, with its original workspace, in place of any
+    /// chat: the Chat panel hides, and the window's other panels stay as they are.
+    pub fn show_files(&mut self, ix: usize) -> anyhow::Result<()> {
         self.activate(ix)?;
-        if self.chat_shown().is_some() {
+        self.change_window(|window| window.show_chat(false));
+        Ok(())
+    }
+
+    /// Show the chat of the project at `ix`, which resumes its last conversation when the
+    /// project shows no thread's workspace.
+    pub fn resume_chat(&mut self, ix: usize) -> anyhow::Result<()> {
+        self.show_chat(Some(ix), None)?;
+        if self.selected_thread().is_none() {
+            self.activate(ix)?;
             self.selection.chat = Some(ChatSelection::Resume(self.saved_thread_selection(ix)));
         }
         Ok(())

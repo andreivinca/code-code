@@ -53,7 +53,8 @@ impl Shell {
         }
     }
 
-    /// Hide the Chat panel while it shows a chat, else show the chat of the project shown.
+    /// Hide the Chat panel while it shows a chat, else show the chat of the project shown,
+    /// which resumes its last conversation when the project shows no thread's workspace.
     pub fn toggle_chat_panel(&mut self, cx: &mut Context<Self>) {
         let (shown, active) = {
             let ide = self.ide.read();
@@ -61,7 +62,11 @@ impl Shell {
         };
         match (shown, active) {
             (Some(_), _) => self.show_chat(None, cx),
-            (None, Some(active)) => self.show_chat(Some(active), cx),
+            (None, Some(active)) => {
+                if let Err(error) = self.ide.update(|ide| ide.resume_chat(active)) {
+                    self.show_error("Could not show the chat", &format!("{error:#}"), cx);
+                }
+            }
             (None, None) => self.show_error("No chat to show", "Open a project first: its chat's agents work in its folder.", cx),
         }
     }

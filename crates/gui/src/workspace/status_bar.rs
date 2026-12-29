@@ -103,6 +103,7 @@ impl WorkspaceView {
             status_bar::toggle_button(id, Icon::new(icon), visible, fg)
                 .tooltip(move |window, cx| Tooltip::new(toggle_label(visible, name)).action(action, None).build(window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
+                .test_support()
         })
     }
 

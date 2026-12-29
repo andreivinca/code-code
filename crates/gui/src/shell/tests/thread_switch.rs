@@ -148,7 +148,7 @@ fn closing_the_last_thread_of_a_project_shows_the_next_of_another(cx: &mut TestA
     let first = fixture.new_thread(cx);
     fixture.until_both_show(&first, &fixture.app, cx);
     fixture.send(&first, cx);
-    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.show_chat_of(&fixture.notes, cx);
     fixture.until("notes starts a thread", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
     let last = cx.update(|cx| fixture.chat_thread(&fixture.notes, cx).unwrap());
     fixture.show_active_threads(cx);
@@ -169,7 +169,7 @@ fn the_global_switch_closes_background_and_last_threads_without_showing_history(
     let first = fixture.new_thread(cx);
     fixture.until_both_show(&first, &fixture.app, cx);
     fixture.send(&first, cx);
-    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.show_chat_of(&fixture.notes, cx);
     fixture.until("notes starts a thread", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
     let initial = cx.update(|cx| fixture.chat_thread(&fixture.notes, cx).unwrap());
     let ix = fixture.ide.read().active().unwrap();
@@ -199,7 +199,7 @@ fn the_global_switch_closes_background_and_last_threads_without_showing_history(
         this.shows_new_thread(&this.notes, cx) && this.chat_thread(&this.notes, cx).as_ref() != Some(&current)
     });
     assert_eq!(cx.update(notes_threads), before + 1);
-    fixture.click(fixture.project_row(&fixture.app), cx);
+    fixture.show_chat_of(&fixture.app, cx);
     fixture.reopen_shown(&first, cx);
     fixture.until_both_show(&first, &fixture.app, cx);
 }
@@ -286,7 +286,7 @@ fn ctrl_tab_switches_projects_without_revealing_hidden_chat(cx: &mut TestAppCont
     let first = fixture.new_thread(cx);
     fixture.until_both_show(&first, &fixture.app, cx);
     fixture.send(&first, cx);
-    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.show_chat_of(&fixture.notes, cx);
     fixture.until("notes starts a thread", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
     fixture.update(cx, |shell, cx| shell.show_chat(None, cx));
     fixture.until("the chat hides", cx, |this, _| this.ide.read().chat_shown().is_none());

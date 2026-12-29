@@ -89,7 +89,7 @@ impl ProjectsPanel {
         match chosen {
             Choice::Machine(name) => self.toggle_machine(&name),
             Choice::Project(ix) => window.defer(cx, move |window, cx| {
-                let _ = shell.update(cx, |shell, cx| shell.resume_project(ix, window, cx));
+                let _ = shell.update(cx, |shell, cx| shell.show_project_files(ix, window, cx));
             }),
             Choice::Thread(ix, thread) => {
                 let Some(project) = self.ide.read().projects().get(ix).map(|project| project.reference()) else {

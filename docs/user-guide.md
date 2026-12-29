@@ -111,9 +111,11 @@ Open a nested folder separately to use its own Makefile.
   highlighted while the project shows it, and one that another thread's agent started on a
   branch under that thread. The chevron at the end of the project's row folds
   those rows into dots under its name, and unfolds them; with the pointer over the row,
-  **+** starts a new thread there. With Chat visible, clicking the project name resumes
-  its last thread and workspace, even if the thread was closed. If there is no saved
-  selection, Chat opens the most recently used thread or starts one if there is no history.
+  **+** starts a new thread there. Clicking the project name shows the project's own files,
+  hiding Chat if it is visible; the editor area and the other panels stay as they are, open or
+  hidden, and the threads keep working. Showing Chat again resumes the project's last thread and
+  workspace, even if the thread was closed. If there is no saved selection, Chat opens the most
+  recently used thread or starts one if there is no history.
   A machine's row is a band with a
   computer icon, its name, whether it is online and the address it is reached at (and
   through which machine); its projects and the machines it added hang below it, further in, on the
@@ -301,8 +303,8 @@ Open a nested folder separately to use its own Makefile.
   .NET SDK (`dotnet` on the `PATH`).
 - Click a project to switch to it. Everything is per project: open files, terminals, running
   apps, Solution Explorer, configuration and startup selection. Switching never stops anything.
-  Clicking a project's row or pressing its number key restores the last thread's workspace
-  when Chat is visible. With Chat hidden, it shows the project's original files.
+  Clicking a project's row or pressing its number key shows the project's original files and
+  hides Chat; showing Chat again restores the last thread's workspace.
 - Under each name, or as dots under it when folded: each active thread of the project's chat,
   as its header shows them (pulsing while it works, orange while it waits for you, blue when it
   finished unread, white for the thread the chat shows, hollow when idle), then each other
@@ -693,7 +695,8 @@ copied may not reach the clipboard from the older console window.
   thread in the project shown. How many agents work is said before the dots.
 - **Projects:** each project's active threads hang under it, those an agent started under the one
   that started them, and a machine's projects under the
-  machine. A free line sets the projects apart while they all fit. Enter shows one, Delete closes
+  machine. A free line sets the projects apart while they all fit. Enter, or a click, shows one's files
+  and hides Chat, as on the desktop; Alt+C shows its chat again, at its last thread. Delete closes
   it, N on a project starts a thread, Left folds its threads into a count, and / searches the
   projects. The row under the pointer, or selected, has **▾** (fold) and **+** (new thread). `*`
   after a name means unsaved changes, and two letters say what kind of project it is (`Rs`, `C#`). A machine's crown shows its Lead.

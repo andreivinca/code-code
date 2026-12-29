@@ -175,9 +175,9 @@ impl Shell {
         self.chat.update(cx, |panel, cx| panel.restore(chat, thread, window, cx));
     }
 
-    /// Restore the project's conversation and the workspace where it works.
-    pub(in crate::shell) fn resume_project(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.ide.update(|ide| ide.resume_project(ix)) {
+    /// Show the project's files in place of any chat ([`Ide::show_files`]).
+    pub(in crate::shell) fn show_project_files(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.ide.update(|ide| ide.show_files(ix)) {
             let path = self.ide.read().projects().get(ix).map(|project| project.path().to_path_buf());
             if let Some(path) = path {
                 self.report_open_error(&path, &error, cx);

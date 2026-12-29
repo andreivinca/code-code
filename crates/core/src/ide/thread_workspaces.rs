@@ -395,11 +395,12 @@ pub(super) mod tests {
     use super::{BindingState, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
     use crate::events::FrontendId;
     use crate::handle::WorkspaceHandle;
-    use crate::ide::Ide;
+    use crate::ide::{ChatSelection, Ide};
     use crate::paths;
     use crate::plugin::fixture::{self, NotebookPlugin};
     use crate::plugin::{FOLDER_KIND, Plugins, Provisioning};
     use crate::runtime::{self, Model};
+    use crate::state::Panel;
     use crate::testing::{Scratch, git};
     use crate::workspace::{Command, Workspace, WorkspaceState as _};
 
@@ -666,6 +667,44 @@ pub(super) mod tests {
             ide.commit_selection(fresh, &resolved).unwrap();
             assert_eq!(ide.selected_thread(), Some("t"));
             assert!(ide.take_chat_selection().is_none());
+        });
+    }
+
+    #[test]
+    fn a_projects_files_show_without_its_chat_which_resumes_when_shown_again() {
+        let scratch = Scratch::new("files");
+        let (app, checkout) = repository(&scratch);
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, path) = opened(&ide, &app);
+        show(&ide, ix, &in_checkout("t", &path, &checkout, 1));
+        ide.update(|ide| {
+            ide.show_chat(Some(ix), None).unwrap();
+            let mut others = Panel::visible(&ide.window(), false);
+            others.retain(|panel| *panel != Panel::Chat);
+
+            ide.show_files(ix).unwrap();
+            assert_eq!((ide.active(), ide.chat_shown(), ide.selected_thread()), (Some(ix), None, None));
+            assert_eq!(Panel::visible(&ide.window(), false), others, "the other panels stay as they are");
+
+            ide.resume_chat(ix).unwrap();
+            assert_eq!(ide.chat_shown(), Some(ix));
+            assert_eq!(ide.take_chat_selection(), Some(ChatSelection::Resume(Some("t".into()))));
+        });
+    }
+
+    #[test]
+    fn a_chat_shown_again_keeps_the_thread_shown_meanwhile() {
+        let scratch = Scratch::new("kept");
+        let (app, checkout) = repository(&scratch);
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, path) = opened(&ide, &app);
+        ide.update(|ide| ide.show_chat(None, None)).unwrap();
+        show(&ide, ix, &in_checkout("t", &path, &checkout, 1));
+        ide.update(|ide| {
+            ide.take_chat_selection();
+            ide.resume_chat(ix).unwrap();
+            assert_eq!((ide.chat_shown(), ide.selected_thread()), (Some(ix), Some("t")));
+            assert_eq!(ide.take_chat_selection(), None);
         });
     }
 

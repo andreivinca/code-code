@@ -473,6 +473,16 @@ impl Fixture {
         ("project", ix).into()
     }
 
+    /// Show the files of the project at `path` from the Projects panel, then its chat again,
+    /// which resumes the project's last conversation.
+    fn show_chat_of(&self, path: &Path, cx: &mut TestAppContext) {
+        self.click(self.project_row(path), cx);
+        self.until("the project's files show without a chat", cx, |this, _| {
+            this.shown_dir().as_deref() == Some(path) && this.ide.read().chat_shown().is_none()
+        });
+        self.click("toggle-chat", cx);
+    }
+
     fn show_active_threads(&self, cx: &mut TestAppContext) {
         self.click("active-threads", cx);
     }
