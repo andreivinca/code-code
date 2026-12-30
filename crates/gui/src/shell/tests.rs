@@ -250,6 +250,7 @@ impl Fixture {
         this.update(cx, |shell, cx| shell.show_chat(active, cx));
         this.until("the chat of app reached its host", cx, |this, cx| this.store(&this.app, cx).is_some_and(|store| matches!(store.read(cx).creation(), CreationState::Ready { .. })));
         this.until("the chat starts a thread automatically", cx, |this, cx| this.chat_thread(&this.app, cx).is_some());
+        this.until_composer_shows(cx);
         this
     }
 
@@ -410,7 +411,14 @@ impl Fixture {
             let store = self.store(&self.app, cx).unwrap();
             made = store.read(cx).selected.clone();
         });
+        self.until_composer_shows(cx);
         made.unwrap()
+    }
+
+    /// Wait until the thread the chat shows has its composer, which takes the keyboard when
+    /// it first shows.
+    fn until_composer_shows(&self, cx: &mut TestAppContext) {
+        self.wait("composer-card", false, cx);
     }
 
     /// Have the unstarted thread `id` work in a new worktree of its own, as its Work in

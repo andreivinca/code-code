@@ -138,8 +138,11 @@ fn debug_starts_under_the_debugger_and_restart_stays_in_it(cx: &mut TestAppConte
     fixture.wait("restart", false, cx);
     assert!(fixture.machine.debugging());
     assert!(!fixture.shows(&"start".into(), cx) && !fixture.shows(&"debug".into(), cx));
+    let reads = fixture.machine.calls("get_status");
     fixture.tap("restart", cx);
-    fixture.wait_until("restarting", || fixture.machine.calls("restart") == 1, cx);
+    // The buttons take no tap until the answer is here, after which the page reads the run again.
+    fixture.wait_until("the restart answered", || fixture.machine.calls("get_status") > reads, cx);
+    assert_eq!(fixture.machine.calls("restart"), 1);
     assert!(fixture.machine.debugging(), "Restart left the debugger");
     fixture.tap("stop", cx);
     fixture.wait("debug", false, cx);
