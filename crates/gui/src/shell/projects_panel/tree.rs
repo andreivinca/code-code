@@ -278,15 +278,18 @@ impl<'a> Tree<'a> {
         };
         let removable = reached_through(&name).is_none().then(|| (name.clone(), machine.label.clone()));
         let shell = self.shell.clone();
+        // As far from the last button at its end as above and below it, so that the row's
+        // corners curve around the button's.
+        let around_button = (MACHINE_HEIGHT - buttons::BUTTON_SIZE) / 2.;
         h_flex()
             .id(SharedString::from(format!("machine-{name}")))
             .h(MACHINE_HEIGHT)
             .flex_none()
             .mb(MACHINE_GAP)
             .pl(rows::INSET - MACHINE_BORDER)
-            .pr_1()
+            .pr(around_button - MACHINE_BORDER)
             .gap_1()
-            .rounded(px(8.))
+            .rounded(buttons::BUTTON_RADIUS + around_button)
             .border(MACHINE_BORDER)
             .border_color(border)
             .map(|row| match self.is_chosen(&Choice::Machine(name.clone())) {

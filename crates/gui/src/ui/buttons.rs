@@ -1,8 +1,7 @@
 //! The buttons of the title bar and the panel headers.
 
-pub use code_code_view_ui::buttons::{BUTTON_RADIUS, ghost_button, icon_button};
+pub use code_code_view_ui::buttons::{BUTTON_RADIUS, BUTTON_SIZE, ghost_button, icon_button};
 use agent_chat_ui::theme::Palette;
-use code_code_view_ui::buttons::BUTTON_SIZE;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::*;
