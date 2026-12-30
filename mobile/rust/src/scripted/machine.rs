@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
+use code_code_core::paths;
 use code_code_core::plugin::{Capabilities, FOLDER_KIND};
 use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::remote::{RemoteProjectInfo, ReviewedClose, UnsavedDocument};
@@ -142,7 +143,7 @@ impl ScriptedMachine {
     /// tokio runtime.
     pub async fn start(home: &Path, pace: Duration) -> Result<Self> {
         std::fs::create_dir_all(home)?;
-        let home = &std::fs::canonicalize(home)?;
+        let home = &paths::canonical(home).ok_or_else(|| anyhow!("{} has no real path", home.display()))?;
         let host = ScriptedHost::start(home, pace).await?;
         let changed = host.dir.join(CHANGED);
         std::fs::create_dir_all(changed.parent().expect("a file in a folder"))?;

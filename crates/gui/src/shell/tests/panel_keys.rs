@@ -30,6 +30,15 @@ fn until_in(fixture: &Fixture, panel: Panel, cx: &mut TestAppContext) {
     });
 }
 
+/// Wait until the Lead, which shows, has its thread, whose composer takes the keyboard when
+/// it first shows.
+fn until_lead_composer_shows(fixture: &Fixture, cx: &mut TestAppContext) {
+    fixture.until("the Lead has its thread", cx, |this, cx| {
+        let lead = this.shell.read(cx).lead.read(cx);
+        lead.chats.get(&None).is_some_and(|chat| chat.shown_thread(cx).is_some())
+    });
+}
+
 fn is_visible(fixture: &Fixture, panel: Panel) -> bool {
     panel.is_visible(&fixture.ide.read().window())
 }
@@ -39,6 +48,8 @@ fn a_letter_goes_to_its_panel_then_hides_it(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let id = fixture.new_thread(cx);
     fixture.until_both_show(&id, &fixture.app, cx);
+    press(&fixture, &alt(Panel::Lead.letter()), cx);
+    until_lead_composer_shows(&fixture, cx);
     for panel in [Panel::Projects, Panel::Right, Panel::Chat, Panel::Lead] {
         if !is_visible(&fixture, panel) {
             press(&fixture, &alt(panel.letter()), cx);
