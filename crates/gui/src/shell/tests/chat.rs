@@ -45,6 +45,10 @@ fn stop_resyncs_a_stale_chat_when_the_host_has_no_running_turn(cx: &mut TestAppC
         state.read(cx).model.as_ref().is_some_and(|model| model.last_turn().is_some_and(|turn| turn.status == TurnStatus::Completed))
     };
     fixture.until("the agent finished", cx, finished);
+    // The turn's checkpoint comes last, and would undo what is simulated below.
+    fixture.until("the turn's checkpoint is taken", cx, |_, cx| {
+        state.read(cx).model.as_ref().is_some_and(|model| model.last_turn().is_some_and(|turn| turn.checkpoint_after.is_some()))
+    });
     // Simulate missing just the terminal event in the client's copy.
     state.update(cx, |state, cx| {
         let model = state.model.as_mut().unwrap();
