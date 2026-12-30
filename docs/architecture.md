@@ -555,7 +555,7 @@ sequenceDiagram
   so that its own lists show the machine online. `transport.rs` holds both
   ways: `spawn_connection`, and the `Host`'s `Transport`, which is `Ssh` or `Tunnel`; nothing
   above it tells them apart. `Hosts` (`hosts.rs`) keeps one `Host` per machine.
-- With protocol 3, each desktop keeps a separate set of tabs. A `Replica` applies
+- With protocol 2, each desktop keeps a separate set of tabs. A `Replica` applies
   switches, moves and closes immediately, using document IDs so earlier requests
   can still be in flight. It keeps the last order received from the host to apply
   incoming text deltas, then reapplies any pending actions. A conflicting edit

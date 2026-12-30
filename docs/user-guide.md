@@ -435,7 +435,7 @@ Open a nested folder separately to use its own Makefile.
   keeps its own file tabs, order, active file, cursor and navigation history. Switching,
   moving and closing tabs take effect locally. Even offline you can switch between
   loaded files, type in them and close saved tabs. New files and saves require a
-  connection to the machine. Update both ends to protocol 3 for independent tabs. An older desktop
+  connection to the machine. Update both ends to protocol 2 for independent tabs. An older desktop
   connection still shares the host's tabs.
 - Open the same file on two desktops to see the same text, including unsaved edits.
   Closing a tab leaves the other desktop's copy open. A conflicting edit during close
