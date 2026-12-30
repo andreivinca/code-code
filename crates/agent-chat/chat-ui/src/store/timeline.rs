@@ -50,455 +50,6 @@ pub fn is_steer(items: &[loft_protocol::Item], ix: usize) -> bool {
         .any(|earlier| earlier.parent_id.is_none() && !is_said(earlier))
 }
 
-#[cfg(test)]
-mod steer_tests {
-    use super::*;
-    use loft_protocol::{Item, ItemStatus, TurnId};
-
-    fn item(turn: &TurnId, body: ItemBody) -> Item {
-        Item {
-            id: ItemId::new(),
-            thread_id: ThreadId::new(),
-            turn_id: Some(turn.clone()),
-            ordinal: 0,
-            status: ItemStatus::Completed,
-            body,
-            updated_at_ms: 0,
-            parent_id: None,
-            started_at_ms: None,
-        }
-    }
-
-    fn said(turn: &TurnId, text: &str) -> Item {
-        item(
-            turn,
-            ItemBody::UserMessage {
-                text: text.into(),
-                attachments: Vec::new(),
-            },
-        )
-    }
-
-    fn note(turn: &TurnId, text: &str) -> Item {
-        item(turn, ItemBody::AssistantMessage { text: text.into() })
-    }
-
-    #[test]
-    fn a_steer_stays_in_view_when_the_work_is_folded() {
-        let (first, second) = (TurnId::new(), TurnId::new());
-        let items = vec![
-            said(&first, "do some work"),
-            note(&first, "looking"),
-            said(&first, "stop"),
-            note(&first, "one more thing"),
-            note(&first, "Stopped."),
-            said(&second, "thanks"),
-        ];
-        // The prompt opens its turn; what is said into it later steers it.
-        assert!(!is_steer(&items, 0));
-        assert!(is_steer(&items, 2));
-        assert!(!is_steer(&items, 1), "not something the user said");
-        assert!(!is_steer(&items, 5), "the next turn's own prompt");
-        assert!(!is_steer(&items, 99));
-
-        // Folded, the steer shows and the agent's steps don't.
-        let work = [1, 2, 3];
-        assert_eq!(shown_when_folded(&items, &work, |_| false), [2]);
-        // An agent still running stays too, in order.
-        assert_eq!(shown_when_folded(&items, &work, |i| i == 3), [2, 3]);
-        assert!(shown_when_folded(&items, &[1, 3], |_| false).is_empty());
-    }
-
-    #[test]
-    fn two_messages_sent_together_are_both_the_prompt() {
-        let turn = TurnId::new();
-        let items = vec![
-            said(&turn, "first"),
-            said(&turn, "and this"),
-            note(&turn, "ok"),
-        ];
-        assert!(!is_steer(&items, 0) && !is_steer(&items, 1));
-    }
-
-    fn thought(turn: &TurnId, text: &str, status: ItemStatus) -> Item {
-        let mut it = item(turn, ItemBody::Reasoning { text: text.into() });
-        it.status = status;
-        it
-    }
-
-    fn tool(turn: &TurnId, kind: loft_protocol::ToolKind, status: ItemStatus) -> Item {
-        let mut it = item(
-            turn,
-            ItemBody::ToolCall {
-                tool: "Shell".into(),
-                tool_kind: kind,
-                title: "Shell".into(),
-                input: serde_json::Value::Null,
-                output: None,
-                is_error: false,
-                images: Vec::new(),
-            },
-        );
-        it.status = status;
-        it
-    }
-
-    #[test]
-    fn rolling_window_pairs_steps_and_folds_older_work() {
-        use loft_protocol::ToolKind;
-        let turn = TurnId::new();
-        // 6 paired steps: 5 completed (thought + tool) + 1 active thought.
-        let mut items = Vec::new();
-        for i in 0..5 {
-            items.push(thought(&turn, &format!("Step {i}"), ItemStatus::Completed));
-            items.push(tool(&turn, ToolKind::FileRead, ItemStatus::Completed));
-        }
-        items.push(thought(&turn, "Step 5", ItemStatus::InProgress));
-        let work: Vec<usize> = (0..items.len()).collect();
-
-        let units = build_work_units(&items, &work);
-        assert_eq!(units.len(), 6);
-        let stats = work_stats(&items, &work, &units);
-        assert_eq!(stats.steps, 6);
-        assert_eq!(stats.reads, 5);
-        assert_eq!(stats.label().as_deref(), Some("6 steps · 5 reads"));
-
-        let mut rows = Vec::new();
-        let mut expanded = HashMap::new();
-        push_work_rows(
-            &mut rows,
-            &items,
-            &turn,
-            units,
-            true,
-            false,
-            &expanded,
-            |_| false,
-        );
-        // 3 earlier steps folded into 1 WorkRollup + 3 recent WorkSteps.
-        assert_eq!(rows.len(), 4);
-        let rollup_key = match &rows[0] {
-            Row::WorkRollup {
-                key,
-                steps,
-                tools,
-                expanded: exp,
-            } => {
-                assert_eq!(*steps, 3);
-                assert_eq!(tools.len(), 3);
-                assert!(!exp);
-                key.clone()
-            }
-            other => panic!("expected WorkRollup, got {other:?}"),
-        };
-        assert!(matches!(
-            rows[1],
-            Row::WorkStep {
-                reasoning: Some(6),
-                active: false,
-                first: true,
-                last: false,
-                ..
-            }
-        ));
-        assert!(matches!(
-            rows[2],
-            Row::WorkStep {
-                reasoning: Some(8),
-                active: false,
-                first: false,
-                last: false,
-                ..
-            }
-        ));
-        assert!(matches!(
-            rows[3],
-            Row::WorkStep {
-                reasoning: Some(10),
-                active: true,
-                first: false,
-                last: true,
-                ..
-            }
-        ));
-
-        // Expanding the rollup puts all 6 steps on one continuous rail.
-        expanded.insert(rollup_key, true);
-        let mut open_rows = Vec::new();
-        let units = build_work_units(&items, &work);
-        push_work_rows(
-            &mut open_rows,
-            &items,
-            &turn,
-            units,
-            true,
-            false,
-            &expanded,
-            |_| false,
-        );
-        assert_eq!(open_rows.len(), 7);
-        assert!(matches!(
-            open_rows[0],
-            Row::WorkRollup { expanded: true, .. }
-        ));
-        assert!(matches!(
-            open_rows[1],
-            Row::WorkStep {
-                first: true,
-                last: false,
-                ..
-            }
-        ));
-        assert!(matches!(
-            open_rows[4],
-            Row::WorkStep {
-                first: false,
-                last: false,
-                ..
-            }
-        ));
-        assert!(matches!(
-            open_rows[6],
-            Row::WorkStep {
-                active: true,
-                first: false,
-                last: true,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn rolling_window_never_hides_steers_or_open_approvals() {
-        use loft_protocol::ToolKind;
-        let turn = TurnId::new();
-        // [S0, S1, Steer, S2(approval), S3, S4, S5(live)]
-        let items = vec![
-            thought(&turn, "s0", ItemStatus::Completed),
-            tool(&turn, ToolKind::Command, ItemStatus::Completed),
-            thought(&turn, "s1", ItemStatus::Completed),
-            said(&turn, "check this too"),
-            thought(&turn, "s2", ItemStatus::Completed),
-            tool(&turn, ToolKind::Command, ItemStatus::Completed), // index 5: open approval
-            thought(&turn, "s3", ItemStatus::Completed),
-            thought(&turn, "s4", ItemStatus::Completed),
-            thought(&turn, "s5", ItemStatus::InProgress),
-        ];
-        let work: Vec<usize> = (0..items.len()).collect();
-        let units = build_work_units(&items, &work);
-        let mut rows = Vec::new();
-        push_work_rows(
-            &mut rows,
-            &items,
-            &turn,
-            units,
-            true,
-            false,
-            &HashMap::new(),
-            |i| i == 5,
-        );
-        // S0+S1 roll up, Steer stays in place, S2 stays visible (open approval), then S3..S5.
-        assert!(matches!(rows[0], Row::WorkRollup { steps: 2, .. }));
-        assert!(matches!(rows[1], Row::Item(3)));
-        assert!(matches!(
-            rows[2],
-            Row::WorkStep {
-                reasoning: Some(4),
-                first: true,
-                last: false,
-                ..
-            }
-        ));
-        assert_eq!(rows.len(), 6);
-    }
-
-    #[test]
-    fn finished_turn_does_not_add_rollup_when_opened() {
-        let turn = TurnId::new();
-        let items: Vec<Item> = (0..6)
-            .map(|i| thought(&turn, &format!("s{i}"), ItemStatus::Completed))
-            .collect();
-        let work: Vec<usize> = (0..items.len()).collect();
-        let units = build_work_units(&items, &work);
-        let mut rows = Vec::new();
-        push_work_rows(
-            &mut rows,
-            &items,
-            &turn,
-            units,
-            false,
-            false,
-            &HashMap::new(),
-            |_| false,
-        );
-        assert_eq!(rows.len(), 6);
-        assert!(
-            rows.iter()
-                .all(|r| matches!(r, Row::WorkStep { active: false, .. }))
-        );
-    }
-
-    #[test]
-    fn live_work_updates_append_instead_of_splicing_earlier_rows() {
-        let old = vec![
-            Row::Item(0),
-            Row::Work {
-                turn_ix: 1,
-                open: true,
-                stats: WorkStats {
-                    steps: 1,
-                    reads: 1,
-                    ..Default::default()
-                },
-            },
-            Row::WorkStep {
-                reasoning: Some(1),
-                tools: vec![2],
-                active: true,
-                first: true,
-                last: true,
-            },
-        ];
-        let new = vec![
-            Row::Item(0),
-            Row::Work {
-                turn_ix: 1,
-                open: true,
-                stats: WorkStats {
-                    steps: 2,
-                    reads: 1,
-                    commands: 1,
-                    ..Default::default()
-                },
-            },
-            Row::WorkStep {
-                reasoning: Some(1),
-                tools: vec![2],
-                active: false,
-                first: true,
-                last: false,
-            },
-            Row::WorkStep {
-                reasoning: Some(3),
-                tools: vec![4],
-                active: true,
-                first: false,
-                last: true,
-            },
-        ];
-        let plan = plan_row_sync(&old, &new, false, 2, Some(3), || None);
-        assert_eq!(plan.splices, vec![(3..3, 1)]);
-        assert_eq!(plan.remeasure, vec![1, 2]);
-        assert_eq!(plan.restore_row, None);
-    }
-
-    #[test]
-    fn rolling_window_shift_preserves_scrolled_up_step() {
-        let key = ItemId("rollup:t1:1".into());
-        let old = vec![
-            Row::Item(0),
-            Row::Work {
-                turn_ix: 1,
-                open: true,
-                stats: WorkStats {
-                    steps: 5,
-                    ..Default::default()
-                },
-            },
-            Row::WorkRollup {
-                key: key.clone(),
-                steps: 2,
-                tools: vec![],
-                expanded: false,
-            },
-            Row::WorkStep {
-                reasoning: Some(3),
-                tools: vec![],
-                active: false,
-                first: true,
-                last: false,
-            },
-            Row::WorkStep {
-                reasoning: Some(4),
-                tools: vec![],
-                active: false,
-                first: false,
-                last: false,
-            },
-            Row::WorkStep {
-                reasoning: Some(5),
-                tools: vec![],
-                active: true,
-                first: false,
-                last: true,
-            },
-        ];
-        // Step 3 rolls into the rollup and step 6 arrives; reader was on step 4 (row 4).
-        let new = vec![
-            Row::Item(0),
-            Row::Work {
-                turn_ix: 1,
-                open: true,
-                stats: WorkStats {
-                    steps: 6,
-                    ..Default::default()
-                },
-            },
-            Row::WorkRollup {
-                key,
-                steps: 3,
-                tools: vec![],
-                expanded: false,
-            },
-            Row::WorkStep {
-                reasoning: Some(4),
-                tools: vec![],
-                active: false,
-                first: true,
-                last: false,
-            },
-            Row::WorkStep {
-                reasoning: Some(5),
-                tools: vec![],
-                active: false,
-                first: false,
-                last: false,
-            },
-            Row::WorkStep {
-                reasoning: Some(6),
-                tools: vec![],
-                active: true,
-                first: false,
-                last: true,
-            },
-        ];
-        let plan = plan_row_sync(&old, &new, false, 4, None, || None);
-        assert_eq!(plan.restore_row, None);
-        // Through the real list: still on step 4, and as far into it.
-        use gpui_kit::{ListAlignment, ListOffset, ListState, px};
-        let list = ListState::new(old.len(), ListAlignment::Top, px(0.));
-        list.scroll_to(ListOffset {
-            item_ix: 4,
-            offset_in_item: px(120.),
-        });
-        for (range, count) in plan.splices {
-            list.splice(range, count);
-        }
-        assert_eq!(list.item_count(), new.len());
-        let top = list.logical_scroll_top();
-        assert_eq!((top.item_ix, top.offset_in_item), (3, px(120.)));
-    }
-
-    #[test]
-    fn removing_trailing_rows_while_scrolled_up_never_leaves_anchor_past_end() {
-        let old = vec![Row::Item(0), Row::Item(1), Row::Pending];
-        let new = vec![Row::Item(0), Row::Item(1)];
-        let plan = plan_row_sync(&old, &new, false, 2, None, || None);
-        assert_eq!(plan.splices, vec![(2..3, 0)]);
-        assert_eq!(plan.restore_row, Some(1));
-    }
-}
-
 /// Compact counts for a turn's work header ("12 steps · 28 reads · 14 cmds").
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkStats {
@@ -2324,5 +1875,454 @@ pub(crate) fn push_runs(rows: &mut Vec<Row>, items: &[loft_protocol::Item], ixs:
             rows.push(Row::Item(ixs[k]));
             k += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod steer_tests {
+    use super::*;
+    use loft_protocol::{Item, ItemStatus, TurnId};
+
+    fn item(turn: &TurnId, body: ItemBody) -> Item {
+        Item {
+            id: ItemId::new(),
+            thread_id: ThreadId::new(),
+            turn_id: Some(turn.clone()),
+            ordinal: 0,
+            status: ItemStatus::Completed,
+            body,
+            updated_at_ms: 0,
+            parent_id: None,
+            started_at_ms: None,
+        }
+    }
+
+    fn said(turn: &TurnId, text: &str) -> Item {
+        item(
+            turn,
+            ItemBody::UserMessage {
+                text: text.into(),
+                attachments: Vec::new(),
+            },
+        )
+    }
+
+    fn note(turn: &TurnId, text: &str) -> Item {
+        item(turn, ItemBody::AssistantMessage { text: text.into() })
+    }
+
+    #[test]
+    fn a_steer_stays_in_view_when_the_work_is_folded() {
+        let (first, second) = (TurnId::new(), TurnId::new());
+        let items = vec![
+            said(&first, "do some work"),
+            note(&first, "looking"),
+            said(&first, "stop"),
+            note(&first, "one more thing"),
+            note(&first, "Stopped."),
+            said(&second, "thanks"),
+        ];
+        // The prompt opens its turn; what is said into it later steers it.
+        assert!(!is_steer(&items, 0));
+        assert!(is_steer(&items, 2));
+        assert!(!is_steer(&items, 1), "not something the user said");
+        assert!(!is_steer(&items, 5), "the next turn's own prompt");
+        assert!(!is_steer(&items, 99));
+
+        // Folded, the steer shows and the agent's steps don't.
+        let work = [1, 2, 3];
+        assert_eq!(shown_when_folded(&items, &work, |_| false), [2]);
+        // An agent still running stays too, in order.
+        assert_eq!(shown_when_folded(&items, &work, |i| i == 3), [2, 3]);
+        assert!(shown_when_folded(&items, &[1, 3], |_| false).is_empty());
+    }
+
+    #[test]
+    fn two_messages_sent_together_are_both_the_prompt() {
+        let turn = TurnId::new();
+        let items = vec![
+            said(&turn, "first"),
+            said(&turn, "and this"),
+            note(&turn, "ok"),
+        ];
+        assert!(!is_steer(&items, 0) && !is_steer(&items, 1));
+    }
+
+    fn thought(turn: &TurnId, text: &str, status: ItemStatus) -> Item {
+        let mut it = item(turn, ItemBody::Reasoning { text: text.into() });
+        it.status = status;
+        it
+    }
+
+    fn tool(turn: &TurnId, kind: loft_protocol::ToolKind, status: ItemStatus) -> Item {
+        let mut it = item(
+            turn,
+            ItemBody::ToolCall {
+                tool: "Shell".into(),
+                tool_kind: kind,
+                title: "Shell".into(),
+                input: serde_json::Value::Null,
+                output: None,
+                is_error: false,
+                images: Vec::new(),
+            },
+        );
+        it.status = status;
+        it
+    }
+
+    #[test]
+    fn rolling_window_pairs_steps_and_folds_older_work() {
+        use loft_protocol::ToolKind;
+        let turn = TurnId::new();
+        // 6 paired steps: 5 completed (thought + tool) + 1 active thought.
+        let mut items = Vec::new();
+        for i in 0..5 {
+            items.push(thought(&turn, &format!("Step {i}"), ItemStatus::Completed));
+            items.push(tool(&turn, ToolKind::FileRead, ItemStatus::Completed));
+        }
+        items.push(thought(&turn, "Step 5", ItemStatus::InProgress));
+        let work: Vec<usize> = (0..items.len()).collect();
+
+        let units = build_work_units(&items, &work);
+        assert_eq!(units.len(), 6);
+        let stats = work_stats(&items, &work, &units);
+        assert_eq!(stats.steps, 6);
+        assert_eq!(stats.reads, 5);
+        assert_eq!(stats.label().as_deref(), Some("6 steps · 5 reads"));
+
+        let mut rows = Vec::new();
+        let mut expanded = HashMap::new();
+        push_work_rows(
+            &mut rows,
+            &items,
+            &turn,
+            units,
+            true,
+            false,
+            &expanded,
+            |_| false,
+        );
+        // 3 earlier steps folded into 1 WorkRollup + 3 recent WorkSteps.
+        assert_eq!(rows.len(), 4);
+        let rollup_key = match &rows[0] {
+            Row::WorkRollup {
+                key,
+                steps,
+                tools,
+                expanded: exp,
+            } => {
+                assert_eq!(*steps, 3);
+                assert_eq!(tools.len(), 3);
+                assert!(!exp);
+                key.clone()
+            }
+            other => panic!("expected WorkRollup, got {other:?}"),
+        };
+        assert!(matches!(
+            rows[1],
+            Row::WorkStep {
+                reasoning: Some(6),
+                active: false,
+                first: true,
+                last: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            rows[2],
+            Row::WorkStep {
+                reasoning: Some(8),
+                active: false,
+                first: false,
+                last: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            rows[3],
+            Row::WorkStep {
+                reasoning: Some(10),
+                active: true,
+                first: false,
+                last: true,
+                ..
+            }
+        ));
+
+        // Expanding the rollup puts all 6 steps on one continuous rail.
+        expanded.insert(rollup_key, true);
+        let mut open_rows = Vec::new();
+        let units = build_work_units(&items, &work);
+        push_work_rows(
+            &mut open_rows,
+            &items,
+            &turn,
+            units,
+            true,
+            false,
+            &expanded,
+            |_| false,
+        );
+        assert_eq!(open_rows.len(), 7);
+        assert!(matches!(
+            open_rows[0],
+            Row::WorkRollup { expanded: true, .. }
+        ));
+        assert!(matches!(
+            open_rows[1],
+            Row::WorkStep {
+                first: true,
+                last: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            open_rows[4],
+            Row::WorkStep {
+                first: false,
+                last: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            open_rows[6],
+            Row::WorkStep {
+                active: true,
+                first: false,
+                last: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn rolling_window_never_hides_steers_or_open_approvals() {
+        use loft_protocol::ToolKind;
+        let turn = TurnId::new();
+        // [S0, S1, Steer, S2(approval), S3, S4, S5(live)]
+        let items = vec![
+            thought(&turn, "s0", ItemStatus::Completed),
+            tool(&turn, ToolKind::Command, ItemStatus::Completed),
+            thought(&turn, "s1", ItemStatus::Completed),
+            said(&turn, "check this too"),
+            thought(&turn, "s2", ItemStatus::Completed),
+            tool(&turn, ToolKind::Command, ItemStatus::Completed), // index 5: open approval
+            thought(&turn, "s3", ItemStatus::Completed),
+            thought(&turn, "s4", ItemStatus::Completed),
+            thought(&turn, "s5", ItemStatus::InProgress),
+        ];
+        let work: Vec<usize> = (0..items.len()).collect();
+        let units = build_work_units(&items, &work);
+        let mut rows = Vec::new();
+        push_work_rows(
+            &mut rows,
+            &items,
+            &turn,
+            units,
+            true,
+            false,
+            &HashMap::new(),
+            |i| i == 5,
+        );
+        // S0+S1 roll up, Steer stays in place, S2 stays visible (open approval), then S3..S5.
+        assert!(matches!(rows[0], Row::WorkRollup { steps: 2, .. }));
+        assert!(matches!(rows[1], Row::Item(3)));
+        assert!(matches!(
+            rows[2],
+            Row::WorkStep {
+                reasoning: Some(4),
+                first: true,
+                last: false,
+                ..
+            }
+        ));
+        assert_eq!(rows.len(), 6);
+    }
+
+    #[test]
+    fn finished_turn_does_not_add_rollup_when_opened() {
+        let turn = TurnId::new();
+        let items: Vec<Item> = (0..6)
+            .map(|i| thought(&turn, &format!("s{i}"), ItemStatus::Completed))
+            .collect();
+        let work: Vec<usize> = (0..items.len()).collect();
+        let units = build_work_units(&items, &work);
+        let mut rows = Vec::new();
+        push_work_rows(
+            &mut rows,
+            &items,
+            &turn,
+            units,
+            false,
+            false,
+            &HashMap::new(),
+            |_| false,
+        );
+        assert_eq!(rows.len(), 6);
+        assert!(
+            rows.iter()
+                .all(|r| matches!(r, Row::WorkStep { active: false, .. }))
+        );
+    }
+
+    #[test]
+    fn live_work_updates_append_instead_of_splicing_earlier_rows() {
+        let old = vec![
+            Row::Item(0),
+            Row::Work {
+                turn_ix: 1,
+                open: true,
+                stats: WorkStats {
+                    steps: 1,
+                    reads: 1,
+                    ..Default::default()
+                },
+            },
+            Row::WorkStep {
+                reasoning: Some(1),
+                tools: vec![2],
+                active: true,
+                first: true,
+                last: true,
+            },
+        ];
+        let new = vec![
+            Row::Item(0),
+            Row::Work {
+                turn_ix: 1,
+                open: true,
+                stats: WorkStats {
+                    steps: 2,
+                    reads: 1,
+                    commands: 1,
+                    ..Default::default()
+                },
+            },
+            Row::WorkStep {
+                reasoning: Some(1),
+                tools: vec![2],
+                active: false,
+                first: true,
+                last: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(3),
+                tools: vec![4],
+                active: true,
+                first: false,
+                last: true,
+            },
+        ];
+        let plan = plan_row_sync(&old, &new, false, 2, Some(3), || None);
+        assert_eq!(plan.splices, vec![(3..3, 1)]);
+        assert_eq!(plan.remeasure, vec![1, 2]);
+        assert_eq!(plan.restore_row, None);
+    }
+
+    #[test]
+    fn rolling_window_shift_preserves_scrolled_up_step() {
+        let key = ItemId("rollup:t1:1".into());
+        let old = vec![
+            Row::Item(0),
+            Row::Work {
+                turn_ix: 1,
+                open: true,
+                stats: WorkStats {
+                    steps: 5,
+                    ..Default::default()
+                },
+            },
+            Row::WorkRollup {
+                key: key.clone(),
+                steps: 2,
+                tools: vec![],
+                expanded: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(3),
+                tools: vec![],
+                active: false,
+                first: true,
+                last: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(4),
+                tools: vec![],
+                active: false,
+                first: false,
+                last: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(5),
+                tools: vec![],
+                active: true,
+                first: false,
+                last: true,
+            },
+        ];
+        // Step 3 rolls into the rollup and step 6 arrives; reader was on step 4 (row 4).
+        let new = vec![
+            Row::Item(0),
+            Row::Work {
+                turn_ix: 1,
+                open: true,
+                stats: WorkStats {
+                    steps: 6,
+                    ..Default::default()
+                },
+            },
+            Row::WorkRollup {
+                key,
+                steps: 3,
+                tools: vec![],
+                expanded: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(4),
+                tools: vec![],
+                active: false,
+                first: true,
+                last: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(5),
+                tools: vec![],
+                active: false,
+                first: false,
+                last: false,
+            },
+            Row::WorkStep {
+                reasoning: Some(6),
+                tools: vec![],
+                active: true,
+                first: false,
+                last: true,
+            },
+        ];
+        let plan = plan_row_sync(&old, &new, false, 4, None, || None);
+        assert_eq!(plan.restore_row, None);
+        // Through the real list: still on step 4, and as far into it.
+        use gpui_kit::{ListAlignment, ListOffset, ListState, px};
+        let list = ListState::new(old.len(), ListAlignment::Top, px(0.));
+        list.scroll_to(ListOffset {
+            item_ix: 4,
+            offset_in_item: px(120.),
+        });
+        for (range, count) in plan.splices {
+            list.splice(range, count);
+        }
+        assert_eq!(list.item_count(), new.len());
+        let top = list.logical_scroll_top();
+        assert_eq!((top.item_ix, top.offset_in_item), (3, px(120.)));
+    }
+
+    #[test]
+    fn removing_trailing_rows_while_scrolled_up_never_leaves_anchor_past_end() {
+        let old = vec![Row::Item(0), Row::Item(1), Row::Pending];
+        let new = vec![Row::Item(0), Row::Item(1)];
+        let plan = plan_row_sync(&old, &new, false, 2, None, || None);
+        assert_eq!(plan.splices, vec![(2..3, 0)]);
+        assert_eq!(plan.restore_row, Some(1));
     }
 }
