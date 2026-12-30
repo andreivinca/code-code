@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::{AppStore, StoreEvent};
+use code_code_chat::changes::{Since, past_turn};
 use code_code_chat::shown::ShownThread;
 use code_code_core::Ide;
 use code_code_core::handle::WorkspaceHandle;
@@ -35,7 +36,8 @@ pub(super) enum Showing {
     /// The file at this path, opened in the editor.
     File(PathBuf),
     /// The Changes tab, this file's diff open (the first file's for `None`).
-    Changes(Option<PathBuf>),
+    /// The changes are those since `since`.
+    Changes { since: Since, first: Option<PathBuf> },
     /// A subagent of the thread, in a tab of the editor area.
     Subagent(Entity<AgentView>),
 }
@@ -45,7 +47,7 @@ impl Showing {
     fn show_in(self, view: &Entity<WorkspaceView>, window: &mut Window, cx: &mut App) {
         view.update(cx, |view, cx| match self {
             Showing::File(path) => view.open_file(path, window, cx),
-            Showing::Changes(first) => view.show_changes(first, cx),
+            Showing::Changes { since, first } => view.show_changes(since, first, cx),
             Showing::Subagent(subagent) => view.show_subagent(subagent, cx),
         });
     }
@@ -63,9 +65,9 @@ impl ChatAction {
             StoreEvent::OpenTurnDiff { thread_id, turn_id, path: None } => {
                 let folder = folder(thread_id, cx)?;
                 let first = first_change(store, thread_id, turn_id, cx).map(|rel_path| folder.join(rel_path));
-                (thread_id, ChatAction::Show(Showing::Changes(first)))
+                (thread_id, ChatAction::Show(Showing::Changes { since: since_turn(store, thread_id, turn_id, cx), first }))
             }
-            StoreEvent::ShowChanges { thread_id } => (thread_id, ChatAction::Show(Showing::Changes(None))),
+            StoreEvent::ShowChanges { thread_id } => (thread_id, ChatAction::Show(Showing::Changes { since: Since::Commit, first: None })),
             StoreEvent::OpenAgent { thread_id, item_id } => {
                 let subagent = cx.new(|cx| AgentView::new(store.clone(), thread_id.clone(), item_id.clone(), cx));
                 (thread_id, ChatAction::Show(Showing::Subagent(subagent)))
@@ -80,7 +82,7 @@ impl ChatAction {
     fn failure(&self) -> &'static str {
         match self {
             ChatAction::Show(Showing::File(_)) => "Could not open the file",
-            ChatAction::Show(Showing::Changes(_)) => "Could not show the changes",
+            ChatAction::Show(Showing::Changes { .. }) => "Could not show the changes",
             ChatAction::Show(Showing::Subagent(_)) => "Could not show the subagent",
             ChatAction::Run { .. } => "Could not open a terminal",
         }
@@ -93,6 +95,14 @@ fn first_change(store: &Entity<AppStore>, thread: &ThreadId, turn: &TurnId, cx: 
     let thread = store.read(cx).threads.get(thread)?.read(cx);
     let turn = thread.model.as_ref()?.turns.iter().find(|listed| listed.id == *turn)?;
     Some(turn.changes.as_ref()?.first()?.path.clone())
+}
+
+/// The choice of Changes that shows what turn `turn` of thread `thread` of `store` edited:
+/// the last commit for a turn without checkpoints, as outside Git.
+fn since_turn(store: &Entity<AppStore>, thread: &ThreadId, turn: &TurnId, cx: &App) -> Since {
+    let thread = store.read(cx).threads.get(thread).map(|thread| thread.read(cx));
+    let past = thread.and_then(|thread| past_turn(thread.model.as_ref()?, turn));
+    past.map_or(Since::Commit, Since::Turn)
 }
 
 /// The thread of a project's chat an action was asked of, as the chat kept it then.
@@ -179,7 +189,7 @@ impl Shell {
         match (place, &action) {
             (Some(ix), _) => self.activate(ix, window, cx),
             (None, ChatAction::Show(Showing::Subagent(_))) => {}
-            (None, ChatAction::Show(Showing::Changes(_))) => {
+            (None, ChatAction::Show(Showing::Changes { .. })) => {
                 self.show_error(action.failure(), &format!("{} is in no project open in code-code", dir.display()), cx);
                 return;
             }

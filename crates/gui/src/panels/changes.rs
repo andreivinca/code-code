@@ -3,6 +3,8 @@
 //! elsewhere (a chat's changed files), which selects it. A row's context menu shows its
 //! file in the explorer, and reverts it, or every file in its folder.
 
+mod since;
+
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -14,11 +16,15 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use code_code_core::git::{Change, ChangeKind, ChangeNode, change_tree};
+use code_code_chat::changes::Since;
+use code_code_core::git::{Change, ChangeKind, ChangeNode, Comparison, DiffRange, change_tree};
 use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::paths::same_path;
 use code_code_core::state::{ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, RepoChanges, Reply};
+use since::Source;
+
+use crate::shell::ChatPanel;
 use crate::theme;
 use crate::ui::{buttons, icons, panel_header, tree_row};
 
@@ -41,6 +47,20 @@ pub enum ChangesEvent {
 pub struct ChangesPanel {
     /// The workspace whose project's repository is shown.
     workspace: WeakWorkspaceHandle,
+    /// The chat whose selected thread the comparisons with its turns are of.
+    chat: Entity<ChatPanel>,
+    /// Since when the changes are shown, as chosen.
+    since: Since,
+    /// The branch last compared with, which Branch Diff compares with again.
+    base: Option<String>,
+    /// The repository's local branches, as last read.
+    branches: Vec<String>,
+    /// Where the changes shown, or on their way, come from.
+    source: Source,
+    /// How many files the working tree has changed, whatever is shown.
+    local_count: usize,
+    /// Why the comparison chosen could not be read.
+    error: Option<String>,
     root: Option<PathBuf>,
     changes: Vec<Change>,
     tree: Entity<TreeState>,
@@ -61,7 +81,7 @@ pub struct ChangesPanel {
 impl EventEmitter<ChangesEvent> for ChangesPanel {}
 
 impl ChangesPanel {
-    pub fn new(workspace: WeakWorkspaceHandle, state: SharedState, cx: &mut Context<Self>) -> Self {
+    pub fn new(workspace: WeakWorkspaceHandle, chat: Entity<ChatPanel>, state: SharedState, cx: &mut Context<Self>) -> Self {
         let tree = cx.new(|cx| TreeState::new(cx));
         // Commits, checkouts and stashes change the status without touching the
         // watched files, so look again now and then.
@@ -76,6 +96,13 @@ impl ChangesPanel {
         let layout = state.borrow().window.changes_layout;
         let mut this = Self {
             workspace,
+            chat,
+            since: Since::Commit,
+            base: None,
+            branches: Vec::new(),
+            source: Source::WorkingTree,
+            local_count: 0,
+            error: None,
             root: None,
             changes: Vec::new(),
             tree,
@@ -87,6 +114,7 @@ impl ChangesPanel {
             wanted: None,
             _poll: poll,
         };
+        this.load_branches(cx);
         this.refresh(cx);
         this
     }
@@ -98,6 +126,12 @@ impl ChangesPanel {
         }
     }
 
+    /// How many files the working tree has changed, whatever the panel shows.
+    pub fn local_count(&self) -> usize {
+        self.local_count
+    }
+
+    /// How many files the panel lists.
     pub fn count(&self) -> usize {
         self.changes.len()
     }
@@ -115,24 +149,26 @@ impl ChangesPanel {
     /// Ask the workspace for the status again; what was read last stays while the
     /// workspace cannot be asked.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.follow_source(cx);
         if self.refreshing {
             self.stale = true;
             return;
         }
-        let Some(request) = self.workspace.upgrade().map(|workspace| workspace.send(Command::GitChanges)) else {
+        let Some(workspace) = self.workspace.upgrade() else {
             return;
         };
+        let source = self.source.clone();
+        let command = match &source {
+            Source::Git(comparison) if !self.is_settled() => Command::GitCompare { comparison: comparison.clone() },
+            _ => Command::GitChanges,
+        };
+        let request = workspace.send(command);
         self.refreshing = true;
         cx.spawn(async move |this, cx| {
             let answer = request.await;
             let _ = this.update(cx, |this, cx| {
                 this.refreshing = false;
-                let read = if let Ok(Reply::Changes(repo)) = answer {
-                    this.take(repo, cx);
-                    true
-                } else {
-                    false
-                };
+                let read = source == this.source && this.receive(answer, cx);
                 if std::mem::take(&mut this.stale) {
                     this.refresh(cx);
                 } else if read {
@@ -143,22 +179,88 @@ impl ChangesPanel {
         .detach();
     }
 
+    /// Take the changes from where the choice now says, which the chat's thread and its
+    /// turns change too; back to the last commit once they no longer have what was chosen.
+    fn follow_source(&mut self, cx: &mut Context<Self>) {
+        let source = self.chosen_source(cx).unwrap_or_else(|| {
+            self.since = Since::Commit;
+            Source::WorkingTree
+        });
+        if source == self.source {
+            return;
+        }
+        self.source = source;
+        self.loaded = false;
+        self.error = None;
+        self.changes.clear();
+        self.fill_rows(cx);
+        cx.notify();
+    }
+
+    /// Whether the changes shown stay as they are: checkpoints don't change, so once they
+    /// are compared only the working tree's count is read again.
+    fn is_settled(&self) -> bool {
+        self.loaded && self.is_repo() && self.error.is_none() && matches!(self.source, Source::Git(Comparison::Turn { .. }))
+    }
+
+    /// Show what the workspace answered for the source shown; whether it had the changes.
+    fn receive(&mut self, answer: anyhow::Result<Reply>, cx: &mut Context<Self>) -> bool {
+        match answer {
+            Ok(Reply::Changes(repo)) => self.take_working_tree(repo, cx),
+            Ok(Reply::Compared { repo, local_count }) => self.take(Some(repo), local_count, cx),
+            Err(error) if self.source != Source::WorkingTree => {
+                self.error = Some(error.to_string());
+                self.changes.clear();
+                self.fill_rows(cx);
+                cx.notify();
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Take the working tree's changes as just read: to show, or only to count beside
+    /// those of a source that git isn't asked for.
+    fn take_working_tree(&mut self, repo: Option<RepoChanges>, cx: &mut Context<Self>) {
+        let local_count = repo.as_ref().map_or(0, |repo| repo.changes.len());
+        let repo = repo.map(|repo| {
+            let changes = match self.source {
+                Source::WorkingTree => repo.changes,
+                Source::Thread(_) => self.thread_changes(&repo.root, cx),
+                Source::Git(_) => self.changes.clone(),
+            };
+            RepoChanges { root: repo.root, changes }
+        });
+        self.take(repo, local_count, cx);
+    }
+
     /// Show `repo`, the repository's changes as just read; `None` outside a repository.
-    fn take(&mut self, repo: Option<RepoChanges>, cx: &mut Context<Self>) {
+    fn take(&mut self, repo: Option<RepoChanges>, local_count: usize, cx: &mut Context<Self>) {
+        let first = !self.loaded || self.error.is_some();
         self.loaded = true;
+        self.error = None;
         let (root, changes) = repo.map(|repo| (Some(repo.root), repo.changes)).unwrap_or_default();
-        if root != self.root || changes != self.changes {
+        if first || root != self.root || changes != self.changes {
             self.root = root;
             self.changes = changes;
             self.fill_rows(cx);
+            cx.notify();
+        }
+        if local_count != self.local_count {
+            self.local_count = local_count;
             cx.notify();
         }
     }
 
     /// Read the changes again, then select the file at `path` and show its diff; the
     /// first file when `path` is `None` or not among them.
-    pub fn show_change(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+    /// They are those since `since`.
+    pub fn show_change(&mut self, since: Since, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.since = since;
         self.wanted = Some(path);
+        // The button changes even when the changes of the choice are those already shown.
+        cx.notify();
         self.refresh(cx);
     }
 
@@ -238,15 +340,19 @@ impl Render for ChangesPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_layout(cx);
         let layout_switch = self.render_layout_switch(cx);
+        let selector = self.render_selector(cx);
+        let revertible = self.since == Since::Commit;
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         // How many files changed shows on the Changes tab, so only the other states are told here.
-        let status = match (&self.root, self.changes.len()) {
-            (None, _) if !self.loaded => Some("Reading changes..."),
-            (None, _) => Some("Not a git repository"),
-            (Some(_), 0) => Some("No changes"),
-            (Some(_), _) => None,
+        let status = match (&self.error, &self.root, self.changes.len()) {
+            (Some(error), _, _) => Some(SharedString::from(error)),
+            _ if !self.loaded => Some("Reading changes...".into()),
+            (None, None, _) => Some("Not a git repository".into()),
+            (None, Some(_), 0) => Some("No changes".into()),
+            (None, Some(_), _) => None,
         };
+        let turn_counts: Vec<Option<usize>> = self.changes.iter().map(|change| change.range.as_ref().and_then(DiffRange::turn_count)).collect();
         let kinds: Vec<ChangeKind> = self.changes.iter().map(|c| c.kind).collect();
         // In the list, each file's folder shows beside its name.
         let folders: Option<Vec<SharedString>> = (self.layout == ChangesLayout::List)
@@ -260,13 +366,15 @@ impl Render for ChangesPanel {
                     .px_1()
                     .gap_1()
                     .text_sm()
+                    .child(selector)
                     .child(layout_switch)
-                    .child(div().flex_1().min_w_0().truncate().text_color(muted).children(status))
+                    .child(div().flex_1())
                     .child(
                         buttons::icon_button("refresh-changes", IconName::RefreshCw, "Refresh", cx)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     ),
             )
+            .children(status.map(|status| div().p_2().text_sm().text_color(muted).child(status)))
             .when(!self.changes.is_empty(), |el| {
                 el.child(div().flex_1().min_h_0().text_sm().child(tree(&self.tree, move |ix, entry, selected, _, _| {
                     let item = entry.item();
@@ -279,6 +387,7 @@ impl Render for ChangesPanel {
                         }
                         None => (Icon::new(tree_row::folder_icon(entry)), rgb(theme::FOLDER).into()),
                     };
+                    let turns = change_index(&id).and_then(|i| turn_counts[i]);
                     let folder = file.and_then(|_| change_index(&id)).and_then(|i| folders.as_ref().map(|folders| folders[i].clone()));
                     let chevron = folders.is_none().then(|| tree_row::chevron(entry, muted));
                     let weak = weak.clone();
@@ -302,7 +411,12 @@ impl Render for ChangesPanel {
                                     el.child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(folder))
                                 })
                                 .when_some(file, |el, kind| {
-                                    el.child(div().flex_none().pr_2().text_xs().text_color(kind_color(kind)).child(kind.letter()))
+                                    let badge = div().flex_none().pr_2().text_xs();
+                                    el.child(match turns {
+                                        Some(1) => badge.text_color(muted).child("1 turn"),
+                                        Some(n) => badge.text_color(muted).child(format!("{n} turns")),
+                                        None => badge.text_color(kind_color(kind)).child(kind.letter()),
+                                    })
                                 }),
                         )
                         .on_click(move |_, _, cx| {
@@ -324,7 +438,7 @@ impl Render for ChangesPanel {
                         }))
                         .separator()
                     })
-                    .item(PopupMenuItem::new("Revert").disabled(changes.is_empty()).on_click(move |_, _, cx| {
+                    .item(PopupMenuItem::new("Revert").disabled(!revertible || changes.is_empty()).on_click(move |_, _, cx| {
                         let changes = changes.clone();
                         let _ = weak.update(cx, |_, cx| cx.emit(ChangesEvent::Revert(changes)));
                     }))
@@ -393,7 +507,7 @@ mod tests {
 
     #[test]
     fn compacts_single_child_folders() {
-        let change = |rel: &str| Change { path: rel.into(), rel: rel.into(), kind: ChangeKind::Modified, original: None };
+        let change = |rel: &str| Change { path: rel.into(), rel: rel.into(), kind: ChangeKind::Modified, original: None, range: None };
         let items = build_tree(&[change("src/Api/Controllers/A.cs"), change("src/Api/Controllers/B.cs"), change("README.md")]);
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].label.as_ref(), "src/Api/Controllers");
@@ -403,7 +517,7 @@ mod tests {
 
     #[test]
     fn lists_files_by_name_in_git_order() {
-        let change = |rel: &str| Change { path: rel.into(), rel: rel.into(), kind: ChangeKind::Modified, original: None };
+        let change = |rel: &str| Change { path: rel.into(), rel: rel.into(), kind: ChangeKind::Modified, original: None, range: None };
         let items = build_list(&[change("src/Api/A.cs"), change("README.md")]);
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_ref()).collect();
         assert_eq!(labels, ["A.cs", "README.md"]);

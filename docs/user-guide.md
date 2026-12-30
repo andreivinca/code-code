@@ -199,8 +199,8 @@ Open a nested folder separately to use its own Makefile.
   the project's machine, in its folder, and go on with the panel hidden or the window
   closed. Each agent gets code-code's MCP server without registering it, and its calls act on
   the chat's project unless they name another. A file the agent names, or one in the changed files under a turn, opens in the editor;
-  that card's **Open diff** shows the project's Changes tab with the turn's first file
-  selected and its diff open. A subagent's row opens it in a tab of the terminal panel: its prompt,
+  that card's **Open diff** shows what that turn edited in the project's Changes tab, as
+  choosing it among the **Past Turns** there does, with its first file selected and its diff open. A subagent's row opens it in a tab of the terminal panel: its prompt,
   the tools it ran, its messages and its report, live while it works; closing the tab
   leaves it running. A thread the agent started in code-code shows as a card with its status;
   clicking it opens that thread, in its own project's chat. The agent goes on by itself when that
@@ -273,6 +273,10 @@ Open a nested folder separately to use its own Makefile.
   it in the Solution Explorer, its folders opened. Right-click a file, or a folder for every file in it,
   and **Revert** to undo its changes once you
   confirm: it goes back to its last commit, and a new file is deleted.
+- The button at the top of **Changes** chooses since when: the last commit, where the checkout
+  left another branch (**Branch Diff**), the start of the selected thread, its last turn or one
+  of its **Past Turns**. **Thread Changes** lists the files the thread's turns edited, each with
+  its diff in every one of them. Only the changes since the last commit can be reverted.
 - The first time, the Projects panel, the Chat and the Solution Explorer show; the Lead and the
   editor area are hidden, and the editor area shows once a file opens.
 - The layout is remembered: which panels are shown or hidden (the editor area too), their

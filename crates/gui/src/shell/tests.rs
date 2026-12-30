@@ -14,6 +14,7 @@ use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::project_threads::CreationState;
 use agent_chat_ui::store::{AppStore, StoreEvent};
 use bytes::Bytes;
+use code_code_chat::changes::Since;
 use code_code_chat::runtime as chat_runtime;
 use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
@@ -59,6 +60,9 @@ const ANSWER: &str = "Done.";
 /// go on working.
 const START_THREAD: &str = "Say you started ";
 
+/// What starts a message that has the agent write the file the rest names, in its folder.
+const WRITE_FILE: &str = "Write ";
+
 /// The host's settings. Titles and suggested messages are written by the agent's own
 /// program, which would run on the account of whoever runs the tests.
 const HOST_SETTINGS: &str = "[titles]\ngenerate = false\n\n[threads]\nsuggest_next = false\n";
@@ -81,6 +85,7 @@ impl Harness for Agent {
     fn open_session(&self, config: SessionConfig) -> anyhow::Result<SessionHandle> {
         self.cwds.lock().unwrap().push(config.cwd.clone());
         let (handle, mut ends) = SessionHandle::pair();
+        let cwd = config.cwd.clone();
         let session = config.resume.or(config.new_session_id).unwrap_or_else(|| "session".to_owned());
         tokio::spawn(async move {
             ends.emit(HarnessEvent::SessionReady { native_session_id: session, model: None, slash_commands: Vec::new(), models: Vec::new() });
@@ -99,6 +104,9 @@ impl Harness for Agent {
                             let result = ToolResult { output: serde_json::json!({ "thread_id": started }).to_string(), ..ToolResult::default() };
                             ends.emit(HarnessEvent::ItemCompleted { native_id: id, body: None, tool_result: Some(result), status: ItemStatus::Completed });
                             continue;
+                        }
+                        if let Some(file) = input.text.strip_prefix(WRITE_FILE) {
+                            std::fs::write(cwd.join(file), "written by the agent\n").unwrap();
                         }
                         let id = format!("{turn}-answer");
                         ends.emit(HarnessEvent::ItemStarted { native_id: id.clone(), body: ItemBody::AssistantMessage { text: String::new() }, parent: None });
@@ -498,8 +506,13 @@ impl Fixture {
     /// Send thread `id` of `app` a message, as its chat does, and wait until its agent
     /// answered.
     fn send(&self, id: &ThreadId, cx: &mut TestAppContext) {
+        self.say(id, "Go", cx);
+    }
+
+    /// Send `text` to the thread `id`, and wait for the agent's answer.
+    fn say(&self, id: &ThreadId, text: &str, cx: &mut TestAppContext) {
         let store = cx.update(|cx| self.store(&self.app, cx).unwrap());
-        cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Go".into(), Vec::new(), cx)));
+        cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), text.into(), Vec::new(), cx)));
         self.until("the agent answered", cx, |this, cx| {
             let store = this.store(&this.app, cx).unwrap();
             let thread = store.read(cx).listed_threads().find(|thread| thread.id == *id).cloned();

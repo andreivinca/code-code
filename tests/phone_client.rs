@@ -480,3 +480,38 @@ async fn a_revert_takes_only_the_changes_as_the_phone_was_given_them() {
     assert!(changes.iter().all(|change| change["revert_version"].is_string()), "{left}");
     assert!(!changes.iter().any(|change| change["relative_path"] == "c.txt"));
 }
+
+#[tokio::test]
+async fn phone_reads_only_the_requested_turn_after_later_edits() {
+    let computer = Computer::start().await;
+    let project = computer.home().join("work/api");
+    let path = project.join("a.txt");
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git").current_dir(&project)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let commit = |text| {
+        std::fs::write(&path, text).unwrap();
+        git(&["add", "a.txt"]);
+        git(&["commit", "-qm", text]);
+        git(&["rev-parse", "HEAD"])
+    };
+    let before = commit("before");
+    let after = commit("edited");
+    std::fs::write(&path, "later").unwrap();
+    let (session, _, _relay) = computer.connect().await;
+    let args = serde_json::json!({"project":project, "comparison":{"Turn":{"before":before,"after":after}}, "include_revert_versions":true});
+    let listing = session.call(calls::tool("get_git_changes", args)).await.unwrap();
+    assert_eq!(listing["compared"], true);
+    assert_eq!(listing["changes"][0]["relative_path"], "a.txt");
+    assert!(listing["changes"][0].get("revert_version").is_none());
+    for range in [listing["changes"][0]["range"].clone(), serde_json::json!({"Turns":[[before,after]]})] {
+        let args = serde_json::json!({"project":project, "path":path, "range":range, "diff":true});
+        let patch = session.call(calls::tool("get_git_changes", args)).await.unwrap();
+        let diff = patch["changes"][0]["diff"].as_str().unwrap();
+        assert!(diff.contains("+edited") && !diff.contains("later"), "{diff}");
+    }
+}

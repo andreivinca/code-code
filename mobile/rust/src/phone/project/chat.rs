@@ -142,7 +142,13 @@ impl ProjectScreen {
                 let machine = self.machine.read(cx).id().to_owned();
                 cx.emit(Ask::File { machine, target, path: paths::spelled_join(&cwd, rel_path) });
             }
-            StoreEvent::OpenTurnDiff { path: None, .. } | StoreEvent::ShowChanges { .. } if self.project.is_some() => self.show(Page::Changes, window, cx),
+            StoreEvent::OpenTurnDiff { turn_id, path: None, .. } if self.project.is_some() => {
+                self.show(Page::Changes, window, cx);
+                if let Some(changes) = self.tools.changes.clone().filter(|_| self.page == Page::Changes) {
+                    changes.update(cx, |changes, cx| changes.select_turn(turn_id, cx));
+                }
+            }
+            StoreEvent::ShowChanges { .. } if self.project.is_some() => self.show(Page::Changes, window, cx),
             StoreEvent::ShowPage { page, .. } if self.project.is_some() => self.show(Page::of(*page), window, cx),
             StoreEvent::OpenAgent { thread_id, item_id } => {
                 let subagent = cx.new(|cx| AgentView::new(store.clone(), thread_id.clone(), item_id.clone(), cx));

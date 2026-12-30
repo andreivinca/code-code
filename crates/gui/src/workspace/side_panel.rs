@@ -10,6 +10,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use code_code_chat::changes::Since;
 use code_code_core::git::{Change, ChangeKind};
 use code_code_core::state::RightPanelTab;
 use code_code_core::workspace::Command;
@@ -159,9 +160,10 @@ impl WorkspaceView {
 
     /// Show the Changes tab, with the file at `path` selected and its diff open; the
     /// first file when `path` is `None` or not among the changes.
-    pub fn show_changes(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+    /// It shows the changes since `since`.
+    pub fn show_changes(&mut self, since: Since, path: Option<PathBuf>, cx: &mut Context<Self>) {
         self.set_right_tab(RightPanelTab::Changes);
-        self.changes.update(cx, |changes, cx| changes.show_change(path, cx));
+        self.changes.update(cx, |changes, cx| changes.show_change(since, path, cx));
         cx.notify();
     }
 

@@ -5,6 +5,7 @@ mod preview;
 use std::path::Path;
 use std::sync::Arc;
 
+use code_code_core::git::DiffRange;
 use code_code_core::{document, paths};
 use code_code_document_ui::source_editor;
 use code_code_touch_kit::{TOUCH_TARGET, file_image};
@@ -29,7 +30,7 @@ impl Global for ContextLines {}
 #[derive(Clone)]
 enum Source {
     File(Option<Target>),
-    Diff { target: Target, lines: u16 },
+    Diff { target: Target, lines: u16, range: Option<DiffRange> },
 }
 
 /// A file's screen.
@@ -85,9 +86,9 @@ impl FileScreen {
         self.position.is_some()
     }
 
-    pub(super) fn diff(machine: Entity<Machine>, target: Target, path: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn diff(machine: Entity<Machine>, target: Target, path: String, range: Option<DiffRange>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let lines = cx.try_global::<ContextLines>().map_or(3, |choice| choice.0);
-        Self::open(machine, Source::Diff { target, lines }, path, window, cx)
+        Self::open(machine, Source::Diff { target, lines, range }, path, window, cx)
     }
 
     fn open(machine: Entity<Machine>, source: Source, path: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -101,7 +102,7 @@ impl FileScreen {
         let source = self.source.clone();
         let reading = self.machine.read(cx).with_session(move |session| async move {
             match source {
-                Source::Diff { target, lines } => tools::git_diff(session, target, path, lines).await.map(Loaded::Diff),
+                Source::Diff { target, lines, range } => tools::git_diff(session, target, path, lines, range).await.map(Loaded::Diff),
                 Source::File(target) if document::is_image(Path::new(&path)) => {
                     let bytes = tools::read_bytes(session, target, &path).await?;
                     Ok(Loaded::Image(Arc::new(file_image(Path::new(&path), bytes)?)))

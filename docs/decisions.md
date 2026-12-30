@@ -325,8 +325,8 @@ Short records of choices that are not obvious from the code. Newest last.
   left on its list opens on it again.
 - **Amended:** what a chat asks of Agentloft's side panel opens in the IDE instead, in the
   project holding the thread's folder. A turn's **Open diff** shows its Changes tab with the
-  turn's first file selected and its diff open (the working tree's changes, not the turn's
-  own); a subagent is a tab of its terminal panel showing Agentloft's subagent view, a tab of
+  turn's first file selected and its diff open (at first the working tree's changes; now the
+  turn's own, as chosen among the Past Turns there); a subagent is a tab of its terminal panel showing Agentloft's subagent view, a tab of
   the window's own, as the Debug tab, not one the engine keeps (since D-31, a tab of the
   editor area). The window acts once the
   chat's update is over, since showing a project updates the panels holding the chat.

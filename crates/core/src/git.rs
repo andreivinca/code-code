@@ -11,8 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::paths::canonical;
 use crate::process;
 
+mod compare;
 mod revert;
 
+pub(crate) use compare::compare;
+pub use compare::{Comparison, DiffRange};
 pub use revert::{Reviewed, revert, revert_reviewed, revert_versions};
 
 /// What lists the working tree's changes, in the form [`parse_status`] reads.
@@ -70,6 +73,10 @@ pub struct Change {
     /// The path before a rename, relative to the repository root, with `/` separators.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<String>,
+    /// The versions its diff is between; `None` for a change of the working tree, whose
+    /// diff is against HEAD and which alone can be reverted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<DiffRange>,
 }
 
 /// A git command to run in `dir`, without input and without a console window.
@@ -314,7 +321,7 @@ fn listed(root: &Path, out: &[u8]) -> Vec<Listed> {
         let (rel, exact) = text_path(rel);
         let exact = exact && original.as_ref().is_none_or(|(_, exact)| *exact);
         let original = original.map(|(original, _)| original);
-        changes.push(Listed { change: Change { path: root.join(native(&rel)), rel, kind, original }, exact });
+        changes.push(Listed { change: Change { path: root.join(native(&rel)), rel, kind, original, range: None }, exact });
     }
     changes.sort_by_key(|listed| listed.change.rel.to_lowercase());
     changes
@@ -331,13 +338,18 @@ fn text_path(bytes: &[u8]) -> (String, bool) {
 }
 
 /// The unified diff of one file against HEAD (staged and unstaged together).
+/// A change with a range has its diff in it, or why git cannot compare it.
 pub fn diff(root: &Path, change: &Change) -> String {
-    diff_with_context(root, change, None)
+    diff_with_context(root, change, None).unwrap_or_else(|error| error)
 }
 
 /// Use Git's configured context unless the caller chose a line count.
-pub fn diff_with_context(root: &Path, change: &Change, context: Option<u16>) -> String {
+/// An error when git cannot compare the change's range.
+pub fn diff_with_context(root: &Path, change: &Change, context: Option<u16>) -> Result<String, String> {
     let unified = context.map(|lines| format!("--unified={lines}"));
+    if let Some(range) = &change.range {
+        return range.patch(root, change, unified.as_deref());
+    }
     let run = |args: &[&str]| {
         let mut command = vec!["diff", "--no-color"];
         command.extend(unified.as_deref());
@@ -353,7 +365,7 @@ pub fn diff_with_context(root: &Path, change: &Change, context: Option<u16>) -> 
             .filter(|p| !p.is_empty())
             .or_else(|| run(&["--cached", "--", rel])),
     };
-    patch.unwrap_or_default()
+    Ok(patch.unwrap_or_default())
 }
 
 /// Bound a single-file preview for transfer and for the phone's row layout.
@@ -492,6 +504,57 @@ mod repo_tests {
     fn run(dir: &Path, args: &[&str]) {
         let ok = Command::new("git").arg("-C").arg(dir).args(args).output().map(|o| o.status.success()).unwrap_or(false);
         assert!(ok, "git {args:?} failed");
+    }
+
+    #[test]
+    fn comparisons_use_the_common_ancestor_or_the_two_turn_checkpoints() {
+        use super::{Comparison, compare, diff, git_checked};
+
+        let repo = std::env::temp_dir().join(format!("code-code-compare-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        let commit = || {
+            run(&repo, &["add", "."]);
+            run(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "snapshot"]);
+            git_checked(&repo, &["rev-parse", "HEAD"]).unwrap().trim().to_owned()
+        };
+        std::fs::write(repo.join("edit.txt"), "before").unwrap();
+        std::fs::write(repo.join("first.txt"), "rename").unwrap();
+        let before = commit();
+        run(&repo, &["branch", "feature"]);
+        std::fs::write(repo.join("main-only.txt"), "main").unwrap();
+        commit();
+        run(&repo, &["switch", "feature"]);
+        run(&repo, &["mv", "first.txt", "new name.txt"]);
+        std::fs::write(repo.join("edit.txt"), "after").unwrap();
+        let after = commit();
+        std::fs::write(repo.join("edit.txt"), "later").unwrap();
+        std::fs::write(repo.join("scratch.txt"), "scratch").unwrap();
+        let local = status(&repo).unwrap();
+        let branch = compare(&repo, Comparison::Branch("main".into()), &local).unwrap();
+        assert_eq!(branch.iter().map(|c| c.rel.as_str()).collect::<Vec<_>>(), ["edit.txt", "new name.txt", "scratch.txt"]);
+        assert!(diff(&repo, &branch[0]).contains("+later"));
+        assert!(diff(&repo, &branch[2]).contains("+scratch"));
+        let turn = compare(&repo, Comparison::Turn { before: before.clone(), after: after.clone() }, &local).unwrap();
+        assert_eq!(turn.len(), 2);
+        let patch = diff(&repo, &turn[0]);
+        assert!(patch.contains("-before") && patch.contains("+after") && !patch.contains("later"));
+        assert_eq!(turn[1].original.as_deref(), Some("first.txt"));
+        assert!(diff(&repo, &turn[1]).contains("rename from first.txt"));
+        assert!(revert(&repo, &turn[0]).is_err());
+        assert_eq!(std::fs::read_to_string(repo.join("edit.txt")).unwrap(), "later");
+
+        // A separate edit between the two turns must not be shown as an addition.
+        let between = commit();
+        std::fs::write(repo.join("edit.txt"), "final").unwrap();
+        let end = commit();
+        let mut file = turn[0].clone();
+        file.range = Some(super::DiffRange::Turns(vec![(before, after), (between, end)]));
+        let patch = diff(&repo, &file);
+        assert_eq!(patch.matches("diff --git").count(), 2);
+        assert!(patch.contains("+after") && patch.contains("+final") && !patch.contains("+later"));
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]

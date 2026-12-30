@@ -70,6 +70,9 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
             assert_eq!(width - chat.right(), first.left());
             assert_eq!(chat.size.height, last.size.height);
             assert!((chat.size.width - last.size.width).abs() <= gpui_kit::px(1.));
+            let since = window.find("changes-since").bounds();
+            assert_eq!(since.size.height, code_code_touch_kit::TOUCH_TARGET);
+            assert!(since.right() <= window.find("changes-as-list").bounds().left());
             for id in ["changes-as-list", "changes-as-tree"] {
                 let bounds = window.find(id).bounds();
                 assert_eq!(bounds.size, gpui_kit::size(gpui_kit::px(44.), gpui_kit::px(44.)), "{id}");
@@ -346,4 +349,77 @@ fn a_machine_without_revert_versions_gets_no_revert(cx: &mut TestAppContext) {
     fixture.settle(cx);
     assert_eq!(fixture.machine.calls("revert_git_changes"), 0);
     assert!(fixture.shows(&"change-0".into(), cx));
+}
+
+#[gpui_kit::test]
+fn changes_switches_between_thread_and_working_tree(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.open_page("changes", cx);
+    fixture.wait("change-0", false, cx);
+    fixture.finish_page_entrance(cx);
+    fixture.tap("changes-since", cx);
+    fixture.wait(("sheet-check", 3usize), false, cx);
+    fixture.tap_label("Thread Changes", cx);
+    fixture.settle(cx);
+    fixture.tap("changes-since", cx);
+    fixture.wait(("sheet-check", 1usize), false, cx);
+    fixture.tap_label("Last Commit", cx);
+    fixture.wait("change-0", false, cx);
+}
+
+#[gpui_kit::test]
+fn branch_picker_returns_to_changes_before_closing(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.open_page("changes", cx);
+    fixture.wait("change-0", false, cx);
+    fixture.finish_page_entrance(cx);
+    fixture.tap("changes-since", cx);
+    for system_back in [true, false] {
+        fixture.tap_label("Branch Diff", cx);
+        fixture.wait("changes-menu-back", false, cx);
+        if system_back {
+            assert!(fixture.back(cx));
+        } else {
+            fixture.tap("changes-menu-back", cx);
+        }
+        fixture.wait(("sheet-check", 3usize), false, cx);
+    }
+    assert!(fixture.back(cx));
+    fixture.wait(("sheet-check", 3usize), true, cx);
+    fixture.wait("changes-since", false, cx);
+}
+
+#[gpui_kit::test]
+fn a_turn_s_open_diff_chooses_that_turn(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.wait("composer-card", false, cx);
+    let store = fixture.phone.read_with(cx, |phone, cx| {
+        let (_, project) = phone.shown_project().unwrap();
+        project.read(cx).chat_store().unwrap().clone()
+    });
+    let turn = store.update(cx, |store, cx| {
+        let thread = store.selected_thread().unwrap();
+        thread.update(cx, |thread, _| {
+            let turn = &mut thread.model.as_mut().unwrap().turns[0];
+            turn.checkpoint_before = Some("a".repeat(40));
+            turn.checkpoint_after = Some("b".repeat(40));
+            turn.changes = serde_json::from_value(serde_json::json!([{ "path": "only-here.rs", "added": 1, "removed": 0, "binary": false }])).unwrap();
+            turn.clone()
+        })
+    });
+    store.update(cx, |store, cx| store.open_turn_diff(turn.thread_id, turn.id, None, cx));
+    fixture.wait("changes-since", false, cx);
+    fixture.wait("change-0", false, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        window.find_by_label(&format!("Turn {}", turn.ordinal));
+        assert!(window.try_find("change-1").is_none(), "the working tree's changes show");
+    })
+    .unwrap();
 }

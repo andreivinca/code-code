@@ -45,12 +45,18 @@ pub fn output_of(mut command: Command) -> anyhow::Result<String> {
 }
 
 /// What `command` printed to stdout, as [`output_of`] gives it, `input` being all it reads.
+/// The input is written while the output is read: a command that answers as it reads
+/// would otherwise wait for its output to be taken, and this for its input to be.
 pub fn output_given(mut command: Command, input: &str) -> anyhow::Result<String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| format!("Could not run {program}"))?;
-    let written = child.stdin.take().map_or(Ok(()), |mut stdin| stdin.write_all(input.as_bytes()));
-    let output = child.wait_with_output().with_context(|| format!("Could not run {program}"))?;
-    let printed = printed(&program, output)?;
+    let stdin = child.stdin.take();
+    let (written, output) = std::thread::scope(|scope| {
+        let writing = scope.spawn(move || stdin.map_or(Ok(()), |mut stdin| stdin.write_all(input.as_bytes())));
+        let output = child.wait_with_output();
+        (writing.join().expect("writing to a pipe does not panic"), output)
+    });
+    let printed = printed(&program, output.with_context(|| format!("Could not run {program}"))?)?;
     written.with_context(|| format!("{program} did not read its input"))?;
     Ok(printed)
 }
@@ -211,5 +217,11 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(200));
         let alive = Command::new("kill").args(["-0", &grandchild]).stderr(Stdio::null()).status().unwrap().success();
         assert!(!alive, "grandchild {grandchild} survived");
+    }
+
+    #[test]
+    fn a_command_that_answers_as_it_reads_gets_all_its_input() {
+        let input = "a line of the input\n".repeat(50_000);
+        assert_eq!(output_given(command("cat"), &input).unwrap(), input);
     }
 }

@@ -469,7 +469,7 @@ mod tests {
 
     #[test]
     fn a_markdown_file_s_changes_are_not_rendered() {
-        let change = Change { path: "README.md".into(), rel: "README.md".into(), kind: ChangeKind::Modified, original: None };
+        let change = Change { path: "README.md".into(), rel: "README.md".into(), kind: ChangeKind::Modified, original: None, range: None };
         let doc = Document::new("README.md".into(), Content::Diff { change, root: ".".into(), patch: None });
         assert_eq!(doc.file_view(), None);
     }
@@ -477,7 +477,7 @@ mod tests {
     #[test]
     fn an_image_s_changes_open_as_its_picture_unless_it_was_deleted() {
         let dir = scratch_dir("image-changes");
-        let change = |kind| Change { path: dir.join("icon.png"), rel: "icon.png".into(), kind, original: None };
+        let change = |kind| Change { path: dir.join("icon.png"), rel: "icon.png".into(), kind, original: None, range: None };
         workspace().update(|w| {
             w.open_diff(change(ChangeKind::Untracked), dir.clone());
             assert!(matches!(w.docs()[0].content, Content::Image));

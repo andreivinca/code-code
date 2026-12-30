@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use agent_chat_ui::chat::ChatView;
-use agent_chat_ui::store::ProjectGit;
+use agent_chat_ui::store::{ProjectGit, ThreadState};
 use code_code_chat::link::Opener;
 use code_code_core::Ide;
 use code_code_core::ide::{ChatSelection, ProjectRef};
@@ -148,6 +148,16 @@ impl ChatPanel {
             self.focus_message(window, cx);
         }
         cx.notify();
+    }
+
+    /// This checkout's selected conversation.
+    pub(crate) fn conversation<'a>(&self, workspace: WorkspaceId, cx: &'a App) -> Option<&'a ThreadState> {
+        if self.shown_workspace != Some(workspace) {
+            return None;
+        }
+        let chat = self.chats.get(self.active.as_ref()?)?;
+        let id = chat.shown_thread(cx)?;
+        Some(chat.store.read(cx).threads.get(&id)?.read(cx))
     }
 
     /// A notice hides the previous checkout, including its branch and change count.

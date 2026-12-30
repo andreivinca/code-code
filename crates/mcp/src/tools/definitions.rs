@@ -672,9 +672,29 @@ impl Tool {
             Tool::GetGitChanges => json!({
                 "name": name,
                 "title": "Get git changes",
-                "description": "The changes of the project's git working tree, as the Source Control panel lists them, with the repository's folder and the branch checked out (null when the head is detached): path, relative path, a rename's original_relative_path and kind (modified, added, deleted, renamed, untracked, conflicted), with diff=true each file's diff against HEAD, and with include_revert_versions=true each change's revert_version (or revert_unavailable, why it has none) for revert_git_changes' reviewed_changes.",
+                "description": "The changes of the project's git working tree, as the Source Control panel lists them, with the repository's folder and the branch checked out (null when the head is detached): path, relative path, a rename's original_relative_path and kind (modified, added, deleted, renamed, untracked, conflicted), with diff=true each file's diff against HEAD, and with include_revert_versions=true each change's revert_version (or revert_unavailable, why it has none) for revert_git_changes' reviewed_changes. With comparison, the files that differ in it instead, each with the range its diff is in, and compared=true.",
                 "inputSchema": schema(json!({
                     "path": { "type": "string", "description": "Return only the change at this absolute path from a previous listing. Its diff is limited to 2000 lines and 512 KiB, with diff_truncated=true if shortened." },
+                    "comparison": {
+                        "type": "object",
+                        "description": "Compare instead of listing the working tree's changes: { Branch: name } is the working tree with where the checkout left that local branch, { Turn: { before, after } } two commits, such as the checkpoints around a chat's turn.",
+                        "properties": {
+                            "Branch": { "type": "string" },
+                            "Turn": { "type": "object", "properties": { "before": { "type": "string" }, "after": { "type": "string" } }, "required": ["before", "after"] },
+                        },
+                        "minProperties": 1,
+                        "maxProperties": 1,
+                    },
+                    "range": {
+                        "type": "object",
+                        "description": "With path, only that file's change in this range, as a comparison gave it: { Single: { from, to } }, two commits (to is null for the working tree), or { Turns: [[before, after], ...] }, a diff for each pair of commits, oldest first.",
+                        "properties": {
+                            "Single": { "type": "object", "properties": { "from": { "type": "string" }, "to": { "type": ["string", "null"] } }, "required": ["from"] },
+                            "Turns": { "type": "array", "items": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2 } },
+                        },
+                        "minProperties": 1,
+                        "maxProperties": 1,
+                    },
                     "context_lines": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Unchanged lines on each side of a diff hunk. Defaults to Git’s configured context." },
                     "diff": { "type": "boolean", "description": "Include each file's unified diff (default false).", "default": false },
                     "include_revert_versions": { "type": "boolean", "description": "Include each change's revert_version, which reverting by reviewed_changes checks (default false).", "default": false },

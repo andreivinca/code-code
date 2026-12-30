@@ -6,13 +6,18 @@
 //! folder's revert takes only the files the filter shows; the confirmation
 //! says how many and which, and the revert goes only through the connection
 //! the changes were read through, with the machine's versions of them as they
-//! were shown: the machine refuses it when one changed since.
+//! were shown: the machine refuses it when one changed since. A menu ([`since`])
+//! chooses a comparison in their place, whose changes can't be reverted.
+
+mod since;
 
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
+use agent_chat_ui::store::ThreadState;
+use code_code_chat::changes::Since;
 use code_code_core::document;
 use code_code_core::git::{ChangeKind, ChangeNode, change_tree};
 use code_code_remote_client::Session;
@@ -56,8 +61,14 @@ const EFFECTS_OVERDRAW: f32 = 80.;
 pub(super) struct ChangesView {
     machine: Entity<Machine>,
     target: Target,
+    /// The thread shown, whose turns can be compared.
+    thread: Option<Entity<ThreadState>>,
+    since: Since,
+    /// The repository's folder there, once the machine said it.
+    root: Option<String>,
     shown: Shown,
     /// The connection the changes shown were read through, which a revert goes through.
+    /// None for those of a comparison.
     seen: Option<Session>,
     /// What the paths of the changes shown hold.
     filter: Entity<InputState>,
@@ -131,6 +142,9 @@ impl ChangesView {
         Self {
             machine,
             target,
+            thread: None,
+            since: Since::Commit,
+            root: None,
             shown: Shown::Loading,
             seen: None,
             filter,
@@ -145,6 +159,16 @@ impl ChangesView {
         }
     }
 
+    /// Show the changes as they are now, beside `thread`; those since the last commit
+    /// when another thread was shown before.
+    pub(super) fn show(&mut self, thread: Option<Entity<ThreadState>>, cx: &mut Context<Self>) {
+        if self.thread != thread {
+            self.thread = thread;
+            self.choose(Since::Commit, cx);
+        }
+        self.load(cx);
+    }
+
     /// Ask the machine for the changes again; while a revert runs, the
     /// changes it answers with are those read, as a read meanwhile could
     /// answer with the changes from before it.
@@ -153,15 +177,34 @@ impl ChangesView {
             return;
         }
         self.error = None;
+        cx.notify();
+        if let Some(changes) = self.recorded_changes(cx) {
+            self.loading = None;
+            self.shown = Shown::Changes(changes);
+            self.lay_out_again(cx);
+            return;
+        }
+        let comparison = self.since.comparison(self.turns(cx));
+        if self.since != Since::Commit && comparison.is_none() {
+            self.loading = None;
+            self.shown = Shown::Failed("Turn data unavailable.".into());
+            return;
+        }
         let target = self.target.clone();
-        let loading = self.machine.read(cx).with_session(move |session| async move { Ok((tools::git_changes(session.clone(), target).await?, session)) });
+        let loading = self.machine.read(cx).with_session(move |session| async move {
+            match comparison {
+                Some(comparison) => Ok((tools::compared_changes(session, target, comparison).await?, None)),
+                None => Ok((tools::git_changes(session.clone(), target).await?, Some(session))),
+            }
+        });
         self.loading = Some(cx.spawn(async move |this, cx| {
             let loaded = loading.await;
             let _ = this.update(cx, |this, cx| {
                 match loaded {
                     Ok((changes, session)) => {
+                        this.root = changes.repository.clone();
                         this.shown = Shown::Changes(changes);
-                        this.seen = Some(session);
+                        this.seen = session;
                     }
                     Err(err) => this.shown = Shown::Failed(format!("{err:#}")),
                 }
@@ -260,6 +303,7 @@ impl ChangesView {
     }
 
     /// The filter and a required choice of list or tree layout.
+    /// Since when the changes are shown is chosen beside the layout.
     fn toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let filter = Input::new(&self.filter).large().cleanable(true).prefix(Icon::new(IconName::Search).text_color(p.muted_foreground));
         let switch = ui::icon_segments(
@@ -275,7 +319,8 @@ impl ChangesView {
                 this.lay_out_again(cx);
             }),
         );
-        h_flex().px(p.gutter).pb_2().gap_2().items_center().child(div().flex_1().min_w_0().child(filter)).child(switch)
+        let choices = h_flex().gap_2().justify_between().child(self.since_button(p, cx)).child(switch);
+        v_flex().px(p.gutter).pb_2().gap_2().child(choices).child(filter)
     }
 
     /// The rows of `changes` the filter keeps, in the chosen layout.
@@ -367,7 +412,7 @@ impl ChangesView {
             .child(div().whitespace_nowrap().child(label.to_owned()))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&toggled, cx)))
             .test_support()
-            .context_sheet(self.revert_menu(label.to_owned(), Picked::Folder(path.to_owned()), cx))
+            .when(self.is_revertible(), |row| row.context_sheet(self.revert_menu(label.to_owned(), Picked::Folder(path.to_owned()), cx)))
             .into_any_element()
     }
 
@@ -378,10 +423,10 @@ impl ChangesView {
         let (folder, name) = folder_and_name(change);
         let deleted = change.kind == ChangeKind::Deleted;
         let machine = self.machine.read(cx).id().to_owned();
-        let ask = if !deleted && document::is_image(Path::new(&change.path)) {
+        let ask = if change.range.is_none() && !deleted && document::is_image(Path::new(&change.path)) {
             Ask::File { machine, target: Some(self.target.clone()), path: change.path.clone() }
         } else {
-            Ask::Diff { machine, target: self.target.clone(), path: change.path.clone() }
+            Ask::Diff { machine, target: self.target.clone(), path: change.path.clone(), range: change.range.clone() }
         };
         let in_list = depth.is_none();
         ui::tree_row(SharedString::from(format!("change-{ix}")), depth.unwrap_or_default(), p)
@@ -393,8 +438,13 @@ impl ChangesView {
             .child(ui::detail(change.kind.letter(), kind_color(change.kind)).ml_auto().flex_none())
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ask.clone())))
             .test_support()
-            .context_sheet(self.revert_menu(name.to_owned(), Picked::File(change.relative_path.clone()), cx))
+            .when(self.is_revertible(), |row| row.context_sheet(self.revert_menu(name.to_owned(), Picked::File(change.relative_path.clone()), cx)))
             .into_any_element()
+    }
+
+    /// Whether the changes shown are the working tree's, which can be reverted.
+    fn is_revertible(&self) -> bool {
+        self.since == Since::Commit
     }
 
     /// The menu a long press opens on a row: Revert, of what `picked` names,
@@ -535,7 +585,7 @@ mod tests {
     use crate::tools::Change;
 
     fn change(path: &str, kind: &str) -> Change {
-        Change { path: format!("/repo/{path}"), relative_path: path.to_owned(), original_relative_path: None, kind: ChangeKind::named(kind).unwrap(), revert_version: Some(format!("v1:{path}")), revert_unavailable: None }
+        Change { path: format!("/repo/{path}"), relative_path: path.to_owned(), original_relative_path: None, kind: ChangeKind::named(kind).unwrap(), revert_version: Some(format!("v1:{path}")), revert_unavailable: None, range: None }
     }
 
     #[test]

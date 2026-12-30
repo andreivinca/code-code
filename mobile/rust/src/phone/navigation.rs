@@ -3,6 +3,7 @@
 
 use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::panel::agent::AgentView;
+use code_code_core::git::DiffRange;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::{AnyElement, AnyView, App, AppContext as _, Context, Entity, EventEmitter, IntoElement as _, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div};
 use gpui_kit_material::motion::page_enter;
@@ -64,7 +65,7 @@ pub enum Ask {
     /// Return to the draft that was waiting for this workspace, if any.
     ThreadSetupCancelled,
     /// The Git patch for a changed file in this workspace.
-    Diff { machine: String, target: Target, path: String },
+    Diff { machine: String, target: Target, path: String, range: Option<DiffRange> },
     /// An editor jump: a place in a file of `target`.
     Navigate { machine: String, target: Target, path: String, line: usize, column: usize },
     /// A file of the machine, at `path` there, from the explorer or
@@ -225,9 +226,9 @@ impl Phone {
                 self.push_here(cx.new(|cx| terminal::TerminalScreen::new(machine, target, terminal, window, cx)), window, cx);
             }
             Ask::Subagent(subagent) => self.push_here(cx.new(|cx| subagent::SubagentScreen::new(subagent, cx)), window, cx),
-            Ask::Diff { machine: id, target, path } => {
+            Ask::Diff { machine: id, target, path, range } => {
                 let machine = self.machine(&id, cx)?;
-                self.push_here(cx.new(|cx| file::FileScreen::diff(machine, target, path, window, cx)), window, cx);
+                self.push_here(cx.new(|cx| file::FileScreen::diff(machine, target, path, range, window, cx)), window, cx);
             }
             Ask::Navigate { machine: id, target, path, line, column } => {
                 let machine = self.machine(&id, cx)?;

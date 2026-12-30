@@ -12,7 +12,7 @@ use agent_chat_ui::store::ProjectGit;
 use anyhow::Result;
 use code_code_chat::bindings::{self, Proposal};
 use code_code_chat::closing;
-use code_code_core::git::ChangeKind;
+use code_code_core::git::{ChangeKind, Comparison, DiffRange};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::FormValues;
 use code_code_remote_client::{Session, calls};
@@ -87,6 +87,13 @@ struct ChangeCount {
     changes: Vec<IgnoredAny>,
 }
 
+/// The branches of a project's repository.
+#[derive(Deserialize)]
+struct Branches {
+    #[serde(default)]
+    branches: Vec<String>,
+}
+
 /// A changed file.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Change {
@@ -105,6 +112,10 @@ pub struct Change {
     /// Why the machine gave the change no version, when it says.
     #[serde(default)]
     pub revert_unavailable: Option<String>,
+    /// The versions its diff is between, in a comparison; `None` for a change of the
+    /// working tree.
+    #[serde(default)]
+    pub range: Option<DiffRange>,
 }
 
 /// The kind of a change; one that only a newer machine knows is taken for a modified file.
@@ -308,6 +319,26 @@ pub async fn git_changes(session: Session, target: Target) -> Result<Changes> {
     call(&session, &target, "get_git_changes", json!({ "project": target.project.path, "include_revert_versions": true })).await
 }
 
+/// The files of `target` that differ in `comparison`.
+pub async fn compared_changes(session: Session, target: Target, comparison: Comparison) -> Result<Changes> {
+    let args = json!({ "project": target.project.path, "comparison": comparison });
+    Ok(serde_json::from_value(compared(&session, &target, args).await?)?)
+}
+
+/// What `get_git_changes` answers to `args` that ask for a comparison. An older machine
+/// doesn't know them and answers with the working tree's changes, which are not it.
+async fn compared(session: &Session, target: &Target, args: Value) -> Result<Value> {
+    let listing = run(session, target, "get_git_changes", args).await?;
+    anyhow::ensure!(listing["compared"] == true, "Update code-code on the computer to view historical diffs.");
+    Ok(listing)
+}
+
+/// The local branches of the repository of `target`; none outside git.
+pub async fn branches(session: Session, target: Target) -> Result<Vec<String>> {
+    let repository: Branches = call(&session, &target, "list_branches", json!({ "project": target.project.path })).await?;
+    Ok(repository.branches)
+}
+
 /// A single-file unified diff, possibly shortened for display.
 pub struct Diff {
     pub deleted: bool,
@@ -317,9 +348,16 @@ pub struct Diff {
 }
 
 /// Request just this patch. Older machines may return every patch.
-pub async fn git_diff(session: Session, target: Target, path: String, context_lines: u16) -> Result<Diff> {
-    let args = json!({ "project": target.project.path, "path": path, "diff": true, "context_lines": context_lines });
-    let mut listing = run(&session, &target, "get_git_changes", args).await?;
+/// It is the one in `range` for a change of a comparison.
+pub async fn git_diff(session: Session, target: Target, path: String, context_lines: u16, range: Option<DiffRange>) -> Result<Diff> {
+    let mut args = json!({ "project": target.project.path, "path": path, "diff": true, "context_lines": context_lines });
+    let mut listing = match range {
+        Some(range) => {
+            args["range"] = json!(range);
+            compared(&session, &target, args).await?
+        }
+        None => run(&session, &target, "get_git_changes", args).await?,
+    };
     let change = listing["changes"].as_array_mut()
         .and_then(|changes| changes.iter_mut().find(|change| change["path"] == path))
         .ok_or_else(|| anyhow::anyhow!("This file is no longer listed in Changes."))?;

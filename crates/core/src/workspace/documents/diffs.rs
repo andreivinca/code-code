@@ -14,7 +14,7 @@ impl Workspace {
     /// An image's diff has no lines to show, so a changed image still on the disk
     /// opens as its picture instead.
     pub fn open_diff(&mut self, change: Change, root: PathBuf) {
-        if document::is_image(&change.path) && change.kind != ChangeKind::Deleted {
+        if change.range.is_none() && document::is_image(&change.path) && change.kind != ChangeKind::Deleted {
             self.open_file(&change.path, true);
             return;
         }
@@ -38,7 +38,7 @@ impl Workspace {
     pub(in crate::workspace) fn close_settled_diffs(&mut self, root: &Path, changes: &[Change]) {
         for ix in (0..self.docs.len()).rev() {
             let settled = match &self.docs[ix].content {
-                Content::Diff { change, root: diff_root, .. } => same_path(diff_root, root) && !changes.iter().any(|c| same_path(&c.path, &change.path)),
+                Content::Diff { change, root: diff_root, .. } => change.range.is_none() && same_path(diff_root, root) && !changes.iter().any(|c| same_path(&c.path, &change.path)),
                 _ => false,
             };
             if settled {
@@ -54,6 +54,7 @@ impl Workspace {
             return;
         };
         let (id, change, root) = (doc.id, change.clone(), root.clone());
+        let range = change.range.clone();
         let this = self.this.clone();
         runtime::spawn(async move {
             let patch = runtime::background(move || crate::git::diff(&root, &change)).await;
@@ -61,7 +62,7 @@ impl Workspace {
                 let Some(doc) = this.document_mut(id) else {
                     return;
                 };
-                if let Content::Diff { patch: shown, .. } = &mut doc.content {
+                if let Content::Diff { patch: shown, change, .. } = &mut doc.content && change.range == range {
                     *shown = Some(patch);
                     doc.changes.record(TextSource::Engine);
                     this.changed();

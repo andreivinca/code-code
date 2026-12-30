@@ -11,6 +11,7 @@
 
 pub mod bindings;
 pub mod branches;
+pub mod changes;
 pub mod closing;
 pub mod control;
 pub mod follow;

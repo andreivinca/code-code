@@ -192,7 +192,7 @@ impl WorkspaceView {
             }
         });
         let debug_panel = cx.new(|cx| DebugPanel::new(model.downgrade(), window, cx));
-        let changes = cx.new(|cx| ChangesPanel::new(model.downgrade(), state.clone(), cx));
+        let changes = cx.new(|cx| ChangesPanel::new(model.downgrade(), panels.chat.clone(), state.clone(), cx));
         let changes_events = cx.subscribe_in(&changes, window, |this, panel, event: &ChangesEvent, window, cx| match event {
             ChangesEvent::OpenDiff(change) => {
                 if let Some(root) = panel.read(cx).root() {
@@ -276,7 +276,7 @@ impl WorkspaceView {
     pub fn git(&self, cx: &App) -> Option<ProjectGit> {
         let changes = self.changes.read(cx);
         let branch = self.model.read().branch().map(str::to_string);
-        changes.is_repo().then(|| ProjectGit { branch, changed_files: changes.count() })
+        changes.is_repo().then(|| ProjectGit { branch, changed_files: changes.local_count() })
     }
 
     /// The port the MCP server listens on, which the status bar and the menu show.

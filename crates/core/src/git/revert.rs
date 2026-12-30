@@ -161,7 +161,7 @@ fn prepare<'a>(root: &Path, listed: &'a [Listed], head: Option<&str>, reviewed: 
         let rel = item.rel();
         let change = only(listed, rel)?;
         if let Reviewed::Change(seen) = item
-            && (seen.kind != change.kind || seen.original != change.original)
+            && (seen.range.is_some() || seen.kind != change.kind || seen.original != change.original)
         {
             return Err(stale(rel));
         }

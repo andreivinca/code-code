@@ -1,32 +1,83 @@
 //! The project's git repository: its changes and reverting them, its branches and
 //! switching them.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
+use anyhow::Context as _;
 use code_code_core::Ide;
 use code_code_core::ide::switch_checkout_branch;
 use code_code_core::paths::same_path;
 use code_code_core::runtime::{self, Model};
 use code_code_core::workspace::{Command, RepoChanges, Reply, Workspace, WorkspaceState as _};
 use code_code_core::git;
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 
 use super::{AGENTS, Target};
 use crate::ToolArgs;
 
+/// What to say of each change besides its file and kind.
+#[derive(Default)]
+struct Detail<'a> {
+    /// Only of the change at this path, its diff cut to a preview.
+    path: Option<&'a str>,
+    diffs: bool,
+    /// Unchanged lines around those of a diff; Git's own setting when `None`.
+    context: Option<u16>,
+    /// The versions to revert the changes by ([`git::revert_versions`]).
+    versions: bool,
+}
+
 /// The working tree's changes, as the Source Control panel lists them, with their diffs
-/// and the versions to revert them by when asked.
+/// and the versions to revert them by when asked; or the files that differ in a comparison.
 pub(super) async fn get_git_changes(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
     if args.boolean("count_only", false)? {
         return count_of(&workspace).await;
     }
-    let with_diffs = args.boolean("diff", false)?;
-    let with_versions = args.boolean("include_revert_versions", false)?;
     let context = args.value("context_lines").map(|value| {
         value.as_u64().and_then(|n| u16::try_from(n).ok()).ok_or_else(|| anyhow::anyhow!("context_lines must be an integer from 0 to 65535"))
     }).transpose()?;
-    changes_of(&workspace, with_diffs, with_versions, args.string("path")?, context).await
+    let detail = Detail { path: args.string("path")?, diffs: args.boolean("diff", false)?, context, versions: args.boolean("include_revert_versions", false)? };
+    let compared = match (args.value("comparison"), args.value("range")) {
+        (None, None) => return changes_of(&workspace, read_changes(&workspace).await?, detail).await,
+        (Some(comparison), None) => compare(&workspace, comparison).await?,
+        (None, Some(range)) => file_in_range(&workspace, args.required_string("path")?, range).await?,
+        (Some(_), Some(_)) => anyhow::bail!("Give either comparison or range"),
+    };
+    let mut result = changes_of(&workspace, compared, Detail { versions: false, ..detail }).await?;
+    // Tells the caller from an older code-code, which answers with the working tree's changes.
+    result["compared"] = json!(true);
+    Ok(result)
+}
+
+/// The files that differ in `comparison`; `None` outside a repository.
+async fn compare(workspace: &Model<Workspace>, comparison: &Value) -> anyhow::Result<Option<RepoChanges>> {
+    let comparison = git::Comparison::deserialize(comparison).context("comparison is neither a Branch nor a Turn")?;
+    let request = workspace.update(|w| w.apply(*AGENTS, Command::GitCompare { comparison }));
+    match request.await? {
+        Reply::Compared { repo, .. } => Ok(Some(repo)),
+        Reply::Changes(None) => Ok(None),
+        _ => anyhow::bail!("Git comparison answered something else"),
+    }
+}
+
+/// The file at `path` alone, as changed in the `range` a comparison gave it; `None`
+/// outside a repository.
+async fn file_in_range(workspace: &Model<Workspace>, path: &str, range: &Value) -> anyhow::Result<Option<RepoChanges>> {
+    let range = git::DiffRange::deserialize(range).context("range is not one a comparison gave")?;
+    let Some(dir) = workspace.read().project_info().map(|project| project.dir.clone()) else {
+        return Ok(None);
+    };
+    let Some(root) = runtime::background(move || git::repo_root(&dir)).await else {
+        return Ok(None);
+    };
+    let path = Path::new(path);
+    let inside = path.strip_prefix(&root).ok().filter(|rel| !rel.as_os_str().is_empty() && rel.components().all(|part| matches!(part, Component::Normal(_))));
+    let rel = inside.ok_or_else(|| anyhow::anyhow!("{} is not a file of the repository", path.display()))?;
+    let rel = repository_relative(&rel.to_string_lossy());
+    let change = git::Change { path: path.to_path_buf(), rel, kind: git::ChangeKind::Modified, original: None, range: Some(range) };
+    Ok(Some(RepoChanges { root, changes: vec![change] }))
 }
 
 /// How many files of the working tree of `workspace` are changed, without the changes.
@@ -46,23 +97,24 @@ async fn read_changes(workspace: &Model<Workspace>) -> anyhow::Result<Option<Rep
     Ok(changes)
 }
 
-/// The working tree's changes of `workspace`, with each one's diff and the version
-/// to revert it by ([`git::revert_versions`]) when asked.
-async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_versions: bool, path: Option<&str>, context: Option<u16>) -> anyhow::Result<Value> {
-    let Some(mut repo) = read_changes(workspace).await? else {
+/// The changes `repo` of `workspace` (`None` outside a repository), each with what
+/// `detail` asks for.
+async fn changes_of(workspace: &Model<Workspace>, repo: Option<RepoChanges>, detail: Detail<'_>) -> anyhow::Result<Value> {
+    let Some(mut repo) = repo else {
         return Ok(json!({ "repository": null }));
     };
+    let Detail { path, diffs, context, versions } = detail;
     if let Some(path) = path {
         repo.changes.retain(|change| change.path == Path::new(path));
     }
-    let diffs = match with_diffs {
+    let diffs: Vec<String> = match diffs {
         true => {
             let (root, changes) = (repo.root.clone(), repo.changes.clone());
-            runtime::background(move || changes.iter().map(|change| git::diff_with_context(&root, change, context)).collect()).await
+            runtime::background(move || changes.iter().map(|change| git::diff_with_context(&root, change, context)).collect::<Result<_, _>>()).await.map_err(anyhow::Error::msg)?
         }
         false => Vec::new(),
     };
-    let versions = match with_versions {
+    let versions = match versions {
         true => {
             let (root, changes) = (repo.root.clone(), repo.changes.clone());
             runtime::background(move || git::revert_versions(&root, &changes)).await.map_err(anyhow::Error::msg)?
@@ -75,6 +127,9 @@ async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_version
         .enumerate()
         .map(|(ix, change)| {
             let mut entry = json!({ "path": change.path, "relative_path": change.rel, "kind": change.kind.name() });
+            if let Some(range) = &change.range {
+                entry["range"] = json!(range);
+            }
             if let Some(original) = &change.original {
                 entry["original_relative_path"] = json!(original);
             }
@@ -117,7 +172,7 @@ pub(super) async fn revert_git_changes(target: &Target, args: &ToolArgs) -> anyh
             let reviewed = reviewed_list(reviewed)?;
             let revert = workspace.update(|w| w.revert_reviewed(reviewed));
             revert.await?;
-            changes_of(&workspace, false, true, None, None).await
+            changes_of(&workspace, read_changes(&workspace).await?, Detail { versions: true, ..Detail::default() }).await
         }
         _ => anyhow::bail!("Give either paths or reviewed_changes"),
     }

@@ -107,7 +107,7 @@ fn a_changed_file_is_revealed_in_the_explorer_from_its_menu(cx: &mut TestAppCont
     });
     fixture.ide.update(|ide| ide.change_window(|window| window.set_changes_layout(ChangesLayout::List)));
     fixture.update(cx, |shell, cx| {
-        shell.current_view().unwrap().update(cx, |view, cx| view.show_changes(None, cx));
+        shell.current_view().unwrap().update(cx, |view, cx| view.show_changes(Since::Commit, None, cx));
     });
     let row = 0_usize;
     fixture.until("the changes list the file", cx, |this, cx| {

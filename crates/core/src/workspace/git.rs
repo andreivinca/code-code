@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::command::done;
 use super::{Pending, Reply, Workspace, WorkspaceState as _};
 use crate::events::Event;
-use crate::git::{self, Change, Reviewed, Worktree};
+use crate::git::{self, Change, Comparison, Reviewed, Worktree};
 use crate::runtime::{self, Task};
 
 /// The changes of a repository's working tree.
@@ -115,6 +115,23 @@ impl Workspace {
                 let _ = this.update(|this| this.close_settled_diffs(&repo.root, &repo.changes));
             }
             Ok(Reply::Changes(changes))
+        })
+    }
+
+    /// The files that differ in `comparison`, read with the working tree's changes.
+    pub(super) fn git_compare(&self, comparison: Comparison) -> Pending {
+        let local = self.git_changes();
+        Box::pin(async move {
+            let Reply::Changes(Some(local)) = local.await? else {
+                return Ok(Reply::Changes(None));
+            };
+            let local_count = local.changes.len();
+            let compared = runtime::background(move || {
+                let changes = git::compare(&local.root, comparison, &local.changes)?;
+                Ok::<_, String>(RepoChanges { root: local.root, changes })
+            });
+            let repo = compared.await.map_err(anyhow::Error::msg)?;
+            Ok(Reply::Compared { repo, local_count })
         })
     }
 

@@ -1,5 +1,8 @@
 //! The IDE below the chat shows where the thread shown works.
 
+use code_code_chat::changes::past_turns;
+use code_code_core::workspace::Content;
+
 use super::*;
 
 #[gpui_kit::test]
@@ -164,4 +167,48 @@ fn a_branch_change_reaches_the_selected_worktree(cx: &mut TestAppContext) {
     fixture.until("the chat sees the new branch", cx, |_, cx| store.read(cx).git().and_then(|git| git.branch.as_deref()) == Some("feature"));
     assert_eq!(git(&worktree, &["branch", "--show-current"]), "feature");
     assert_eq!(git(&fixture.app, &["branch", "--show-current"]), "main");
+}
+
+#[gpui_kit::test]
+fn changes_offers_thread_changes_separately_from_thread_start(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    fixture.send(&id, cx);
+    cx.update(|cx| {
+        let view = fixture.shell.read(cx).current_view().unwrap();
+        view.update(cx, |view, cx| view.show_changes(Since::Commit, None, cx));
+    });
+    fixture.click("changes-since", cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Thread Start");
+        window.find_by_label("Thread Changes");
+    }).unwrap();
+}
+
+#[gpui_kit::test]
+fn a_turn_s_open_diff_shows_what_that_turn_edited(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    fixture.say(&id, "Write turn.rs", cx);
+    let edited = |this: &Fixture, cx: &App| {
+        let thread = this.store(&this.app, cx)?.read(cx).threads.get(&id)?.read(cx);
+        past_turns(thread.model.as_ref()?).first().map(|turn| turn.id.clone())
+    };
+    fixture.until("the turn lists the file it wrote", cx, |this, cx| edited(this, cx).is_some());
+    let turn = cx.update(|cx| edited(&fixture, cx)).unwrap();
+    std::fs::write(fixture.app.join("turn.rs"), "edited later\n").unwrap();
+    std::fs::write(fixture.app.join("another.rs"), "").unwrap();
+
+    fixture.click(format!("turn-diff-{turn}"), cx);
+    let current = fixture.ide.read().current().unwrap();
+    fixture.until("the diff of the file in that turn is open", cx, |_, _| {
+        let workspace = current.read();
+        let shown = workspace.docs().active().filter(|doc| doc.path == fixture.app.join("turn.rs")).map(|doc| doc.content());
+        matches!(shown, Some(Content::Diff { patch: Some(patch), .. }) if patch.contains("+written by the agent") && !patch.contains("edited later"))
+    });
 }

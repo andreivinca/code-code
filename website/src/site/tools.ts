@@ -89,7 +89,7 @@ export const tools: Groups = {
     apply_code_action: "Apply one of those quick fixes or refactorings.",
   },
   Git: {
-    get_git_changes: "List the changed files, optionally with their diffs.",
+    get_git_changes: "List the changed files, or those that differ from a branch or between two commits, optionally with their diffs.",
     revert_git_changes:
       "Undo the changes of some files. New files are deleted.",
     list_branches: "List the local branches and the worktrees.",

@@ -11,7 +11,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, DispatchPhase, Div, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement,
+    AnyElement, App, Context, DispatchPhase, Div, FocusHandle, FontWeight, HitboxBehavior, InteractiveElement, IntoElement,
     LongPressEvent, MouseButton, ParentElement, Pixels, Point, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, TouchPhase, WeakFocusHandle, Window, canvas, div, px,
 };
@@ -462,7 +462,7 @@ pub fn open_grouped_menu(
             let mut height = FOOT;
             let mut shown = MenuSection::default();
             for (ix, item) in items.iter().enumerate() {
-                let (content, disabled, handler) = match item {
+                let (content, disabled, handler, checked) = match item {
                     PopupMenuItem::Separator | PopupMenuItem::Label(_) => {
                         if !rows.is_empty() {
                             body = body.child(sheet_group(std::mem::take(&mut rows), cx));
@@ -476,20 +476,24 @@ pub fn open_grouped_menu(
                         }
                         continue;
                     }
-                    PopupMenuItem::Item { icon, label, danger, disabled, handler, .. } => {
+                    PopupMenuItem::Item { icon, label, danger, disabled, handler, checked, .. } => {
                         let content = h_flex()
                             .gap(px(14.))
                             .items_center()
                             .text_color(if *danger {
                                 c.danger
+                            } else if *checked {
+                                c.primary
                             } else {
                                 c.foreground
                             })
                             .children(icon.clone().map(|icon| icon.with_size(px(20.))))
                             .child(div().flex_1().min_w_0().child(label.clone()));
-                        (content.into_any_element(), *disabled, handler)
+                        (content.into_any_element(), *disabled, handler, *checked)
                     }
-                    PopupMenuItem::ElementItem { render, disabled, handler, .. } => (render(window, cx), *disabled, handler),
+                    PopupMenuItem::ElementItem { render, disabled, handler, checked, .. } => {
+                        (render(window, cx), *disabled, handler, *checked)
+                    }
                     PopupMenuItem::Submenu { .. } => continue,
                 };
                 height += ROW_HEIGHT + if rows.is_empty() {
@@ -500,7 +504,12 @@ pub fn open_grouped_menu(
                 let arrow = shown.arrows && matches!(item, PopupMenuItem::ElementItem { handler: Some(_), .. });
                 let row = sheet_row()
                     .when(disabled, |d| d.opacity(0.5))
+                    .when(checked, |row| row.text_color(c.primary).font_weight(FontWeight::SEMIBOLD))
                     .child(div().min_w_0().flex_1().child(content))
+                    .when(checked, |row| {
+                        let check = Icon::new(IconName::Check).with_size(px(22.)).text_color(c.primary);
+                        row.child(div().id(("sheet-check", ix)).test_support().flex_none().child(check))
+                    })
                     .when(arrow, |row| row.child(Icon::new(IconName::ChevronRight).with_size(px(16.)).text_color(c.muted_foreground)));
                 let Some(handler) = handler.clone().filter(|_| !disabled) else {
                     rows.push(row.into_any_element());

@@ -445,7 +445,7 @@ fn a_diff_and_a_file_shown_as_its_source_show_so_again_after_the_connection_was_
     send(Command::OpenFile { path: readme.clone(), focus: true });
     let id = copy.read().docs().active().unwrap().id();
     send(Command::SetFileView { id, view: FileView::Source });
-    let change = Change { path: path.clone(), rel: "notes.txt".into(), kind: ChangeKind::Modified, original: None };
+    let change = Change { path: path.clone(), rel: "notes.txt".into(), kind: ChangeKind::Modified, original: None, range: None };
     send(Command::OpenDiff { change, root: there.dir.clone() });
     first.end(Ending::because("the network went away"));
 

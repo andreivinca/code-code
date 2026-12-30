@@ -245,7 +245,11 @@ impl ProjectScreen {
             }
             (Page::Changes, Some(target)) => {
                 let changes = made(&mut self.tools.changes, |cx| cx.new(|cx| ChangesView::new(machine, target, window, cx)), cx);
-                changes.update(cx, |changes, cx| changes.load(cx));
+                let thread = self.chat.as_ref().and_then(|chat| {
+                    let id = chat.view.read(cx).shown_thread(cx)?;
+                    chat.store.read(cx).threads.get(&id).cloned()
+                });
+                changes.update(cx, |changes, cx| changes.show(thread, cx));
             }
             (Page::Run, Some(target)) => {
                 made(&mut self.tools.run, |cx| cx.new(|_| RunView::new(machine, target)), cx);

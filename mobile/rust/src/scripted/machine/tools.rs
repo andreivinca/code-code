@@ -92,6 +92,7 @@ impl ScriptedMachine {
         match name {
             #[cfg(test)]
             "get_artifact" if args["name"] == "session-report" => Ok(json!({ "html": "<p>Session report</p>" })),
+            "list_branches" if api => Ok(json!({ "branches": ["main", "feature"] })),
             "get_git_changes" if api && args["diff"] == true => {
                 let mut listing = self.git_changes()?;
                 for change in listing["changes"].as_array_mut().unwrap() {

@@ -14,7 +14,7 @@ use super::{CodePlace, DebugSection, FileView, GridEdit, RepoBranches, RepoChang
 use crate::debugger::LineEdit;
 use crate::document;
 use crate::events::{DocumentId, FrontendId, TerminalId};
-use crate::git::Change;
+use crate::git::{Change, Comparison};
 use crate::plugin::view::Completion;
 use crate::plugin::{BuildScope, RowCommand};
 use crate::runtime;
@@ -121,6 +121,10 @@ pub enum Command {
     /// Answers [`Reply::Changes`]: the working tree's changes.
     /// The diff tabs of files no longer changed close.
     GitChanges,
+    /// Answers [`Reply::Compared`], or [`Reply::Changes`] with `None` outside a git
+    /// repository: the files that differ in `comparison`. The working tree's changes are
+    /// read too, with what [`Command::GitChanges`] does to the diff tabs.
+    GitCompare { comparison: Comparison },
     /// Undo `changes` of the working tree, staged and unstaged: each file goes back to
     /// what HEAD has, and one HEAD doesn't have is deleted.
     RevertGitChanges { changes: Vec<Change> },
@@ -194,6 +198,8 @@ pub enum Reply {
     Search(SearchResults),
     /// `None` outside a git repository.
     Changes(Option<RepoChanges>),
+    /// The files that differ in a comparison, and how many the working tree has changed.
+    Compared { repo: RepoChanges, local_count: usize },
     /// `None` outside a git repository.
     Branches(Option<RepoBranches>),
     Document(DocumentId),
@@ -355,6 +361,7 @@ impl Workspace {
             }
             Command::Search { query, options } => return self.search(query, options),
             Command::GitChanges => return self.git_changes(),
+            Command::GitCompare { comparison } => return self.git_compare(comparison),
             Command::RevertGitChanges { changes } => return self.revert_git_changes(changes),
             Command::GitBranches => return self.git_branches(),
         }
