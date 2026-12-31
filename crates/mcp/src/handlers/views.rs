@@ -220,10 +220,8 @@ pub(super) fn edit_view(target: &Target, args: &ToolArgs) -> anyhow::Result<Valu
     let edits = args.value("edits").and_then(Value::as_array).ok_or_else(|| anyhow::anyhow!("`edits` is required: a list of edits"))?;
     for edit in edits {
         workspace.update(|w| {
-            for edit in grid_edits(grid_of(w.view(target)?)?, edit)? {
-                w.edit_grid(target, edit)?;
-            }
-            anyhow::Ok(())
+            let edits = grid_edits(grid_of(w.view(target)?)?, edit)?;
+            w.edit_grid(target, edits)
         })?;
     }
     let w = workspace.read();

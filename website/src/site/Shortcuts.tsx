@@ -74,6 +74,8 @@ export const keys: Groups = {
     "Ctrl+0": "Set a cell to NULL",
     "Ctrl+A": "Select all rows",
     "Ctrl+C": "Copy selected rows or cell",
+    "Ctrl+V": "Paste rows or a cell in an edited grid",
+    Escape: "Give up the added row",
     Delete: "Delete selected rows",
   },
 };

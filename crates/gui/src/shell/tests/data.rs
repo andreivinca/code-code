@@ -8,7 +8,7 @@ use code_code_core::plugin::view::{Cell, Completion, Effect, Grid, GridColumn, G
 use code_code_core::plugin::{BuildPlan, BuildScope, DataModel, Plugins, ProjectFolder, ProjectModel, ProjectPlugin, RunMenu, Scan, StartPlan, ToolInstall};
 use code_code_core::workspace::Command;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, AppContext as _, TestAppContext};
+use gpui_kit::{App, AppContext as _, ClipboardItem, TestAppContext};
 
 use super::Fixture;
 
@@ -174,18 +174,25 @@ fn with_server(plugin: ServerPlugin, cx: &mut TestAppContext) -> Fixture {
     fixture
 }
 
+/// The grid of the table open.
+fn grid(fixture: &Fixture) -> Option<Grid> {
+    let current = fixture.ide.read().current()?;
+    current.read().docs().iter().find_map(|doc| doc.view()?.grid().cloned())
+}
+
+/// Open the table, as a query that ran does.
+fn open_table(fixture: &Fixture, cx: &mut TestAppContext) {
+    let current = fixture.ide.read().current().unwrap();
+    drop(current.send(Command::NewText { text: "select".into(), context: None, run: true }));
+    fixture.until("the table shows", cx, |this, _| grid(this).is_some());
+}
+
 #[gpui_kit::test]
 fn a_cell_typed_in_a_grid_is_kept_until_applied(cx: &mut TestAppContext) {
     let plugin = ServerPlugin::default();
     let applied = plugin.applied.clone();
     let fixture = with_server(plugin, cx);
-    let current = fixture.ide.read().current().unwrap();
-    drop(current.send(Command::NewText { text: "select".into(), context: None, run: true }));
-    let grid = |this: &Fixture| {
-        let current = this.ide.read().current()?;
-        current.read().docs().iter().find_map(|doc| doc.view()?.grid().cloned())
-    };
-    fixture.until("the table shows", cx, |this, _| grid(this).is_some());
+    open_table(&fixture, cx);
     let press = |key: &str, cx: &mut TestAppContext| {
         cx.update_window(fixture.window, |_, window, cx| window.press(key, cx)).unwrap();
         cx.run_until_parked();
@@ -220,6 +227,35 @@ fn a_cell_typed_in_a_grid_is_kept_until_applied(cx: &mut TestAppContext) {
     assert_eq!(grid(&fixture).unwrap().rows[0].state, RowState::Deleted);
     fixture.click("grid-revert", cx);
     fixture.until("the row is back", cx, |this, _| grid(this).is_some_and(|grid| grid.rows[0].state == RowState::Unchanged));
+}
+
+#[gpui_kit::test]
+fn an_added_row_takes_what_is_pasted_and_goes_with_escape(cx: &mut TestAppContext) {
+    let fixture = with_server(ServerPlugin::default(), cx);
+    open_table(&fixture, cx);
+    let press = |key: &str, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| window.press(key, cx)).unwrap();
+        cx.run_until_parked();
+    };
+    let paste = match cfg!(target_os = "macos") {
+        true => "cmd-v",
+        false => "ctrl-v",
+    };
+    let names = || grid(&fixture).unwrap().rows.iter().map(|row| row.cells[0].shown().to_string()).collect::<Vec<_>>();
+
+    fixture.click("grid-add-row", cx);
+    fixture.until("the row is added", cx, |this, _| grid(this).is_some_and(|grid| grid.rows.len() == 2));
+    cx.write_to_clipboard(ClipboardItem::new_string("Grace\nLinus\n".into()));
+    press(paste, cx);
+    assert_eq!(names(), ["Ada", "Grace", "Linus"]);
+
+    press("f2", cx);
+    press("escape", cx);
+    assert_eq!(names(), ["Ada", "Grace", "Linus"], "Escape gives up what is typed first");
+    press("escape", cx);
+    assert_eq!(names(), ["Ada", "Linus"]);
+    press("escape", cx);
+    assert_eq!(names(), ["Ada", "Linus"], "The row read stays, and so do the rows not selected");
 }
 
 #[gpui_kit::test]

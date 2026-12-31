@@ -1871,6 +1871,7 @@ dependencies = [
 name = "code-code-view-ui"
 version = "0.0.40"
 dependencies = [
+ "anyhow",
  "code-code-core",
  "code-code-touch-kit",
  "gpui-kit",

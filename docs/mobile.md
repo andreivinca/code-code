@@ -101,7 +101,8 @@ the query, drawn by the desktop's components
 the same **Export** buttons, an X that closes them. Drag the line above them to
 share the page otherwise; the keyboard hides them while you type. **Edit Top
 200 Rows** and **Design** open their grid as on the computer: double-tap a cell
-to type in it, or long-press it for its menu, then **Apply**. Doing an action
+to type in it, or long-press it for its menu (**Paste** fills a row with a copied
+one), then **Apply**. Doing an action
 again shows the document it opened.
 
 Tap a picture in chat to open the gallery on its own screen. Use the header

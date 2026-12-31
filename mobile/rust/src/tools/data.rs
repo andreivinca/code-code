@@ -378,9 +378,11 @@ pub async fn view(session: Session, target: Target, view: String, offset: usize,
     Ok(ViewRows::new(view, part))
 }
 
-/// Change the rows of the grid named `view`; nothing reaches the server until applied.
-pub async fn edit_view(session: Session, target: Target, view: String, edit: GridEdit) -> Result<()> {
-    run(&session, &target, "edit_view", json!({ "project": target.project.path, "view": view, "edits": [edit_json(edit)] })).await.map(drop)
+/// Change the rows of the grid named `view` as each of `edits` says; nothing reaches the
+/// server until applied.
+pub async fn edit_view(session: Session, target: Target, view: String, edits: Vec<GridEdit>) -> Result<()> {
+    let edits: Vec<Value> = edits.into_iter().map(edit_json).collect();
+    run(&session, &target, "edit_view", json!({ "project": target.project.path, "view": view, "edits": edits })).await.map(drop)
 }
 
 /// `edit` as the tool takes it.

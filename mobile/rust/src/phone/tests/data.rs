@@ -1,7 +1,7 @@
 //! The pages of a SQL server: its tree, and its queries over their results.
 
 use code_code_core::plugin::view::FormValues;
-use gpui_kit::{px, size};
+use gpui_kit::{ClipboardItem, px, size};
 
 use super::*;
 
@@ -103,6 +103,17 @@ fn open_documents(fixture: &Fixture, cx: &mut TestAppContext) -> Vec<String> {
 fn cell(fixture: &Fixture, row: usize, column: usize, cx: &mut TestAppContext) -> Point<Pixels> {
     fixture.wait(("grid-row", row), false, cx);
     cx.update_window(fixture.window, |_, window, _| window.within(("grid-row", row)).find(("grid-cell", column)).bounds().center()).unwrap()
+}
+
+/// Open the menu of the cell of `row` in `column`.
+fn long_press_cell(fixture: &Fixture, row: usize, column: usize, cx: &mut TestAppContext) {
+    let pressed = cell(fixture, row, column, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            window.dispatch_event(PlatformInput::LongPress(LongPressEvent { phase, start_position: pressed, position: pressed }), cx);
+        }
+    })
+    .unwrap();
 }
 
 /// Wait until the machine has `text` in the first query, the phone's clock going on.
@@ -378,13 +389,7 @@ fn what_was_typed_outlives_a_lost_connection(cx: &mut TestAppContext) {
 fn a_cell_is_edited_from_its_menu_and_applied(cx: &mut TestAppContext) {
     let fixture = on_a_server(cx);
     edit_table(&fixture, cx);
-    let pressed = cell(&fixture, 0, 1, cx);
-    cx.update_window(fixture.window, |_, window, cx| {
-        for phase in [TouchPhase::Started, TouchPhase::Ended] {
-            window.dispatch_event(PlatformInput::LongPress(LongPressEvent { phase, start_position: pressed, position: pressed }), cx);
-        }
-    })
-    .unwrap();
+    long_press_cell(&fixture, 0, 1, cx);
     fixture.tap_label("Edit Cell", cx);
     fixture.settle(cx);
     fixture.type_text("New ", cx);
@@ -398,6 +403,28 @@ fn a_cell_is_edited_from_its_menu_and_applied(cx: &mut TestAppContext) {
     fixture.settle(cx);
     assert!(!fixture.shows(&"view-error".into(), cx));
     assert_eq!(fixture.machine.cell(EDITED, 0, 1).as_deref(), Some("New Customer 1"));
+}
+
+/// A row copied elsewhere fills the row added from its menu, in one call; Back leaves the
+/// page, not the row.
+#[gpui_kit::test]
+fn a_row_is_pasted_in_the_added_one_and_back_keeps_it(cx: &mut TestAppContext) {
+    let fixture = on_a_server(cx);
+    edit_table(&fixture, cx);
+    let added = (0..).find(|row| fixture.machine.cell(EDITED, *row, 1).is_none()).unwrap();
+    fixture.tap("grid-add-row", cx);
+    fixture.wait_until("the row", || fixture.machine.calls("edit_view") == 1, cx);
+    fixture.settle(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("251\tGrace\tNULL".into()));
+    long_press_cell(&fixture, added, 1, cx);
+    fixture.tap_label("Paste", cx);
+    fixture.wait_until("the paste", || fixture.machine.calls("edit_view") == 2, cx);
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.cell(EDITED, added, 1).as_deref(), Some("Grace"));
+
+    fixture.back(cx);
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.calls("edit_view"), 2);
 }
 
 /// The statements of the changes open as a query of their own, not run.

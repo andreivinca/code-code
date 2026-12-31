@@ -151,7 +151,8 @@ pub enum Command {
     SelectResult { id: DocumentId, ix: usize },
     /// Close the results of document `id`'s run.
     CloseResults { id: DocumentId },
-    EditGrid { target: ViewTarget, edit: GridEdit },
+    /// Change the rows of an edited grid as `edits` say, one after the other: all or none.
+    EditGrid { target: ViewTarget, edits: Vec<GridEdit> },
     /// Answers [`Reply::Text`]: what applying the grid's changes would do.
     DescribeChanges { target: ViewTarget },
     ApplyChanges { target: ViewTarget },
@@ -349,7 +350,7 @@ impl Workspace {
             }
             Command::SelectResult { id, ix } => return unit(self.select_result(id, ix)),
             Command::CloseResults { id } => return unit(self.close_results(id)),
-            Command::EditGrid { target, edit } => return unit(self.edit_grid(target, edit)),
+            Command::EditGrid { target, edits } => return unit(self.edit_grid(target, edits)),
             Command::DescribeChanges { target } => return done(self.describe_changes(target).map(|text| Reply::Text(Some(text)))),
             Command::ApplyChanges { target } => return unit(self.apply_changes(target)),
             Command::RefreshView { target } => return unit(self.refresh_view(target)),

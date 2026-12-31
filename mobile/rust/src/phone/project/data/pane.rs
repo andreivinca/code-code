@@ -157,19 +157,23 @@ impl ViewPane {
 
     fn on_view_event(&mut self, event: &PluginViewEvent, cx: &mut Context<Self>) {
         match event {
-            PluginViewEvent::Edit(edit) => self.edit(edit.clone(), cx),
+            PluginViewEvent::Edit(edits) => self.edit(edits.clone(), cx),
             PluginViewEvent::Apply => self.change(data::apply_view_changes, |(), _| {}, cx),
             PluginViewEvent::Refresh => self.change(data::refresh_view, |(), _| {}, cx),
             PluginViewEvent::Preview => self.change(data::view_changes, |statements, cx| cx.emit(OpenStatements(statements)), cx),
             PluginViewEvent::Export(format) => self.export(*format, cx),
+            PluginViewEvent::Refused(error) => {
+                self.error = Some(format!("{error:#}"));
+                cx.notify();
+            }
         }
     }
 
     /// Change the rows here, then there.
-    fn edit(&mut self, edit: GridEdit, cx: &mut Context<Self>) {
-        let edited = self.copy.held.borrow_mut().view.as_mut().and_then(View::grid_mut).map(|grid| edit.clone().apply(grid));
+    fn edit(&mut self, edits: Vec<GridEdit>, cx: &mut Context<Self>) {
+        let edited = self.copy.held.borrow_mut().view.as_mut().and_then(View::grid_mut).map(|grid| GridEdit::apply_all(edits.clone(), grid));
         match edited {
-            Some(Ok(())) => self.change(move |session, target, name| data::edit_view(session, target, name, edit), |(), _| {}, cx),
+            Some(Ok(())) => self.change(move |session, target, name| data::edit_view(session, target, name, edits), |(), _| {}, cx),
             Some(Err(err)) => self.error = Some(format!("{err:#}")),
             None => {}
         }

@@ -382,7 +382,13 @@ Open a nested folder separately to use its own Makefile.
   Ctrl+C (or **Copy**) copies the selected rows, their cells separated by tabs, or the cell
   when no row is selected; **Copy with Headers** puts the column names first.
 - **Edit Top 200 Rows** opens a grid you edit in place: double-click, Enter or F2 types in a
-  cell, Ctrl+0 (or **Set to NULL**) makes it NULL, Delete deletes the selected rows, **Add Row** adds one.
+  cell, Ctrl+0 (or **Set to NULL**) makes it NULL, Delete deletes the selected rows, **Add Row** adds one
+  and selects it; Escape gives it up, before it is applied (while you type in a cell, the first
+  Escape gives up only what you typed).
+  Ctrl+V (or **Paste**) puts copied rows, from a grid or a spreadsheet, over the selected row and
+  the ones after it, adding rows past the last; `NULL` leaves a cell without a value, and columns
+  the server fills in (an identity) are skipped. With only a cell selected, a row with fewer cells
+  than the table has columns starts there, and a text without tabs goes in that cell.
   Changed cells are yellow, new rows green, deleted rows red until applied. **Apply** runs the
   changes in one transaction, all or none, each finding its row by the primary key (a table
   without one is read-only); the statements icon opens them as a query first; **Revert** drops
@@ -678,6 +684,7 @@ In the window there are also:
 | F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |
 | F5 / Ctrl+Enter | In a query: execute the selection, or all of it |
 | Enter or F2, Ctrl+0, Delete, Ctrl+C | In a grid: edit the cell, set it to NULL, delete the selected rows, copy them (or the cell) |
+| Ctrl+V, Escape | In a grid you edit: paste rows or a cell, give up the selected added row |
 | Shift+click, Ctrl+click, Shift+Up/Down, Ctrl+A | In a grid: select rows from the last one clicked, add or take out a row, extend, select all |
 
 On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.

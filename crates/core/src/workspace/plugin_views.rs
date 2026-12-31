@@ -77,6 +77,17 @@ impl GridEdit {
         }
         Ok(())
     }
+
+    /// Change the rows of `grid` as `edits` say, one after the other; a failure leaves them
+    /// as they were.
+    pub fn apply_all(edits: Vec<GridEdit>, grid: &mut Grid) -> anyhow::Result<()> {
+        let mut edited = grid.clone();
+        for edit in edits {
+            edit.apply(&mut edited)?;
+        }
+        *grid = edited;
+        Ok(())
+    }
 }
 
 impl Workspace {
@@ -302,9 +313,10 @@ impl Workspace {
         self.view_mut(target)?.grid_mut().ok_or_else(|| anyhow::anyhow!("The view holds no rows"))
     }
 
-    /// Change the rows of an edited grid; nothing reaches the plugin until applied.
-    pub fn edit_grid(&mut self, target: ViewTarget, edit: GridEdit) -> anyhow::Result<()> {
-        edit.apply(self.grid_mut(target)?)?;
+    /// Change the rows of an edited grid as `edits` say, one after the other: all or none.
+    /// Nothing reaches the plugin until applied.
+    pub fn edit_grid(&mut self, target: ViewTarget, edits: Vec<GridEdit>) -> anyhow::Result<()> {
+        GridEdit::apply_all(edits, self.grid_mut(target)?)?;
         self.changed();
         Ok(())
     }
@@ -451,13 +463,24 @@ fn labels(actions: &[crate::plugin::view::ItemAction]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::ViewTarget;
-    use crate::plugin::view::{Effect, View, ViewBody};
+    use super::{GridEdit, ViewTarget};
+    use crate::plugin::view::{Cell, Effect, Grid, GridColumn, GridRow, View, ViewBody};
     use crate::workspace::WorkspaceState as _;
     use crate::workspace::test_support::workspace;
 
     fn messages(text: &str) -> View {
         View { key: "messages".into(), title: "Messages".into(), body: ViewBody::Text(text.into()), status: String::new(), error: None }
+    }
+
+    #[test]
+    fn edits_that_fail_part_way_change_nothing() {
+        let name = GridColumn { editable: true, ..GridColumn::new("Name", "text") };
+        let mut grid = Grid { columns: vec![name], rows: vec![GridRow::new(vec![Cell::text("Ada")])], truncated: false, editable: true };
+        let set = |row: usize| GridEdit::SetCell { row, column: 0, value: Some("Grace".into()) };
+        assert!(GridEdit::apply_all(vec![set(0), set(1)], &mut grid).is_err());
+        assert!(!grid.has_changes());
+        GridEdit::apply_all(vec![set(0), GridEdit::AddRow, set(1)], &mut grid).unwrap();
+        assert_eq!(grid.change_count(), 2);
     }
 
     #[test]

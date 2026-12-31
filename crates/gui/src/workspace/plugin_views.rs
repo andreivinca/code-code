@@ -74,7 +74,7 @@ impl WorkspaceView {
     /// Do what the view at `target` asks.
     fn on_plugin_view_event(&mut self, target: ViewTarget, event: &PluginViewEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            PluginViewEvent::Edit(edit) => self.send(Command::EditGrid { target, edit: edit.clone() }, window, cx),
+            PluginViewEvent::Edit(edits) => self.send(Command::EditGrid { target, edits: edits.clone() }, window, cx),
             PluginViewEvent::Apply => self.send(Command::ApplyChanges { target }, window, cx),
             PluginViewEvent::Refresh => self.send(Command::RefreshView { target }, window, cx),
             PluginViewEvent::Preview => self.send_then(Command::DescribeChanges { target }, window, cx, |this, reply, window, cx| {
@@ -83,6 +83,7 @@ impl WorkspaceView {
                 }
             }),
             PluginViewEvent::Export(format) => self.export_view(target, *format, window, cx),
+            PluginViewEvent::Refused(error) => self.report(error),
         }
     }
 

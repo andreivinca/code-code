@@ -4,6 +4,7 @@
 //! and the rows selected, and the cell being typed in. An editable grid marks its
 //! changed, added and deleted rows until they are applied or reverted.
 
+mod paste;
 mod selection;
 
 use std::ops::Range;
@@ -51,8 +52,8 @@ pub trait ViewSource: 'static {
 
 /// What a view asks its owner to do.
 pub enum PluginViewEvent {
-    /// Change its grid.
-    Edit(GridEdit),
+    /// Change its grid, one edit after the other: all or none.
+    Edit(Vec<GridEdit>),
     /// Apply the changes of its grid.
     Apply,
     /// Open the statements that would apply the changes, to read them, or to change and
@@ -62,6 +63,8 @@ pub enum PluginViewEvent {
     Refresh,
     /// Write its grid in this format to a file the user picks ([`crate::exported`]).
     Export(ExportFormat),
+    /// Say why what the user asked for was not done.
+    Refused(anyhow::Error),
 }
 
 /// A view of a plugin.
@@ -76,6 +79,8 @@ pub struct PluginView<S> {
     scroll: UniformListScrollHandle,
     /// Across the columns, when they are wider than the view.
     columns_scroll: ScrollHandle,
+    /// The row being added, to scroll to once its source has it.
+    adding: Option<usize>,
     /// How much of the window the keyboard on its screen covered when last drawn.
     keyboard: Pixels,
 }
@@ -100,6 +105,7 @@ impl<S: ViewSource> PluginView<S> {
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             columns_scroll: ScrollHandle::new(),
+            adding: None,
             keyboard: Pixels::ZERO,
         }
     }
@@ -179,9 +185,9 @@ impl<S: ViewSource> PluginView<S> {
         h_flex()
             .flex_none()
             .gap_0p5()
-            .child(button("grid-add-row", IconName::ListPlus, "Add Row").on_click(cx.listener(emits(|| PluginViewEvent::Edit(GridEdit::AddRow)))))
+            .child(button("grid-add-row", IconName::ListPlus, "Add Row").on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx))))
             .child(button("grid-delete-row", IconName::Trash, "Delete the Selected Rows (Delete)").on_click(cx.listener(|this, _, _, cx| this.delete_selected_rows(cx))))
-            .child(button("grid-revert", IconName::Undo2, "Revert All Changes").on_click(cx.listener(emits(|| PluginViewEvent::Edit(GridEdit::Revert)))))
+            .child(button("grid-revert", IconName::Undo2, "Revert All Changes").on_click(cx.listener(emits(|| PluginViewEvent::Edit(vec![GridEdit::Revert])))))
             .child(button("grid-preview", IconName::ScrollText, "Show the Statements That Apply the Changes").on_click(cx.listener(emits(|| PluginViewEvent::Preview))))
             .child(
                 self.pointer
@@ -384,7 +390,8 @@ impl<S: ViewSource> PluginView<S> {
 
     /// The keys of a grid: the arrows move the selection (Shift+Up and Shift+Down pick
     /// rows), Ctrl+A picks every row, Enter or F2 type in the cell, Delete deletes the rows,
-    /// Ctrl+0 empties the cell (no value), Ctrl+C copies the rows or the cell.
+    /// Ctrl+0 empties the cell (no value), Ctrl+C copies the rows or the cell, Ctrl+V pastes
+    /// over them, Escape gives up the added rows selected.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing.is_some() {
             return;
@@ -401,6 +408,15 @@ impl<S: ViewSource> PluginView<S> {
             }
             "0" if control => self.empty_selected_cell(cx),
             "c" if control => self.copy_selection(false, cx),
+            "v" if control => self.paste(cx),
+            // A phone's Back comes as Escape: it leaves the page, and the rows as they are.
+            "escape" if self.pointer == Pointer::Mouse => {
+                let added = self.selected_added_rows();
+                if added.is_empty() {
+                    return;
+                }
+                self.give_up_rows(added, cx);
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -462,7 +478,7 @@ impl<S: ViewSource> PluginView<S> {
         let value = editor.input.read(cx).value().to_string();
         let unchanged = self.with_grid(|grid| grid.rows.get(row).and_then(|row| row.cells.get(column)).is_some_and(|cell| !cell.null && cell.text == value)).unwrap_or(false);
         if !unchanged {
-            self.edit(GridEdit::SetCell { row, column, value: Some(value) }, cx);
+            self.edit(vec![GridEdit::SetCell { row, column, value: Some(value) }], cx);
         }
         self.focus.focus(window, cx);
         cx.notify();
@@ -474,17 +490,57 @@ impl<S: ViewSource> PluginView<S> {
         cx.notify();
     }
 
-    /// Ask for `edit` of the grid, once all its rows are here.
-    fn edit(&self, edit: GridEdit, cx: &mut Context<Self>) {
+    /// Ask for `edits` of the grid, once all its rows are here.
+    fn edit(&self, edits: Vec<GridEdit>, cx: &mut Context<Self>) {
         if self.source.complete() {
-            cx.emit(PluginViewEvent::Edit(edit));
+            cx.emit(PluginViewEvent::Edit(edits));
         }
+    }
+
+    /// Add a row at the end and select it, for what is pasted or typed next to go in it.
+    fn add_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_cell_edit(window, cx);
+        let Some(at) = self.with_grid(|grid| (grid.rows.len(), grid.columns.iter().position(|column| column.editable).unwrap_or(0))) else {
+            return;
+        };
+        self.edit(vec![GridEdit::AddRow], cx);
+        self.adding = Some(at.0);
+        self.select_cell(at, true, RowPick::Only, window, cx);
+    }
+
+    /// Paste the clipboard's text over the selected rows, or from the selected cell on.
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        match self.with_grid(|grid| paste::edits(grid, &self.selection, &text)) {
+            Some(Ok(edits)) => self.edit(edits, cx),
+            Some(Err(error)) => cx.emit(PluginViewEvent::Refused(error)),
+            None => {}
+        }
+    }
+
+    /// The added rows, not applied yet, among those selected.
+    fn selected_added_rows(&self) -> Vec<usize> {
+        let mut rows = self.selection.chosen_rows();
+        self.with_grid(|grid| rows.retain(|row| grid.rows.get(*row).is_some_and(|row| row.state == RowState::Added)));
+        rows
+    }
+
+    /// Take out the added rows at `rows`, and select the cell over them.
+    fn give_up_rows(&mut self, rows: Vec<usize>, cx: &mut Context<Self>) {
+        let (Some(first), Some((_, column))) = (rows.first(), self.selection.cell) else {
+            return;
+        };
+        self.selection.select((first.saturating_sub(1), column), false, RowPick::Only);
+        self.edit(vec![GridEdit::DeleteRows { rows }], cx);
+        cx.notify();
     }
 
     /// Leave the selected cell without a value (`NULL`).
     fn empty_selected_cell(&mut self, cx: &mut Context<Self>) {
         if let Some((row, column)) = self.selection.cell {
-            self.edit(GridEdit::SetCell { row, column, value: None }, cx);
+            self.edit(vec![GridEdit::SetCell { row, column, value: None }], cx);
         }
     }
 
@@ -493,7 +549,7 @@ impl<S: ViewSource> PluginView<S> {
         let rows = self.selection.chosen_rows();
         self.selection.rows.clear();
         if !rows.is_empty() {
-            self.edit(GridEdit::DeleteRows { rows }, cx);
+            self.edit(vec![GridEdit::DeleteRows { rows }], cx);
         }
     }
 
@@ -533,6 +589,16 @@ impl<S: ViewSource> PluginView<S> {
         }
     }
 
+    /// Scroll to the row being added once its source has it.
+    fn follow_added_row(&mut self) {
+        if let Some(row) = self.adding
+            && self.with_grid(|grid| row < grid.rows.len()).unwrap_or(false)
+        {
+            self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+            self.adding = None;
+        }
+    }
+
     /// The view's toolbar, when its grid is edited or it can be read again, its grid or
     /// text, and its status.
     fn render_view(&self, view: &View, cx: &mut Context<Self>) -> Div {
@@ -558,6 +624,7 @@ impl<S: ViewSource> PluginView<S> {
 impl<S: ViewSource> Render for PluginView<S> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_keyboard(window);
+        self.follow_added_row();
         self.source.read(|view| self.render_view(view, cx)).unwrap_or_else(|| v_flex().size_full())
     }
 }
@@ -574,6 +641,7 @@ fn grid_menu<S: ViewSource>(view: &WeakEntity<PluginView<S>>) -> Vec<PopupMenuIt
         item("Copy", |view, _, cx| view.copy_selection(false, cx)),
         item("Copy with Headers", |view, _, cx| view.copy_selection(true, cx)),
         item("Copy All", |view, _, cx| view.copy_all(cx)),
+        item("Paste", |view, _, cx| view.paste(cx)),
         PopupMenuItem::separator(),
         item("Edit Cell", |view, window, cx| view.start_cell_edit(window, cx)),
         item("Set to NULL", |view, _, cx| view.empty_selected_cell(cx)),
