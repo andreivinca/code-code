@@ -441,6 +441,12 @@ pub enum Request {
         thread_id: ThreadId,
         item_id: ItemId,
     },
+    /// Stop one thing the thread's agent left running in the background
+    /// ([`BackgroundTask::id`]), leaving the rest alone.
+    StopBackgroundTask {
+        thread_id: ThreadId,
+        task_id: String,
+    },
     RespondRequest {
         thread_id: ThreadId,
         request_id: RequestId,
@@ -1869,6 +1875,7 @@ mod tests {
             "slash_commands": ["help", "compact"],
             "command_info": [{"name": "help", "description": "What you can do"}],
             "started_at_ms": 6, "draft": "half a thought", "waiting_on": ["a dev server"],
+            "background_tasks": [{"id": "b1", "title": "a dev server", "started_at_ms": 7, "stoppable": true}],
             "suggestion": "run the tests",
         });
         let thread: Thread = serde_json::from_value(json).unwrap();
@@ -1891,6 +1898,7 @@ mod tests {
             "started_at_ms",
             "draft",
             "waiting_on",
+            "background_tasks",
             "suggestion",
         ] {
             assert!(!as_json[field].is_null(), "{field}");

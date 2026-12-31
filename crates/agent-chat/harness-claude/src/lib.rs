@@ -1,4 +1,4 @@
-// From Agentloft 2413b70, updated through 3b67acf8. See D-11.
+// From Agentloft 2413b70, updated through 3b67acf8, changed to stop a background task. See D-11 and D-15.
 //! Claude Code harness (ADR-0003): one `claude -p` process per active thread,
 //! speaking stream-json with the bidirectional control protocol.
 
@@ -200,6 +200,7 @@ async fn run(
                     }
                     Some(SessionCommand::Interrupt) => t.interrupt(),
                     Some(SessionCommand::StopSubagent(native)) => t.stop_subagent(&native),
+                    Some(SessionCommand::StopBackgroundTask(id)) => t.stop_task(&id),
                     Some(SessionCommand::Query { kind, reply }) => {
                         let (id, v) = t.query(kind);
                         waiting.insert(id, reply);

@@ -121,6 +121,7 @@ pub enum Tool {
     GetChatThread,
     ReportResult,
     StopChat,
+    StopBackgroundTask,
     CloseChatThread,
     SetChatThread,
     ListChatModels,
@@ -178,7 +179,7 @@ impl Tool {
             Tool::CloseProject => Class::ENTRY,
             Tool::MoveProject => Class::ENTRY.ui(),
             Tool::ListChatThreads | Tool::ListThreadWorkspaces | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat
-            | Tool::CloseChatThread | Tool::SetChatThread | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
+            | Tool::StopBackgroundTask | Tool::CloseChatThread | Tool::SetChatThread | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
             | Tool::GetChatAgentInfo | Tool::ResetChatAgentLimits | Tool::EditProject | Tool::GetProjectMemory | Tool::SaveProjectMemory | Tool::DeleteProjectMemory => Class::PROJECT,
             Tool::ListWorktrees | Tool::SwitchWorktree => Class::CHECKOUTS,
             Tool::GetStatus | Tool::SaveFile | Tool::SaveAll | Tool::CloseFile | Tool::WaitForEvents | Tool::GetEditorContext => Class::WORKSPACE,
@@ -313,7 +314,7 @@ mod tests {
             "run_explorer_action", "get_git_changes", "revert_git_changes", "list_branches", "switch_branch", "close_project",
             "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
             "get_agent_instructions", "open_agent_instructions", "get_project_memory", "save_project_memory", "delete_project_memory", "open_project_memory", "get_phone_notifications", "set_phone_notifications", "list_chat_threads", "list_thread_workspaces", "send_chat_message",
-            "get_chat_thread", "report_result", "stop_chat", "close_chat_thread", "set_chat_thread", "list_chat_models", "answer_chat_request",
+            "get_chat_thread", "report_result", "stop_chat", "stop_background_task", "close_chat_thread", "set_chat_thread", "list_chat_models", "answer_chat_request",
             "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info", "reset_chat_agent_limits", "list_project_forms", "test_project_form",
             "create_project", "get_tree", "refresh_tree", "run_tree_action", "open_query", "run_query", "cancel_query",
             "list_query_contexts", "set_query_context", "get_query", "set_query_text", "close_query", "get_query_completions",

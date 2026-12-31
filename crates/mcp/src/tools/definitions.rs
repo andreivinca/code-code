@@ -889,7 +889,7 @@ impl Tool {
             Tool::GetChatThread => json!({
                 "name": name,
                 "title": "Get a chat thread",
-                "description": "How a thread of the project's chat stands: status (idle, running, waiting_on_background_work, waiting_for_approval, error...), workspace (where it works, as list_chat_threads gives it), agent, model, effort, permission_mode, turns, the last turn's turn_id, timing and tokens, latest_reply (the agent's last answer), result (what it reported of its last turn with report_result: outcome, summary, commits, checks, open; null when it did not), spawned_by (the thread whose agent started it), spawned (the threads its own agent started, and with aside true the one for the user's side questions about it, each with its status and those under it), waits_for_spawned (it rests until one of those is done), open_requests (the approvals and questions it waits on: request_id, kind, title, detail with the questions, options) and queued (the messages waiting: id, text). With transcript, what was said: summary (the messages) or full (with the tools the agent used). With wait=true it first waits until the agent stops working or timeout_seconds passes; an agent waiting for an approval has stopped. A wait that returns does not mean the work is done: status running or waiting_on_background_work after the timeout means it still works, while open_requests needs an answer before it goes on (answer_chat_request). Name the thread_id send_chat_message returned, since without `thread` this reads the thread that changed last, which may be another task's.",
+                "description": "How a thread of the project's chat stands: status (idle, running, waiting_on_background_work, waiting_for_approval, error...), workspace (where it works, as list_chat_threads gives it), agent, model, effort, permission_mode, turns, the last turn's turn_id, timing and tokens, latest_reply (the agent's last answer), result (what it reported of its last turn with report_result: outcome, summary, commits, checks, open; null when it did not), spawned_by (the thread whose agent started it), spawned (the threads its own agent started, and with aside true the one for the user's side questions about it, each with its status and those under it), waits_for_spawned (it rests until one of those is done), open_requests (the approvals and questions it waits on: request_id, kind, title, detail with the questions, options), background_tasks (what its agent left running, also when it does not wait for it: task_id, title, subagent, can_stop with stop_background_task, running_s) and queued (the messages waiting: id, text). With transcript, what was said: summary (the messages) or full (with the tools the agent used). With wait=true it first waits until the agent stops working or timeout_seconds passes; an agent waiting for an approval has stopped. A wait that returns does not mean the work is done: status running or waiting_on_background_work after the timeout means it still works, while open_requests needs an answer before it goes on (answer_chat_request). Name the thread_id send_chat_message returned, since without `thread` this reads the thread that changed last, which may be another task's.",
                 "inputSchema": schema(json!({
                     "thread": chat_thread(),
                     "transcript": { "type": "string", "enum": ["none", "summary", "full"], "description": "What of the conversation to include (default none).", "default": "none" },
@@ -918,6 +918,17 @@ impl Tool {
                 "description": "Stop what the agent of a thread of the project's chat is doing, as the Chat panel's stop button does: the thread `thread` names, else the thread that changed last, which may be another task's. The thread and its workspace stay.",
                 "inputSchema": schema(json!({ "thread": chat_thread(), "project": project() }), &[]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
+            }),
+            Tool::StopBackgroundTask => json!({
+                "name": name,
+                "title": "Stop a background task",
+                "description": "Stop one thing the agent of a thread of the project's chat left running in the background (a command, a subagent), as the Stop of its Background tasks list does: a `task_id` of get_chat_thread's background_tasks whose can_stop is true. The agent, its turn and its other tasks go on; stop_chat stops the turn. It answers once the agent was told: the task is gone from background_tasks when it ended.",
+                "inputSchema": schema(json!({
+                    "task_id": { "type": "string", "minLength": 1, "description": "The task's task_id in get_chat_thread's background_tasks." },
+                    "thread": chat_thread(),
+                    "project": project(),
+                }), &["task_id"]),
+                "annotations": { "destructiveHint": true, "idempotentHint": true },
             }),
             Tool::CloseChatThread => json!({
                 "name": name,

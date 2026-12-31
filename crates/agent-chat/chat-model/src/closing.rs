@@ -22,7 +22,7 @@ pub fn still_running(thread: &Thread) -> Vec<String> {
     };
     let resuming = thread.limit.as_ref().is_some_and(|limit| limit.resume);
     let resumes = resuming.then(|| "Its agent, which carries on when its usage limit resets".to_owned());
-    let background = thread.waiting_on.iter().map(|what| format!("In the background: {what}"));
+    let background = thread.in_background().into_iter().map(|what| format!("In the background: {what}"));
     at_work.into_iter().chain(resumes).chain(background).collect()
 }
 

@@ -2,6 +2,7 @@
 //! is done, its answer and its footer, as the desktop's timeline does.
 
 use agent_chat_model::artifacts::published;
+use agent_chat_model::background::LeftRunning;
 use agent_chat_model::items::is_noise;
 use agent_chat_model::spawned::starts_thread;
 use loft_client::model::ThreadModel;
@@ -38,7 +39,7 @@ pub enum What {
     Working { turn: usize },
     Footer { turn: usize },
     /// Work the agent started goes on after its turn.
-    Waiting,
+    LeftRunning,
     /// The agent's usage limit stopped the thread.
     Limit,
     Queued(usize),
@@ -185,8 +186,8 @@ impl<F: Fn(&str, bool) -> bool> Builder<'_, F> {
 
     fn add_end(&mut self) {
         let model = self.model;
-        if model.thread.is_waiting() {
-            self.add("waiting", 0, What::Waiting);
+        if LeftRunning::of(&model.thread).is_some() {
+            self.add("left-running", 0, What::LeftRunning);
         }
         if model.thread.limit.is_some() && model.running_turn().is_none() {
             self.add("limit", 0, What::Limit);

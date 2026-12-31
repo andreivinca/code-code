@@ -74,6 +74,31 @@ fn a_published_artifact_opens_from_the_bottom_sheet(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_command_left_running_is_stopped_from_the_artifacts_sheet(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    fixture.runtime.block_on(watcher.send("Leave a server running"));
+    fixture.runtime.block_on(watcher.until(|model| ended(model) && !model.thread.background_tasks.is_empty()));
+    let project = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.tap("left-running", cx);
+    fixture.wait("sheet-content", false, cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let (row, stop) = (window.find("work-task-server").bounds(), window.find("stop-task-server").bounds());
+        assert!(stop.size.height >= gpui_kit::px(44.) && stop.right() <= row.right());
+    }).unwrap();
+    fixture.tap("stop-task-server", cx);
+    fixture.runtime.block_on(watcher.until(|model| model.thread.background_tasks.is_empty()));
+    fixture.wait("stop-task-server", true, cx);
+    fixture.wait("sheet-content", false, cx);
+    fixture.wait("left-running", true, cx);
+}
+
+#[gpui_kit::test]
 fn back_from_an_image_of_a_reply_leads_to_the_artifacts_sheet(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));

@@ -5792,18 +5792,16 @@ dependencies = [
 
 [[package]]
 name = "loft-harness"
-version = "0.0.19"
-source = "git+https://github.com/agentloft/agentloft?rev=c4d5fd5e#c4d5fd5e7b565f56aff498ad24593cb8b0511bef"
+version = "0.0.40"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "libc",
  "loft-protocol",
  "loft-view",
  "serde_json",
  "tokio",
  "tracing",
- "workspace-hack",
 ]
 
 [[package]]

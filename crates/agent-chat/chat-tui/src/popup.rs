@@ -1,13 +1,15 @@
 //! The lists that open over the conversation: threads, models and the other settings.
 
-use agent_chat_model::active::{DotState, is_working};
+use agent_chat_model::active::{DotState, is_working, now_ms};
 use agent_chat_model::artifacts::{Published, ReplyImage};
+use agent_chat_model::background::title_line;
 use agent_chat_model::choice::Pick;
+use agent_chat_model::items::human_duration;
 use agent_chat_model::names::{harness_name, mode_label};
 use agent_chat_model::threads::{in_history, row_title, started_by};
 use code_code_tui_kit::{ChoiceList, theme};
 use loft_client::model::ThreadModel;
-use loft_protocol::{Item, ItemStatus, PermissionMode, Thread, ThreadStatus, ThreadWorkspace};
+use loft_protocol::{BackgroundTask, Item, ItemStatus, PermissionMode, Thread, ThreadStatus, ThreadWorkspace};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -187,9 +189,10 @@ impl Popup {
 }
 
 /// The files changed where the thread shown works, then its artifacts, the images its
-/// agent's replies show, its subagents and the threads it started, each counted.
+/// agent's replies show, what its agent left running, its subagents and the threads it
+/// started, each counted.
 fn work(store: &Store) -> Vec<Choice> {
-    let Work { changed_files, artifacts, images, subagents, threads } = Work::shown(store);
+    let Work { changed_files, artifacts, images, tasks, subagents, threads } = Work::shown(store);
     let counted = |section: &str, count: usize| format!("{section} · {count}");
     let mut choices = Vec::new();
     if changed_files > 0 {
@@ -199,6 +202,8 @@ fn work(store: &Store) -> Vec<Choice> {
     choices.extend(artifacts.into_iter().map(|published| artifact(published).under(section.clone())));
     let section = counted("Images", images.len());
     choices.extend(images.into_iter().map(|shown| image(shown).under(section.clone())));
+    let section = counted("Background tasks", tasks.len());
+    choices.extend(tasks.into_iter().map(|task| background_task(task).under(section.clone())));
     if let Some(model) = store.shown_model() {
         let section = counted("Subagents", subagents.len());
         choices.extend(subagents.into_iter().map(|item| subagent(model, item).under(section.clone())));
@@ -209,6 +214,15 @@ fn work(store: &Store) -> Vec<Choice> {
         choices.push(Choice::says("No artifacts, subagents or changed files yet"));
     }
     choices
+}
+
+/// What the agent left running, which Delete stops.
+fn background_task(task: &BackgroundTask) -> Choice {
+    let choice = Choice::new(title_line(&task.title), Action::Nothing).detail(human_duration(now_ms() - task.started_at_ms)).marked(("▶", theme::ACCENT));
+    match task.stoppable {
+        true => choice.deletes(Action::StopTask(task.id.clone())),
+        false => choice,
+    }
 }
 
 fn subagent(model: &ThreadModel, item: &Item) -> Choice {

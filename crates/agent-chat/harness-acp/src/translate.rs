@@ -8,7 +8,7 @@
 //! tolerant: unknown updates, fields and content blocks are ignored.
 
 use crate::subagents::SubagentNotice;
-use loft_harness::{HarnessEvent, McpServer, ToolResult};
+use loft_harness::{BackgroundTask, HarnessEvent, McpServer, ToolResult};
 use loft_protocol::{
     ContextUse, DecisionKind, DeltaChannel, ItemBody, ItemStatus, NoticeLevel, PermissionMode,
     Question, QuestionOption, RequestKind, RequestReply, ToolKind, TurnStatus, Usage,
@@ -309,7 +309,7 @@ pub struct Translator {
     /// LLM steps completed since the last `invoke_subagent` call in this turn.
     steps_since_subagent: usize,
     /// Last `BackgroundTasks` list emitted, to avoid redundant updates.
-    last_waiting: Vec<String>,
+    last_waiting: Vec<BackgroundTask>,
     /// Unsolicited turn started by Antigravity with no `session/prompt` open.
     autonomous_turn: bool,
     /// An assistant reply chunk arrived since the last tool/thought in the
@@ -582,15 +582,21 @@ impl Translator {
                 .is_some_and(|v| v < (1, 5, 16))
     }
 
-    fn background_tasks(&self) -> Vec<String> {
-        let mut labels: Vec<String> = self
-            .background_order
-            .iter()
-            .filter_map(|id| self.background_tools.get(id))
-            .map(background_tool_label)
-            .collect();
-        labels.extend(self.waiting_subagents.iter().cloned());
-        labels
+    fn background_tasks(&self) -> Vec<BackgroundTask> {
+        let task = |id: String, title: String| BackgroundTask {
+            id,
+            title,
+            started_at_ms: None,
+            call: None,
+            subagent: false,
+            stoppable: false,
+            wakes_agent: true,
+        };
+        let tools = self.background_order.iter().filter_map(|id| Some((id, self.background_tools.get(id)?)));
+        let tools = tools.map(|(id, tool)| BackgroundTask { call: Some(id.clone()), ..task(id.clone(), background_tool_label(tool)) });
+        let subagents = self.waiting_subagents.iter().enumerate();
+        let subagents = subagents.map(|(ix, name)| BackgroundTask { subagent: true, ..task(format!("subagent-{ix}"), name.clone()) });
+        tools.chain(subagents).collect()
     }
 
     fn sync_background_tasks(&mut self) -> Vec<Out> {
@@ -4857,6 +4863,10 @@ mod tests {
         t
     }
 
+    fn titles(tasks: &[BackgroundTask]) -> Vec<&str> {
+        tasks.iter().map(|task| task.title.as_str()).collect()
+    }
+
     #[test]
     fn antigravity_1_5_14_background_command_waits_and_wakes_autonomously() {
         let mut t = antigravity_translator();
@@ -4879,7 +4889,7 @@ mod tests {
             .iter()
             .position(|e| matches!(
                 e,
-                HarnessEvent::BackgroundTasks(v) if v == &vec!["Sleep background task".to_owned()]
+                HarnessEvent::BackgroundTasks(v) if titles(v) == ["Sleep background task"]
             ))
             .expect("waiting_on emitted");
         let done_pos = evs1
@@ -4964,7 +4974,7 @@ mod tests {
         )));
         assert!(evs1.iter().any(|e| matches!(
             e,
-            HarnessEvent::BackgroundTasks(v) if v == &vec!["Slow Sleeper".to_owned()]
+            HarnessEvent::BackgroundTasks(v) if titles(v) == ["Slow Sleeper"] && v[0].subagent
         )));
 
         // Leading `usage_update` on wakeup does not start a turn prematurely.

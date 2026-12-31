@@ -6,6 +6,7 @@
 pub mod active;
 pub mod artifacts;
 pub mod asides;
+pub mod background;
 pub mod choice;
 pub mod closing;
 pub mod commands;

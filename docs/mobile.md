@@ -83,7 +83,8 @@ composer. On the list of threads it floats, as on the other pages. It hides whil
 keyboard is open and returns when the
 keyboard closes, even if the composer retains focus. The Changes badge
 counts modified files. Artifacts in the header lists published items, the
-images of the agent's replies, its subagents and the threads it started, closed ones too, with
+images of the agent's replies, what it left running in the background (with a button that stops
+each), its subagents and the threads it started, closed ones too, with
 their combined count on its badge. Tap a thread to open it, in its own project's chat when it is of another. Explorer's search bar
 finds text across the thread's workspace. Select a match to open its file.
 From the list of threads the pages act on the project's own folder, on the branch it

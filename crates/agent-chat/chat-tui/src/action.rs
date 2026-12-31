@@ -72,6 +72,8 @@ pub enum Action {
     Retry(TurnId),
     Revert(TurnId),
     StopAgent(ItemId),
+    /// Stop what the agent left running in the background, by its id.
+    StopTask(String),
     SendQueued(u64),
     EditQueued(u64),
     Dequeue(u64),

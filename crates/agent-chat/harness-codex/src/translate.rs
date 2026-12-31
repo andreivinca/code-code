@@ -1,9 +1,9 @@
-// From Agentloft 2413b70, changed approval routing for Codex Auto and async questions. See D-10 and D-13.
+// From Agentloft 2413b70, changed approval routing for Codex Auto and async questions, and to tell of the commands left running. See D-10, D-13 and D-15.
 //! Pure translation between `codex app-server` JSON-RPC (JSONL, no
 //! `jsonrpc` field) and canonical harness events. No I/O, so recorded
 //! sessions in `fixtures/` replay in tests.
 
-use loft_harness::{HandoffContext, HandoffRole, HarnessEvent, ToolResult};
+use loft_harness::{BackgroundTask, HandoffContext, HandoffRole, HarnessEvent, ToolResult};
 use loft_protocol::{
     ContextUse, DecisionKind, DeltaChannel, ItemBody, ItemStatus, NoticeLevel, PermissionMode,
     Question, QuestionOption, RequestKind, RequestReply, ToolKind, TurnStatus, Usage,
@@ -41,6 +41,8 @@ enum Pending {
     Skills,
     /// A request whose answer (or error) doesn't matter.
     Quiet,
+    /// Stopping the command this item runs (`thread/backgroundTerminals/terminate`).
+    Terminate(String),
     /// `/goal`: show the goal that comes back.
     GoalShow,
     /// `/goal pause|resume|clear`: say this once it's done.
@@ -171,6 +173,32 @@ pub struct Translator {
     open_spawns: HashMap<String, String>,
     /// Spawns whose agent thread hasn't been seen yet, oldest first.
     unclaimed: VecDeque<String>,
+    /// The thread's commands that still run, oldest first.
+    commands: Vec<OpenCommand>,
+}
+
+/// A command Codex runs in a terminal of its own. It goes on when Codex stops waiting for
+/// it, after the turn too, and Codex tells what it prints and its end all the same.
+#[derive(Debug)]
+struct OpenCommand {
+    item: String,
+    /// Codex's name for its terminal.
+    process: String,
+    title: String,
+    started_at_ms: Option<i64>,
+    waiting: Waiting,
+}
+
+/// Whether Codex waits for a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waiting {
+    /// The step that ran it is not over.
+    InStep,
+    /// That step's tokens are counted. Codex takes its next step only once every command of
+    /// this one has answered: done, or left running.
+    StepCounted,
+    /// Codex went on without it.
+    LeftRunning,
 }
 
 /// What `/init` asks Codex to do (Codex's own command isn't available over
@@ -250,6 +278,94 @@ impl Translator {
             resume,
             ..Self::default()
         }
+    }
+
+    /// The thread's item `item` started: commands of a step before it that still run were
+    /// left running, and it may be a command itself.
+    fn command_started(&mut self, item: &Value) -> Vec<Out> {
+        let out = self.leave_running(|waiting| waiting == Waiting::StepCounted);
+        let text = |key: &str| item.get(key).and_then(Value::as_str).map(str::to_owned);
+        if text("type").as_deref() == Some("commandExecution")
+            && let (Some(id), Some(process)) = (text("id"), text("processId"))
+        {
+            let title = one_line(&display_command(item), 200);
+            let started_at_ms = item.get("startedAtMs").and_then(Value::as_i64);
+            self.commands.push(OpenCommand { item: id, process, title, started_at_ms, waiting: Waiting::InStep });
+        }
+        out
+    }
+
+    /// The command of the item `id` ended.
+    fn command_ended(&mut self, id: &str) -> Vec<Out> {
+        let Some(ix) = self.commands.iter().position(|command| command.item == id) else {
+            return vec![];
+        };
+        match self.commands.remove(ix).waiting {
+            Waiting::LeftRunning => vec![self.background_tasks()],
+            Waiting::InStep | Waiting::StepCounted => vec![],
+        }
+    }
+
+    /// Codex goes on without the open commands it waits for as `which` says.
+    fn leave_running(&mut self, which: impl Fn(Waiting) -> bool) -> Vec<Out> {
+        let mut left = self.commands.iter_mut().filter(|command| command.waiting != Waiting::LeftRunning && which(command.waiting)).peekable();
+        if left.peek().is_none() {
+            return vec![];
+        }
+        for command in left {
+            command.waiting = Waiting::LeftRunning;
+        }
+        vec![self.background_tasks()]
+    }
+
+    fn background_tasks(&self) -> Out {
+        let left = self.commands.iter().filter(|command| command.waiting == Waiting::LeftRunning);
+        let tasks = left.map(|command| BackgroundTask {
+            id: command.item.clone(),
+            title: command.title.clone(),
+            started_at_ms: command.started_at_ms,
+            call: Some(command.item.clone()),
+            subagent: false,
+            stoppable: true,
+            wakes_agent: false,
+        });
+        Out::Event(HarnessEvent::BackgroundTasks(tasks.collect()))
+    }
+
+    /// Stop the command of the item `id`; its item then ends as any other's.
+    pub fn stop_background_task(&mut self, id: &str) -> Vec<Out> {
+        let process = self.commands.iter().find(|command| command.item == id).map(|command| command.process.clone());
+        let (Some(thread), Some(process)) = (self.thread_id.clone(), process) else {
+            return vec![];
+        };
+        vec![Out::Send(self.request(
+            Pending::Terminate(id.to_owned()),
+            "thread/backgroundTerminals/terminate",
+            json!({ "threadId": thread, "processId": process }),
+        ))]
+    }
+
+    /// Codex answered `answer` to stopping the command of the item `id`. One it no longer
+    /// has ended without a word: nothing else would end its item.
+    fn terminated(&mut self, id: &str, answer: &Value) -> Vec<Out> {
+        if let Some(error) = answer.get("error") {
+            let why = error.get("message").and_then(Value::as_str).unwrap_or("the request failed");
+            let text = format!("Codex couldn't stop the command: {why}");
+            return vec![Out::Event(HarnessEvent::Notice { level: NoticeLevel::Warning, text })];
+        }
+        if answer.pointer("/result/terminated").and_then(Value::as_bool) != Some(false) {
+            return vec![];
+        }
+        let mut out = self.command_ended(id);
+        if !out.is_empty() {
+            out.push(Out::Event(HarnessEvent::ItemCompleted {
+                native_id: id.to_owned(),
+                body: None,
+                tool_result: None,
+                status: ItemStatus::Completed,
+            }));
+        }
+        out
     }
 
     /// A spawned subagent finished: its card completes with its reply.
@@ -1118,6 +1234,7 @@ impl Translator {
         };
         match kind {
             Pending::Quiet => return vec![],
+            Pending::Terminate(item) => return self.terminated(&item, v),
             Pending::GoalSay(text) => {
                 return match v.get("error") {
                     Some(err) => self.say(format!(
@@ -1246,7 +1363,7 @@ impl Translator {
                 Pending::Skills => vec![Out::Event(HarnessEvent::CommandsAvailable(
                     codex_commands(&[]),
                 ))],
-                Pending::Quiet | Pending::GoalShow | Pending::GoalSay(_) => vec![],
+                Pending::Quiet | Pending::Terminate(_) | Pending::GoalShow | Pending::GoalSay(_) => vec![],
                 Pending::Other | Pending::Query { .. } => vec![Out::Event(HarnessEvent::Notice {
                     level: NoticeLevel::Warning,
                     text: format!("Codex: {msg}"),
@@ -1346,6 +1463,7 @@ impl Translator {
             | Pending::Steer(..)
             | Pending::Query { .. }
             | Pending::Quiet
+            | Pending::Terminate(_)
             | Pending::GoalShow
             | Pending::GoalSay(_) => vec![],
         }
@@ -1396,9 +1514,9 @@ impl Translator {
                 if !async_user_input_questions(item).is_empty() {
                     return vec![];
                 }
-                item_started(item, &self.cwd)
-                    .map(|e| vec![Out::Event(e)])
-                    .unwrap_or_default()
+                let mut out = self.command_started(item);
+                out.extend(item_started(item, &self.cwd).map(Out::Event));
+                out
             }
             "item/completed"
                 if p.pointer("/item/type").and_then(Value::as_str) == Some("contextCompaction") =>
@@ -1423,13 +1541,13 @@ impl Translator {
             }
             "item/completed" => {
                 let item = &p["item"];
-                match async_questions(item) {
+                let mut out = self.command_ended(item["id"].as_str().unwrap_or_default());
+                let events = match async_questions(item) {
                     Some(asked) => asked,
                     None => item_completed(item, &self.cwd).into_iter().collect(),
-                }
-                .into_iter()
-                .map(Out::Event)
-                .collect()
+                };
+                out.extend(events.into_iter().map(Out::Event));
+                out
             }
             "item/agentMessage/delta" => delta(p, DeltaChannel::Text),
             "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
@@ -1444,6 +1562,11 @@ impl Translator {
             }
             "thread/tokenUsage/updated" => {
                 self.token_usage = p.get("tokenUsage").cloned();
+                for command in &mut self.commands {
+                    if command.waiting == Waiting::InStep {
+                        command.waiting = Waiting::StepCounted;
+                    }
+                }
                 if let Some(last) = p.pointer("/tokenUsage/last") {
                     let n = |k: &str| last.get(k).and_then(Value::as_u64).unwrap_or(0);
                     let cached = n("cachedInputTokens");
@@ -1510,6 +1633,8 @@ impl Translator {
                 for spawn in open {
                     out.extend(self.finish_spawn(&spawn, false));
                 }
+                // Also what a stopped turn was still waiting for: Codex lets it run.
+                out.extend(self.leave_running(|_| true));
                 self.turn_id = None;
                 self.interrupted = false;
                 out.extend(marker);
@@ -2410,6 +2535,72 @@ mod tests {
             r#"{"httpConnectionFailed":{"httpStatusCode":502}}"#,
         )));
         assert_eq!(limit_of(&out), None);
+    }
+
+    /// What `out` says is left running, each time it says so.
+    fn left_running(out: &[Out]) -> Vec<Vec<&str>> {
+        let events = events(out).into_iter();
+        events
+            .filter_map(|event| match event {
+                HarnessEvent::BackgroundTasks(tasks) => Some(tasks.iter().map(|task| task.title.as_str()).collect()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn replaying(thread: &str) -> Translator {
+        let mut t = Translator::new("/tmp/cx-probe/work".into(), None, None, None);
+        t.thread_id = Some(thread.into());
+        t.start_turn("x");
+        t
+    }
+
+    #[test]
+    fn recorded_commands_left_running_go_on_after_the_turn() {
+        // codex-cli 0.177.4: two commands left running, one that then ends by
+        // itself and one that is stopped.
+        const TICKS: &str = "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo tick $i; sleep 3; done";
+        let mut t = replaying("01a2ccfd-fc71-7e92-8a47-89196bbf8582");
+        let mut out = Vec::new();
+        for line in include_str!("../fixtures/0.177.4-background-terminals.jsonl").lines() {
+            out.extend(t.on_line(line));
+        }
+        assert_eq!(left_running(&out), [vec![TICKS, "sleep 300"], vec!["sleep 300"], vec![]]);
+        let seen = events(&out);
+        let at = |wanted: fn(&HarnessEvent) -> bool| seen.iter().position(|event| wanted(event)).unwrap();
+        assert!(matches!(seen[at(|event| matches!(event, HarnessEvent::BackgroundTasks(_)))], HarnessEvent::BackgroundTasks(tasks) if tasks[0].started_at_ms == Some(1_798_735_534_058)));
+        let turn_ended = at(|event| matches!(event, HarnessEvent::TurnCompleted { .. }));
+        assert!(at(|event| matches!(event, HarnessEvent::BackgroundTasks(_))) < turn_ended);
+        let printed = seen[turn_ended..].iter().filter(|event| matches!(event, HarnessEvent::ItemDelta { channel: DeltaChannel::Output, .. })).count();
+        assert_eq!(printed, 11, "what it prints after the turn");
+    }
+
+    #[test]
+    fn a_command_is_left_running_once_codex_takes_its_next_step() {
+        let mut t = replaying("T");
+        let note = |method: &str, params: Value| json!({ "method": method, "params": params }).to_string();
+        let command = |id: &str| json!({ "threadId": "T", "item": { "type": "commandExecution", "id": id, "command": id, "processId": format!("p-{id}"), "status": "inProgress" } });
+        let counted = note("thread/tokenUsage/updated", json!({ "threadId": "T", "tokenUsage": {} }));
+        let mut out = t.on_line(&note("item/started", command("one")));
+        out.extend(t.on_line(&note("item/started", command("two"))));
+        out.extend(t.on_line(&counted));
+        assert!(left_running(&out).is_empty(), "both may still be waited for");
+        t.on_line(&note("item/completed", command("two")));
+        assert_eq!(left_running(&t.on_line(&note("item/started", command("three")))), [["one"]]);
+        // Codex lets the command a stopped turn waited for run on.
+        let stopped = note("turn/completed", json!({ "threadId": "T", "turn": { "id": "u", "status": "interrupted" } }));
+        assert_eq!(left_running(&t.on_line(&stopped)), [["one", "three"]]);
+
+        let stop = t.stop_background_task("three");
+        let [Out::Send(request)] = stop.as_slice() else {
+            panic!("{stop:?}");
+        };
+        assert_eq!((&request["method"], &request["params"]), (&json!("thread/backgroundTerminals/terminate"), &json!({ "threadId": "T", "processId": "p-three" })));
+        // It had ended without a word.
+        let gone = t.on_line(&json!({ "id": request["id"], "result": { "terminated": false } }).to_string());
+        assert_eq!(left_running(&gone), [["one"]]);
+        assert!(matches!(events(&gone)[1], HarnessEvent::ItemCompleted { native_id, .. } if native_id == "three"));
+        assert!(t.stop_background_task("three").is_empty());
     }
 
     #[test]

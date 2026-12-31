@@ -1,10 +1,10 @@
-// From Agentloft 2413b70, updated through 3b67acf8, changed to answer what the session runs with. See D-11.
+// From Agentloft 2413b70, updated through 3b67acf8, changed to answer what the session runs with and to tell what each background task is. See D-11 and D-15.
 //! Pure translation of Claude Code stream-json into canonical harness events.
 //!
 //! No I/O lives here, so recorded CLI transcripts (`fixtures/`) can be replayed
 //! in tests. Unknown message types are ignored (tolerant parsing, PLAN §2.10).
 
-use loft_harness::{HarnessEvent, ToolResult};
+use loft_harness::{BackgroundTask, HarnessEvent, ToolResult};
 use loft_protocol::{
     ContextUse, DecisionKind, DeltaChannel, ItemBody, ItemStatus, NoticeLevel, PermissionMode,
     Question, QuestionOption, RequestKind, RequestReply, ToolKind, TurnStatus, Usage,
@@ -49,6 +49,17 @@ struct ViewCall {
 /// A view being written is passed on each time this much more has come.
 const VIEW_STEP: usize = 240;
 
+/// A task Claude started and has not said the end of.
+#[derive(Debug)]
+struct OpenTask {
+    title: String,
+    /// The tool call it is the work of.
+    call: Option<String>,
+    subagent: bool,
+    /// Claude waits for it before it goes on: it is not in the background.
+    awaited: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Translator {
     /// How full the main conversation's context is, as last reported.
@@ -85,7 +96,7 @@ pub struct Translator {
     /// `SendMessage` call as its tool call; its item is the Agent call's.
     agent_tasks: HashMap<String, String>,
     /// Tasks started and not yet finished: task id → what it is.
-    open_tasks: std::collections::BTreeMap<String, String>,
+    open_tasks: std::collections::BTreeMap<String, OpenTask>,
     interrupt_requested: bool,
     /// Plan limits Claude said are used up (`rate_limit_event`), by which
     /// limit, with when each resets (ms) if it said.
@@ -333,6 +344,11 @@ impl Translator {
         let Some(task) = self.tasks.get(tool_id).cloned() else {
             return vec![];
         };
+        self.stop_task(&task)
+    }
+
+    /// Stop the task Claude calls `task`; it then tells of its end.
+    pub fn stop_task(&mut self, task: &str) -> Vec<Out> {
         let id = self.next_request_id();
         vec![Out::Send(json!({
             "type": "control_request", "request_id": id,
@@ -635,18 +651,43 @@ impl Translator {
                             .or_else(|| str_at(v, "subagent_type"))
                             .unwrap_or("a background task")
                             .to_owned();
-                        self.open_tasks.insert(task.to_owned(), what);
-                        out.extend(self.background_tasks());
+                        let awaited = v.get("is_backgrounded").and_then(Value::as_bool) == Some(false);
+                        let agent = self.agent_tasks.get(task).cloned();
+                        let open = OpenTask {
+                            title: what,
+                            subagent: agent.is_some() || str_at(v, "task_type") == Some("local_agent"),
+                            call: agent.or_else(|| str_at(v, "tool_use_id").map(str::to_owned)),
+                            awaited,
+                        };
+                        self.open_tasks.insert(task.to_owned(), open);
+                        if !awaited {
+                            out.extend(self.background_tasks());
+                        }
                     }
                     None => {}
                 }
                 out
             }
+            // Every task in the background now: one Claude waited for may
+            // have been sent there.
+            Some("background_tasks_changed") => {
+                let tasks = v.get("tasks").and_then(Value::as_array).into_iter().flatten();
+                let mut moved = false;
+                for task in tasks.filter_map(|task| str_at(task, "task_id")) {
+                    if let Some(open) = self.open_tasks.get_mut(task) {
+                        moved |= std::mem::take(&mut open.awaited);
+                    }
+                }
+                match moved {
+                    true => self.background_tasks(),
+                    false => vec![],
+                }
+            }
             // A task finished (or stopped, or failed).
             Some("task_notification") => match str_at(v, "task_id") {
                 Some(task) => {
                     let mut out = self.task_ended(task, str_at(v, "status"));
-                    if self.open_tasks.remove(task).is_some() {
+                    if self.open_tasks.remove(task).is_some_and(|open| !open.awaited) {
                         out.extend(self.background_tasks());
                     }
                     out
@@ -765,9 +806,17 @@ impl Translator {
     }
 
     fn background_tasks(&self) -> Vec<Out> {
-        vec![Out::Event(HarnessEvent::BackgroundTasks(
-            self.open_tasks.values().cloned().collect(),
-        ))]
+        let left = self.open_tasks.iter().filter(|(_, open)| !open.awaited);
+        let tasks = left.map(|(id, open)| BackgroundTask {
+            id: id.clone(),
+            title: open.title.clone(),
+            started_at_ms: None,
+            call: open.call.clone(),
+            subagent: open.subagent,
+            stoppable: true,
+            wakes_agent: true,
+        });
+        vec![Out::Event(HarnessEvent::BackgroundTasks(tasks.collect()))]
     }
 
     fn on_stream_event(&mut self, v: &Value) -> Vec<Out> {
@@ -2512,7 +2561,10 @@ mod tests {
                         ..
                     } if result.output == "two" => seen.push("last step".into()),
                     HarnessEvent::TurnCompleted { .. } => seen.push("turn".into()),
-                    HarnessEvent::BackgroundTasks(tasks) => waiting.push(tasks.clone()),
+                    HarnessEvent::BackgroundTasks(tasks) => {
+                        assert!(tasks.iter().all(|task| task.subagent));
+                        waiting.push(titles(tasks).into_iter().map(str::to_owned).collect::<Vec<_>>());
+                    }
                     _ => {}
                 }
             }
@@ -2725,6 +2777,27 @@ mod tests {
         );
     }
 
+    fn titles(tasks: &[BackgroundTask]) -> Vec<&str> {
+        tasks.iter().map(|task| task.title.as_str()).collect()
+    }
+
+    /// Messages of Claude Code as of 2026-12-31.
+    #[test]
+    fn a_command_claude_waits_for_is_no_background_task_until_it_is_sent_there() {
+        let mut t = Translator::new();
+        let started = r#"{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"tu_b","description":"Build","is_backgrounded":false,"task_type":"local_bash"}"#;
+        assert!(events(&t.on_line(started)).is_empty());
+        let moved = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"Build"}]}"#;
+        assert!(matches!(events(&t.on_line(moved)).as_slice(), [HarnessEvent::BackgroundTasks(v)] if titles(v) == ["Build"]));
+        assert!(events(&t.on_line(moved)).is_empty(), "told once");
+        let stop = sent(&t.stop_task("b1"));
+        assert_eq!((stop["request"]["subtype"].as_str(), stop["request"]["task_id"].as_str()), (Some("stop_task"), Some("b1")));
+
+        assert!(events(&t.on_line(&started.replace("b1", "b2"))).is_empty());
+        let ended = r#"{"type":"system","subtype":"task_notification","task_id":"b2","tool_use_id":"tu_b","status":"completed"}"#;
+        assert!(events(&t.on_line(ended)).is_empty());
+    }
+
     #[test]
     fn open_tasks_are_reported_until_they_finish() {
         let mut t = Translator::new();
@@ -2735,13 +2808,13 @@ mod tests {
         };
         let out = t.on_line(&started("a", "sleep 30"));
         assert!(matches!(events(&out).as_slice(),
-            [HarnessEvent::BackgroundTasks(v)] if v == &vec!["sleep 30".to_owned()]));
+            [HarnessEvent::BackgroundTasks(v)] if titles(v) == ["sleep 30"] && v[0].call.as_deref() == Some("tu_a") && !v[0].subagent));
         t.on_line(&started("b", "Review the parser"));
         let out = t.on_line(
             r#"{"type":"system","subtype":"task_notification","task_id":"a","status":"completed"}"#,
         );
         assert!(matches!(events(&out).as_slice(),
-            [HarnessEvent::BackgroundTasks(v)] if v == &vec!["Review the parser".to_owned()]));
+            [HarnessEvent::BackgroundTasks(v)] if titles(v) == ["Review the parser"]));
         // A repeat notice changes nothing.
         let out = t.on_line(
             r#"{"type":"system","subtype":"task_notification","task_id":"a","status":"completed"}"#,

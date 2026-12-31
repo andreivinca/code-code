@@ -10,7 +10,7 @@ use loft_harness::{
     HandoffContext, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, TurnInput,
 };
 use loft_protocol::{
-    AttachmentRef, CheckoutOrigin, DecisionKind, Delta, DeltaChannel, ErrorBody, ErrorCode, Event,
+    AttachmentRef, BackgroundTask, CheckoutOrigin, DecisionKind, Delta, DeltaChannel, ErrorBody, ErrorCode, Event,
     ForkKind, HandoffDelivery, HandoffStrategy, HarnessId, IDLE_CLOSE_MS, Item, ItemBody, ItemId,
     ItemStatus, LOCAL_CHOICE, LimitStop, MAPPED_CHECKOUT, PermissionMode, QueuedMessage, REUSE_ORIGINAL,
     RequestId, RequestKind, RequestStatus, Response, RuntimeRequest, TaskResult, Thread, ThreadId,
@@ -90,6 +90,10 @@ pub(crate) enum ThreadCmd {
         title: Option<String>,
         html: String,
         make: bool,
+        reply: Reply,
+    },
+    StopBackgroundTask {
+        task_id: String,
         reply: Reply,
     },
     StopSubagent {
@@ -472,10 +476,10 @@ impl ThreadActor {
                                     | ThreadCmd::LimitReset
                             )
                         {
-                            if !self.thread.waiting_on.is_empty() {
+                            if !self.thread.background_tasks.is_empty() {
                                 let err = ErrorBody::new(
                                     ErrorCode::Conflict,
-                                    "Wait for background work to finish before switching agents.",
+                                    "Wait for background work to finish, or stop it, before switching agents.",
                                 );
                                 match cmd {
                                     ThreadCmd::SendMessage { reply, .. }
@@ -744,6 +748,9 @@ impl ThreadActor {
                     });
                 }
             }
+            ThreadCmd::StopBackgroundTask { task_id, reply } => {
+                let _ = reply.send(self.stop_background_task(task_id));
+            }
             ThreadCmd::StopSubagent { item_id, reply } => {
                 let native = self
                     .subagents
@@ -794,7 +801,7 @@ impl ThreadActor {
                     && self.core.harness(&self.thread.harness).is_some_and(|h| {
                         h.permission_mode_requires_restart(self.thread.permission_mode, mode)
                     });
-                if restart && (self.turn.is_some() || !self.thread.waiting_on.is_empty()) {
+                if restart && (self.turn.is_some() || !self.thread.background_tasks.is_empty()) {
                     let _ = reply.send(Err(ErrorBody::new(
                         ErrorCode::Conflict,
                         "Stop the turn and any background work before switching Full Access.",
@@ -1061,10 +1068,10 @@ impl ThreadActor {
                 "Wait for the current turn to finish before switching agents.",
             ));
         }
-        if !self.thread.waiting_on.is_empty() && harness != self.thread.harness {
+        if !self.thread.background_tasks.is_empty() && harness != self.thread.harness {
             return Err(ErrorBody::new(
                 ErrorCode::Conflict,
-                "Wait for background work to finish before switching agents.",
+                "Wait for background work to finish, or stop it, before switching agents.",
             ));
         }
         if harness == self.thread.harness {
@@ -2319,7 +2326,7 @@ impl ThreadActor {
     fn is_at_work(&self) -> bool {
         self.turn.is_some()
             || self.pending_start.is_some()
-            || !self.thread.waiting_on.is_empty()
+            || !self.thread.background_tasks.is_empty()
             || !self.requests.is_empty()
             || self.handovers > 0
             || self.items.values().any(|id| self.core.live().contains_key(id))
@@ -2547,8 +2554,11 @@ impl ThreadActor {
                 }
             }
             HarnessEvent::BackgroundTasks(tasks) => {
-                if self.thread.waiting_on != tasks {
-                    self.thread.waiting_on = tasks;
+                let waiting_on: Vec<String> = tasks.iter().filter(|task| task.wakes_agent).map(|task| task.title.clone()).collect();
+                let background_tasks = self.background_tasks_of(tasks);
+                if self.thread.waiting_on != waiting_on || self.thread.background_tasks != background_tasks {
+                    self.thread.waiting_on = waiting_on;
+                    self.thread.background_tasks = background_tasks;
                     // Not activity: keep `updated_at_ms` (sidebar order).
                     self.core.commit(vec![Event::ThreadUpdated {
                         thread: self.thread.clone(),
@@ -2862,6 +2872,37 @@ impl ThreadActor {
         Ok(())
     }
 
+    /// `tasks` for the thread's clients: one it had keeps when it started and the call that
+    /// started it, which the agent's later reports may come without.
+    fn background_tasks_of(&self, tasks: Vec<loft_harness::BackgroundTask>) -> Vec<BackgroundTask> {
+        tasks
+            .into_iter()
+            .map(|task| {
+                let known = self.thread.background_tasks.iter().find(|known| known.id == task.id);
+                let started_by = || task.call.as_ref().and_then(|call| self.items.get(call).cloned());
+                BackgroundTask {
+                    started_at_ms: known.map(|known| known.started_at_ms).or(task.started_at_ms).unwrap_or_else(now_ms),
+                    item_id: known.and_then(|known| known.item_id.clone()).or_else(started_by),
+                    id: task.id,
+                    title: task.title,
+                    subagent: task.subagent,
+                    stoppable: task.stoppable,
+                }
+            })
+            .collect()
+    }
+
+    fn stop_background_task(&self, task_id: String) -> CoreResult<Response> {
+        let Some(task) = self.thread.background_tasks.iter().find(|task| task.id == task_id) else {
+            return Err(ErrorBody::new(ErrorCode::Conflict, "that background task isn't running"));
+        };
+        let Some(session) = self.session.as_ref().filter(|_| task.stoppable) else {
+            return Err(ErrorBody::new(ErrorCode::Unsupported, "this agent can't stop one of its background tasks"));
+        };
+        let _ = session.commands.send(SessionCommand::StopBackgroundTask(task_id));
+        Ok(Response::Ok)
+    }
+
     fn on_delta(&mut self, native_id: &str, channel: DeltaChannel, text: String) {
         let Some(item_id) = self.items.get(native_id).cloned() else {
             return;
@@ -2935,8 +2976,8 @@ impl ThreadActor {
             self.dirty.clear();
         }
         self.subagents.clear();
-        if !self.thread.waiting_on.is_empty() {
-            self.thread.waiting_on.clear();
+        if !self.thread.background_tasks.is_empty() {
+            self.thread.clear_background();
             events.push(Event::ThreadUpdated {
                 thread: self.thread.clone(),
             });
@@ -2963,6 +3004,9 @@ impl ThreadActor {
         // stopped or failed.
         let keep: HashMap<String, ItemId> = {
             let live = self.core.live();
+            // A command left running (Codex's stays one item until it ends)
+            // goes on however the turn ended.
+            let left_running: HashSet<&ItemId> = self.thread.background_tasks.iter().filter(|task| !task.subagent).filter_map(|task| task.item_id.as_ref()).collect();
             self.items
                 .iter()
                 .filter(|(native, id)| {
@@ -2984,6 +3028,7 @@ impl ThreadActor {
                             && matches!(&i.body, ItemBody::ToolCall { .. });
                         launched
                             || background_tool
+                            || left_running.contains(*id)
                             || (i.parent_id.is_some() && status == TurnStatus::Completed)
                     })
                 })
@@ -4431,6 +4476,10 @@ mod closing_tests {
         HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None }
     }
 
+    fn dev_server(wakes_agent: bool) -> loft_harness::BackgroundTask {
+        loft_harness::BackgroundTask { id: "b1".into(), title: "a dev server".into(), started_at_ms: Some(7), call: Some("serve".into()), subagent: false, stoppable: true, wakes_agent }
+    }
+
     /// What the agent is asked of its session once a turn started.
     async fn asked_of_session(session: &mut SessionEnds) -> tokio::sync::oneshot::Sender<Result<serde_json::Value, String>> {
         let asked = tokio::time::timeout(Duration::from_secs(5), session.commands.recv()).await.unwrap();
@@ -4655,7 +4704,7 @@ mod closing_tests {
         let mut session = played.send("first").await;
         played.set_active(ThreadActivity::Close, false).await;
         assert!(left_alone(&mut session.commands).await, "the turn goes on");
-        session.emit(HarnessEvent::BackgroundTasks(vec!["a dev server".into()]));
+        session.emit(HarnessEvent::BackgroundTasks(vec![dev_server(true)]));
         session.emit(completed());
         played.until(Thread::is_waiting).await;
         assert!(left_alone(&mut session.commands).await, "what the agent left running goes on");
@@ -4664,7 +4713,7 @@ mod closing_tests {
         drop(session);
 
         let mut session = played.send("second").await;
-        session.emit(HarnessEvent::BackgroundTasks(vec!["a dev server".into()]));
+        session.emit(HarnessEvent::BackgroundTasks(vec![dev_server(true)]));
         played.until(|thread| !thread.waiting_on.is_empty()).await;
         played.set_active(ThreadActivity::Close, true).await;
         assert!(matches!(next(&mut session.commands).await, SessionCommand::Interrupt));
@@ -4689,10 +4738,56 @@ mod closing_tests {
     }
 
     #[tokio::test]
+    async fn a_command_the_agent_left_running_prints_and_ends_after_its_turn() {
+        let mut played = Played::new().await;
+        let mut session = played.send("first").await;
+        let command = ItemBody::ToolCall {
+            tool: "Shell".into(),
+            tool_kind: loft_protocol::ToolKind::Command,
+            title: "npm run dev".into(),
+            input: serde_json::json!({ "command": "npm run dev" }),
+            output: None,
+            is_error: false,
+            images: Vec::new(),
+        };
+        session.emit(HarnessEvent::ItemStarted { native_id: "serve".into(), body: command, parent: None });
+        session.emit(HarnessEvent::BackgroundTasks(vec![dev_server(false)]));
+        session.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Interrupted, usage: None, error: None });
+        played.until(|thread| thread.status == ThreadStatus::Idle).await;
+        let thread = played.thread();
+        assert!(!thread.is_waiting(), "the agent does not go on once it ends");
+        let [task] = thread.background_tasks.as_slice() else {
+            panic!("{:?}", thread.background_tasks);
+        };
+        let call = task.item_id.clone().expect("the call that started it");
+        let shown = || played.core.with_store(|store| store.item(&played.id, &call)).unwrap().unwrap();
+        assert_eq!(task.started_at_ms, 7, "when the agent said it started");
+        assert_eq!(shown().status, ItemStatus::InProgress, "stopping the turn leaves it");
+
+        let stop = |task_id: &str| Request::StopBackgroundTask { thread_id: played.id.clone(), task_id: task_id.into() };
+        assert!(played.core.handle(stop("another")).await.is_err());
+        played.ask(stop("b1")).await;
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::StopBackgroundTask(id) if id == "b1"));
+        session.emit(HarnessEvent::ItemDelta { native_id: "serve".into(), channel: DeltaChannel::Output, text: "bye".into() });
+        session.emit(HarnessEvent::BackgroundTasks(Vec::new()));
+        session.emit(HarnessEvent::ItemCompleted { native_id: "serve".into(), body: None, tool_result: None, status: ItemStatus::Failed });
+        played.until(|thread| thread.background_tasks.is_empty()).await;
+        for _ in 0..500 {
+            if shown().status == ItemStatus::Failed {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let ended = shown();
+        assert_eq!(ended.status, ItemStatus::Failed);
+        assert!(matches!(ended.body, ItemBody::ToolCall { output: Some(said), .. } if said == "bye"));
+    }
+
+    #[tokio::test]
     async fn an_agent_idle_for_a_day_ends_but_not_one_with_work_in_the_background() {
         let mut played = Played::new().await;
         let mut session = played.send("first").await;
-        session.emit(HarnessEvent::BackgroundTasks(vec!["a dev server".into()]));
+        session.emit(HarnessEvent::BackgroundTasks(vec![dev_server(true)]));
         session.emit(completed());
         played.until(Thread::is_waiting).await;
         tokio::time::pause();

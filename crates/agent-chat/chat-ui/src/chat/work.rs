@@ -1,6 +1,7 @@
 //! What a thread's work leaves besides its conversation: the artifacts it published,
 //! the images its agent's replies show, its subagents and the threads it started, which the Artifacts button at the
-//! end of its header lists, each as a category of its menu, and where the program showing the chat has no
+//! end of its header lists, each as a category of its menu, with what its agent left running in
+//! the background, which can be stopped there, and where the program showing the chat has no
 //! other place for them, the pages of the project the thread works in. A subagent
 //! opens in the program showing the chat, an artifact in the browser, an image large, a thread in its chat. When something
 //! comes the user has not seen (after they last opened its menu, or after the thread
@@ -18,22 +19,26 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Context, DismissEvent, ElementId, Entity, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, TestSupportExt as _, Window, div,
+    Animation, AnimationExt as _, AnyElement, Context, DismissEvent, ElementId, Entity, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use agent_chat_model::active::now_ms;
+use agent_chat_model::background::{listed as background_tasks, title_line};
+use agent_chat_model::items::human_duration;
 use agent_chat_model::threads::started_threads as started_threads_of;
 use code_code_touch_kit::{MenuSection, SheetHeader, count_tag, sheet_detail, with_rem_size};
 use gpui_kit_material::components::{Badge, BadgeColor, IconButton};
 use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_kit_material::tokens::typography::BASE_PX;
 use loft_client::model::ThreadModel;
-use loft_protocol::{ItemBody, ItemId, ThreadId, ThreadStatus, ToolKind};
+use loft_protocol::{BackgroundTask, ItemBody, ItemId, ThreadId, ThreadStatus, ToolKind};
 
 use super::ChatView;
 use super::threads::row_title;
 use crate::artifacts::{Published, ReplyImage};
 use crate::image_preview::{Pic, open_gallery};
 use crate::items::subagent_status;
+use crate::press::ClaimsPress as _;
 use crate::spinner::Spinner;
 use crate::store::{AppStore, ProjectPage};
 use crate::theme::Palette;
@@ -86,6 +91,8 @@ struct ThreadWork {
     changed: Option<usize>,
     /// Whether the host offers project pages, including Changes with no files.
     pages: bool,
+    /// What its agent left running, but for the subagents.
+    tasks: Vec<BackgroundTask>,
     subagents: Vec<Subagent>,
     artifacts: Vec<Published>,
     images: Vec<ReplyImage>,
@@ -97,7 +104,7 @@ struct ThreadWork {
 impl ThreadWork {
     /// How many things of the thread's it lists, besides the project's.
     fn listed(&self) -> usize {
-        self.artifacts.len() + self.images.len() + self.subagents.len() + self.threads.len()
+        self.artifacts.len() + self.images.len() + self.tasks.len() + self.subagents.len() + self.threads.len()
     }
 
     /// All of them, for telling what the user has not seen.
@@ -141,12 +148,15 @@ impl ChatView {
         };
         let images = crate::artifacts::reply_images(model);
         let threads = started_threads(store, &model.thread.id);
+        let tasks: Vec<BackgroundTask> = background_tasks(&model.thread).cloned().collect();
         let changed = store.git().map(|git| git.changed_files).filter(|count| *count > 0);
-        if subagents.is_empty() && artifacts.is_empty() && images.is_empty() && threads.is_empty() && changed.is_none() && !actions.pages {
+        // An open menu stays when the last task it lists ends.
+        let open = self.work_shown.as_ref().is_some_and(|(shown, _)| *shown == model.thread.id);
+        if !open && tasks.is_empty() && subagents.is_empty() && artifacts.is_empty() && images.is_empty() && threads.is_empty() && changed.is_none() && !actions.pages {
             return None;
         }
         let pics = images.iter().filter_map(|image| pic_of(image, model)).collect();
-        Some(ThreadWork { thread: model.thread.id.clone(), changed, pages: actions.pages, subagents, artifacts, images, pics, threads })
+        Some(ThreadWork { thread: model.thread.id.clone(), changed, pages: actions.pages, tasks, subagents, artifacts, images, pics, threads })
     }
 
     /// Open the Artifacts menu of the thread shown, as its button does: in a sheet on a
@@ -174,7 +184,7 @@ impl ChatView {
     }
 
     fn open_work_sheet(&self, work: &ThreadWork, choices: Vec<PopupMenuItem>, window: &mut Window, cx: &mut Context<Self>) {
-        let counts = [("Published", work.artifacts.len()), ("Images", work.pics.len()), ("Subagents", work.subagents.len()), ("Threads", work.threads.len())];
+        let counts = [("Published", work.artifacts.len()), ("Images", work.pics.len()), ("Background tasks", work.tasks.len()), ("Subagents", work.subagents.len()), ("Threads", work.threads.len())];
         let view = cx.entity().downgrade();
         code_code_touch_kit::open_grouped_menu(
             SheetHeader::new("Artifacts", IconName::LayoutDashboard),
@@ -182,6 +192,7 @@ impl ChatView {
                 let look = match section {
                     "Published" => MenuSection::of(IconName::LayoutDashboard),
                     "Images" => MenuSection::of(IconName::Image).without_arrows().staying_open(),
+                    "Background tasks" => MenuSection::of(IconName::SquareTerminal).without_arrows(),
                     "Subagents" => MenuSection::of(IconName::Bot),
                     "Threads" => MenuSection::of(IconName::MessageSquare),
                     _ => MenuSection::default(),
@@ -395,7 +406,7 @@ const PAGES: [(ProjectPage, &str, &str, IconName); 3] = [
 /// images of replies, subagents and the threads started. What of it is not `seen` is
 /// marked new.
 fn work_menu(store: &Entity<AppStore>, work: &ThreadWork, seen: &Seen, p: &Palette) -> Vec<PopupMenuItem> {
-    let ThreadWork { thread: thread_id, changed, pages, subagents, artifacts, images, pics, threads } = work;
+    let ThreadWork { thread: thread_id, changed, pages, subagents, artifacts, images, pics, tasks, threads } = work;
     let (changed, pages) = (*changed, *pages);
     let mut menu = Vec::new();
     let toolbar = p.phone && pages;
@@ -428,7 +439,7 @@ fn work_menu(store: &Entity<AppStore>, work: &ThreadWork, seen: &Seen, p: &Palet
             );
         }
     }
-    if !menu.is_empty() && (!artifacts.is_empty() || !images.is_empty() || !subagents.is_empty() || !threads.is_empty()) {
+    if !menu.is_empty() && (!artifacts.is_empty() || !images.is_empty() || !tasks.is_empty() || !subagents.is_empty() || !threads.is_empty()) {
         menu.push(PopupMenuItem::separator());
     }
     if !artifacts.is_empty() {
@@ -478,7 +489,14 @@ fn work_menu(store: &Entity<AppStore>, work: &ThreadWork, seen: &Seen, p: &Palet
             .on_click(move |_, window, cx| open_gallery(pics.clone(), ix, window, cx)),
         );
     }
-    if !subagents.is_empty() && (!artifacts.is_empty() || !images.is_empty()) {
+    if !tasks.is_empty() {
+        if !artifacts.is_empty() || !images.is_empty() {
+            menu.push(PopupMenuItem::separator());
+        }
+        menu.push(section_title("Background tasks", tasks.len(), p));
+        menu.extend(tasks.iter().map(|task| task_item(store, thread_id, task, p)));
+    }
+    if !subagents.is_empty() && (!artifacts.is_empty() || !images.is_empty() || !tasks.is_empty()) {
         menu.push(PopupMenuItem::separator());
     }
     if !subagents.is_empty() {
@@ -503,7 +521,7 @@ fn work_menu(store: &Entity<AppStore>, work: &ThreadWork, seen: &Seen, p: &Palet
         );
     }
     if !threads.is_empty() {
-        if !artifacts.is_empty() || !images.is_empty() || !subagents.is_empty() {
+        if !artifacts.is_empty() || !images.is_empty() || !tasks.is_empty() || !subagents.is_empty() {
             menu.push(PopupMenuItem::separator());
         }
         menu.push(section_title("Threads", threads.len(), p));
@@ -534,6 +552,79 @@ fn work_menu(store: &Entity<AppStore>, work: &ThreadWork, seen: &Seen, p: &Palet
         }));
     }
     menu
+}
+
+/// The row of `task`, which `thread_id`'s agent left running: how long it has run and what
+/// stops it, for as long as it does. Choosing it shows its call in the conversation.
+fn task_item(store: &Entity<AppStore>, thread_id: &ThreadId, task: &BackgroundTask, p: &Palette) -> PopupMenuItem {
+    let label = title_line(&task.title);
+    let (title, shown_store, shown_thread, shown, p) = (label.clone(), store.clone(), thread_id.clone(), task.clone(), p.clone());
+    let item = PopupMenuItem::element(move |_, cx| {
+        let running = is_running(&shown_store, &shown_thread, &shown.id, cx);
+        let mark = match running {
+            true => Spinner::new().xsmall().color(p.accent).into_any_element(),
+            false => menu_icon(IconName::Check, &p).text_color(p.muted_foreground).into_any_element(),
+        };
+        let detail = match running {
+            true => human_duration(now_ms() - shown.started_at_ms),
+            false => "Ended".to_owned(),
+        };
+        let stop = (running && shown.stoppable).then(|| stop_button(&shown_store, &shown_thread, &shown.id, &p));
+        h_flex()
+            .id(SharedString::from(format!("work-task-{}", shown.id)))
+            .w_full()
+            .gap_1()
+            .items_center()
+            .child(div().flex_1().min_w_0().child(row(mark, title.clone(), false, Some(detail), &p)))
+            .children(stop)
+            .test_support()
+            .into_any_element()
+    })
+    .accessibility_label(label);
+    let Some(call) = task.item_id.clone() else {
+        return item;
+    };
+    let (store, thread_id) = (store.clone(), thread_id.clone());
+    item.on_click(move |_, _, cx| {
+        if let Some(thread) = store.read(cx).threads.get(&thread_id).cloned() {
+            thread.update(cx, |thread, cx| thread.show_call(call.clone(), cx));
+        }
+    })
+}
+
+/// Whether the task `task` of `thread` still runs: it may end while its menu is open.
+fn is_running(store: &Entity<AppStore>, thread: &ThreadId, task: &str, cx: &gpui_kit::App) -> bool {
+    let thread = store.read(cx).threads.get(thread).and_then(|state| state.read(cx).model.as_ref());
+    thread.is_some_and(|model| model.thread.background_tasks.iter().any(|running| running.id == task))
+}
+
+fn stop_button(store: &Entity<AppStore>, thread_id: &ThreadId, task: &str, p: &Palette) -> AnyElement {
+    let (store, thread_id, task) = (store.clone(), thread_id.clone(), task.to_owned());
+    let size = match p.phone {
+        true => p.touch,
+        false => px(20.),
+    };
+    div()
+        .id(SharedString::from(format!("stop-task-{task}")))
+        .role(gpui_kit::Role::Button)
+        .aria_label("Stop")
+        .flex_none()
+        .size(size)
+        .rounded(px(5.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_color(p.muted_foreground)
+        .hover(|button| button.bg(p.hover).text_color(p.danger))
+        .child(menu_icon(IconName::CircleStop, p))
+        .claims_press()
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            store.update(cx, |store, cx| store.stop_background_task(thread_id.clone(), task.clone(), cx));
+        })
+        .test_support()
+        .into_any_element()
 }
 
 /// The title of a section that lists `count` things, with a tag saying so. A phone's sheet

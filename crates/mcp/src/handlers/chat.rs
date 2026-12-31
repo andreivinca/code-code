@@ -174,6 +174,13 @@ pub(super) async fn stop_chat(ide: &Model<Ide>, target: &Target, args: &ToolArgs
     threads::stop(open_here()?, chat, thread).await
 }
 
+pub(super) async fn stop_background_task(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let chat = chat_of(ide, target)?;
+    let thread = args.string("thread")?.map(str::to_string);
+    let task = args.required_text("task_id")?.to_string();
+    threads::stop_task(open_here()?, chat, thread, task).await
+}
+
 pub(super) async fn close_chat_thread(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let project = match target {
         Target::Lead => None,

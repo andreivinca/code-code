@@ -4,6 +4,7 @@
 
 pub(crate) use agent_chat_model::items::human_duration;
 pub use agent_chat_model::items::{relative_to, summarize};
+use agent_chat_model::background::LeftRunning;
 use agent_chat_model::items::{compact_count, tool_label};
 
 use crate::spinner::Spinner;
@@ -533,7 +534,7 @@ pub fn render_row(
             thread, store, state, model, *reasoning, tools, *active, *first, *last, p, cx,
         ),
         Row::Pending => render_pending(p),
-        Row::Waiting => render_waiting(&model.thread.waiting_on, p),
+        Row::LeftRunning => render_left_running(store, model, p),
         Row::Card(ix) => crate::info_cards::render(thread, store, state, *ix, p),
         Row::Limit => render_limit(&state.id, store, model, p),
         Row::Worktree => {
@@ -1994,38 +1995,38 @@ fn render_worktree(
     }
 }
 
-/// What the thread is waiting on, in one line. A command without a
-/// description is named by its text, which can be a whole script.
-fn waiting_label(tasks: &[String]) -> String {
-    let [task] = tasks else {
-        return format!("{} background tasks", tasks.len());
-    };
-    let mut lines = task.lines().map(str::trim).filter(|l| !l.is_empty());
-    match (lines.next(), lines.next()) {
-        (Some(line), Some(_)) => format!("{line} …"),
-        (Some(line), None) => line.to_owned(),
-        (None, _) => "a background task".to_owned(),
-    }
-}
-
 /// The turn is over, but work the agent started in the background isn't:
-/// say what it's waiting on.
-fn render_waiting(tasks: &[String], p: &Palette) -> AnyElement {
-    let what = waiting_label(tasks);
+/// say what still runs, breathing while the agent waits for it. A click lists it.
+fn render_left_running(store: &Entity<AppStore>, model: &ThreadModel, p: &Palette) -> AnyElement {
+    let Some(left) = LeftRunning::of(&model.thread) else {
+        return div().into_any_element();
+    };
+    let icon = match left.awaited {
+        true => IconName::Hourglass,
+        false => IconName::SquareTerminal,
+    };
+    // A host from before the list only says what it waits on.
+    let listed = !model.thread.background_tasks.is_empty();
+    let (store, thread_id) = (store.clone(), model.thread.id.clone());
     let row = h_flex()
+        .id("left-running")
+        .test_support()
         .gap_1p5()
         .items_center()
         .text_sm()
         .text_color(p.muted_foreground)
-        .child(Icon::new(IconName::Hourglass).small())
-        .child(div().flex_none().child("Waiting on"))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(p.foreground)
-                .child(what),
-        );
+        .child(Icon::new(icon).small())
+        .child(div().flex_none().child(left.verb()))
+        .child(div().min_w_0().truncate().text_color(p.foreground).child(left.what))
+        .when(listed, |row| {
+            row.child(chevron(false))
+                .cursor_pointer()
+                .hover(|row| row.text_color(p.foreground))
+                .on_click(move |_, _, cx| store.update(cx, |store, cx| store.show_work(thread_id.clone(), cx)))
+        });
+    if !left.awaited {
+        return row.into_any_element();
+    }
     crate::spinner::looping(std::time::Duration::from_millis(1800), |at| {
         row.opacity(gpui_kit::pulsating_between(0.5, 1.0)(at))
             .into_any_element()
@@ -2223,6 +2224,10 @@ fn reasoning_summary(text: &str) -> Option<String> {
 
 // -- tool activity -----------------------------------------------------------
 
+pub(crate) fn group_key(first: &loft_protocol::ItemId) -> loft_protocol::ItemId {
+    loft_protocol::ItemId(format!("group:{}", first.0))
+}
+
 pub(crate) fn render_tool_group(
     thread: &Entity<ThreadState>,
     store: &Entity<AppStore>,
@@ -2242,7 +2247,7 @@ pub(crate) fn render_tool_group(
     let running = items.iter().any(|i| i.status == ItemStatus::InProgress);
     // The group's own open state: not the first tool's (they used to share
     // a key, so opening one opened the other).
-    let key = loft_protocol::ItemId(format!("group:{}", items[0].id.0));
+    let key = group_key(&items[0].id);
 
     let mut col = v_flex().gap_1();
     if items.len() > 1 && items.iter().all(|i| crate::store::is_agent(i)) {
@@ -3803,15 +3808,6 @@ fn chevron(open: bool) -> AnyElement {
 mod tests {
     use super::*;
     use loft_protocol::*;
-
-    #[test]
-    fn a_script_waited_on_is_one_line() {
-        let label = |tasks: &[&str]| waiting_label(&tasks.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>());
-        assert_eq!(label(&["sleep 30"]), "sleep 30");
-        assert_eq!(label(&["\ncat > a.py <<'E'\r\nx = 1\r\nE"]), "cat > a.py <<'E' …");
-        assert_eq!(label(&[" \n"]), "a background task");
-        assert_eq!(label(&["a", "b"]), "2 background tasks");
-    }
 
     #[test]
     fn reply_images_get_a_line_and_a_width() {

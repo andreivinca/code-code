@@ -117,3 +117,13 @@ The core keeps the questions an agent didn't stop for (`ThreadActor::questions`)
 **Why.** An update of `loft-client` alone would leave the copied protocol unused: Cargo puts a patch only in the place of the version it is.
 
 **Cost.** `loft-store` keeps `rusqlite` at 0.41, and only one crate of a build may link SQLite, so code-code stays at that version until Agentloft moves.
+
+## D-15: background tasks are listed and can be stopped, Codex's too (2026-12-31)
+
+**Decision.** A thread keeps what its agent left running as `Thread::background_tasks` (what it is, since when, the call that started it, whether it can be stopped), and `Request::StopBackgroundTask` stops one. For this `crates/agent-chat/harness` copies `loft-harness` at `c4d5fd5e`: `HarnessEvent::BackgroundTasks` carries a `BackgroundTask` for each instead of its name, and `SessionCommand::StopBackgroundTask` is new. `Thread::waiting_on` stays, with only the tasks after which the agent goes on by itself: it is what makes a thread wait (`is_waiting`), and all an older host or client knows.
+
+Codex never says a command is in the background, so its harness works it out (`Waiting` in `harness-codex/src/translate.rs`): a command that still runs when Codex takes its next step, or when the turn ends, was left running. Codex goes on telling what it prints and its end after the turn, so its item stays open until then and nothing is polled. It is stopped with `thread/backgroundTerminals/terminate`, of Codex's experimental interface. Claude Code says which tasks it waits for (`is_backgrounded`), which are left out, and stops any with `stop_task`. ACP agents can't stop one.
+
+**Why.** The chat said "Waiting on 3 background tasks" with no way to see which or to stop one, and nothing at all of Codex's: a server Codex left running went unseen, and so did the command a stopped turn was waiting for, which Codex lets run. Checked with codex-cli 0.177.4 (`fixtures/0.177.4-background-terminals.jsonl`) and Claude Code on 2026-12-31. Codex did not start a turn when a command it had left ended, so its thread does not count as waiting.
+
+**Cost.** An update of Agentloft needs a diff of the copied `loft-harness`. A thread with something left running can't change agents or Full Access until it ends or is stopped, which now holds for Codex too. What Claude Code's commands print is in a file on the agent's machine, which the chat does not show yet.

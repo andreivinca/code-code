@@ -28,7 +28,7 @@ use futures::{SinkExt as _, StreamExt as _};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext};
 use loft_config::Paths;
-use loft_harness::{Capabilities, Harness, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, ToolResult};
+use loft_harness::{BackgroundTask, Capabilities, Harness, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, ToolResult};
 use loft_client::Client;
 use loft_protocol::{ClientKind, DeltaChannel, HarnessId, ItemBody, ItemId, ItemStatus, ThreadId, ThreadWorkspace, ToolKind, TurnStatus, WorkIn};
 use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
@@ -59,6 +59,11 @@ const ANSWER: &str = "Done.";
 /// What starts a message that has the agent say it started the thread the rest names, and
 /// go on working.
 const START_THREAD: &str = "Say you started ";
+
+/// The message that has the agent leave a server running in the background, as the call
+/// `SERVER`, and end its turn.
+const LEAVE_SERVER: &str = "Leave a server running";
+const SERVER: &str = "server";
 
 /// What starts a message that has the agent write the file the rest names, in its folder.
 const WRITE_FILE: &str = "Write ";
@@ -105,6 +110,10 @@ impl Harness for Agent {
                             ends.emit(HarnessEvent::ItemCompleted { native_id: id, body: None, tool_result: Some(result), status: ItemStatus::Completed });
                             continue;
                         }
+                        if input.text == LEAVE_SERVER {
+                            ends.emit(HarnessEvent::ItemStarted { native_id: SERVER.to_owned(), body: server_call(), parent: None });
+                            ends.emit(HarnessEvent::BackgroundTasks(vec![server_task()]));
+                        }
                         if let Some(file) = input.text.strip_prefix(WRITE_FILE) {
                             std::fs::write(cwd.join(file), "written by the agent\n").unwrap();
                         }
@@ -113,6 +122,10 @@ impl Harness for Agent {
                         ends.emit(HarnessEvent::ItemDelta { native_id: id.clone(), channel: DeltaChannel::Text, text: ANSWER.to_owned() });
                         ends.emit(HarnessEvent::ItemCompleted { native_id: id, body: None, tool_result: None, status: ItemStatus::Completed });
                         ends.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None });
+                    }
+                    SessionCommand::StopBackgroundTask(id) if id == SERVER => {
+                        ends.emit(HarnessEvent::BackgroundTasks(Vec::new()));
+                        ends.emit(HarnessEvent::ItemCompleted { native_id: id, body: None, tool_result: None, status: ItemStatus::Failed });
                     }
                     SessionCommand::Shutdown => {
                         break;
@@ -124,6 +137,23 @@ impl Harness for Agent {
         });
         Ok(handle)
     }
+}
+
+/// The agent's command that goes on after its turn.
+fn server_call() -> ItemBody {
+    ItemBody::ToolCall {
+        tool: "Shell".to_owned(),
+        tool_kind: ToolKind::Command,
+        title: "npm run dev".to_owned(),
+        input: serde_json::json!({ "command": "npm run dev" }),
+        output: None,
+        is_error: false,
+        images: Vec::new(),
+    }
+}
+
+fn server_task() -> BackgroundTask {
+    BackgroundTask { id: SERVER.to_owned(), title: "npm run dev".to_owned(), started_at_ms: None, call: Some(SERVER.to_owned()), subagent: false, stoppable: true, wakes_agent: false }
 }
 
 /// The agent's call of code-code's tool that starts a thread.

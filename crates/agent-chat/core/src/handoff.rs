@@ -613,6 +613,7 @@ mod tests {
             started_at_ms: None,
             draft: None,
             waiting_on: Vec::new(),
+            background_tasks: Vec::new(),
             limit: None,
             automation_id: None,
             pull_request: None,

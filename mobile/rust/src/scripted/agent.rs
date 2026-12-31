@@ -204,6 +204,26 @@ impl Session {
                     self.finish(TurnStatus::Completed);
                 }
                 #[cfg(test)]
+                SessionCommand::StartTurn(input) if input.text == "Leave a server running" => {
+                    let server = tool("Shell", ToolKind::Command, "npm run dev", json!({ "command": "npm run dev" }));
+                    self.ends.emit(HarnessEvent::ItemStarted { native_id: "server".into(), body: server, parent: None });
+                    self.ends.emit(HarnessEvent::BackgroundTasks(vec![loft_harness::BackgroundTask {
+                        id: "server".into(),
+                        title: "npm run dev".into(),
+                        started_at_ms: None,
+                        call: Some("server".into()),
+                        subagent: false,
+                        stoppable: true,
+                        wakes_agent: false,
+                    }]));
+                    self.finish(TurnStatus::Completed);
+                }
+                #[cfg(test)]
+                SessionCommand::StopBackgroundTask(id) => {
+                    self.ends.emit(HarnessEvent::BackgroundTasks(Vec::new()));
+                    self.complete(&id, None, ItemStatus::Failed);
+                }
+                #[cfg(test)]
                 SessionCommand::StartTurn(input) if input.text == "Answer the async question" => {
                     self.finish(TurnStatus::Completed);
                 }

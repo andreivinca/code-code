@@ -321,6 +321,18 @@ pub async fn stop(link: ChatLink, chat: Chat, thread: Option<String>) -> anyhow:
     .await
 }
 
+/// Stop the background task `task` of `thread` of `chat`, the thread that changed last when
+/// it names none.
+pub async fn stop_task(link: ChatLink, chat: Chat, thread: Option<String>, task: String) -> anyhow::Result<Value> {
+    runtime::run(async move {
+        let client = connect(link).await?;
+        let thread_id = thread_or_latest(&client, &chat, thread).await?;
+        client.request(Request::StopBackgroundTask { thread_id: thread_id.clone(), task_id: task.clone() }).await?;
+        Ok(json!({ "thread_id": thread_id, "task_id": task, "stopping": true }))
+    })
+    .await
+}
+
 /// A client of the host at the other end of `link`.
 pub(crate) async fn connect(link: ChatLink) -> anyhow::Result<Client> {
     connect_over(stream(link)).await

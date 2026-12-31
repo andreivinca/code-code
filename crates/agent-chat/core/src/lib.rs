@@ -934,7 +934,7 @@ impl Core {
                 _ => false,
             };
             // Background work died with the agent's process.
-            let waiting = !thread.waiting_on.is_empty();
+            let waiting = !thread.in_background().is_empty();
             // A tab handed to a person closed with the browser.
             let handed = thread.handover.is_some();
             if busy {
@@ -942,7 +942,7 @@ impl Core {
                 thread.updated_at_ms = now;
             }
             if busy || waiting || handed {
-                thread.waiting_on.clear();
+                thread.clear_background();
                 thread.handover = None;
                 events.push(Event::ThreadUpdated { thread });
             }
@@ -1269,6 +1269,9 @@ impl Core {
                 })
                 .await
             }
+            Request::StopBackgroundTask { thread_id, task_id } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::StopBackgroundTask { task_id, reply }).await
+            }
             Request::RespondRequest {
                 thread_id,
                 request_id,
@@ -1557,6 +1560,7 @@ impl Core {
             started_at_ms: None,
             draft: None,
             waiting_on: Vec::new(),
+            background_tasks: Vec::new(),
             limit: None,
             automation_id: None,
             pull_request: None,
@@ -1678,12 +1682,12 @@ impl Core {
     }
 
     /// Whether any agent is at work (upgrade gating): a thread has a
-    /// running turn, or is waiting on work its agent left going in the
+    /// running turn, or its agent left work going in the
     /// background (subagents, shells), which would die with the daemon.
     pub fn is_busy(&self) -> bool {
         self.with_store(|s| {
             Ok(!s.running_turns()?.is_empty()
-                || s.threads()?.iter().any(|t| !t.waiting_on.is_empty()))
+                || s.threads()?.iter().any(|t| !t.in_background().is_empty()))
         })
         .unwrap_or(true)
     }

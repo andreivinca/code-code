@@ -126,6 +126,8 @@ pub enum StoreEvent {
     /// Show (`Some`) or take down (`None`) the "working on it" toast of a
     /// slow action, so its result doesn't sit beside a stale progress note.
     Progress { message: Option<String> },
+    /// List what `thread_id` made and what its agent left running.
+    ShowWork { thread_id: ThreadId },
     /// Ask the user how the new thread of `request` is made, as the program showing
     /// a project's chat offers ([`CreationState::Asks`]): the program answers
     /// [`AppStore::start_configured`] once the user chose; nothing, when they cancel.
@@ -1237,6 +1239,11 @@ impl AppStore {
         cx.emit(StoreEvent::OpenAgent { thread_id, item_id });
     }
 
+    /// List in its Artifacts menu what `thread_id` made and what its agent left running.
+    pub fn show_work(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        cx.emit(StoreEvent::ShowWork { thread_id });
+    }
+
     /// Ask for the artifact titled `title` that `thread_id` published, in the browser.
     pub fn open_artifact(&mut self, thread_id: ThreadId, title: String, cx: &mut Context<Self>) {
         cx.emit(StoreEvent::OpenArtifact { thread_id, title });
@@ -1763,6 +1770,11 @@ impl AppStore {
             cx,
             |_, _, _| {},
         );
+    }
+
+    /// Stop one thing the thread's agent left running in the background.
+    pub fn stop_background_task(&mut self, thread_id: ThreadId, task_id: String, cx: &mut Context<Self>) {
+        self.request(Request::StopBackgroundTask { thread_id, task_id }, cx, |_, _, _| {});
     }
 
     pub fn interrupt(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {

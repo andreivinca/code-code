@@ -144,6 +144,10 @@ impl Store {
         self.request(Request::StopSubagent { thread_id, item_id });
     }
 
+    pub fn stop_background_task(&self, thread_id: ThreadId, task_id: String) {
+        self.request(Request::StopBackgroundTask { thread_id, task_id });
+    }
+
     /// Ask again what the turn `turn_id`, which failed, was asked.
     pub fn retry_turn(&self, thread_id: ThreadId, turn_id: TurnId) {
         self.request(Request::RetryTurn { thread_id, turn_id });

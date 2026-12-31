@@ -224,6 +224,7 @@ impl Core {
             "limit": thread.limit,
             "spawned_by": spawned_by(&thread),
             "waiting_on": thread.waiting_on,
+            "background_tasks": background_tasks(&thread, now),
             "open_requests": requests
                 .iter()
                 .filter(|r| r.status == loft_protocol::RequestStatus::Open)
@@ -335,6 +336,22 @@ impl Core {
         }
         Ok(out)
     }
+}
+
+/// What `thread`'s agent left running in the background, as the agents following it read it.
+fn background_tasks(thread: &loft_protocol::Thread, now: i64) -> Vec<serde_json::Value> {
+    let tasks = thread.background_tasks.iter();
+    tasks
+        .map(|task| {
+            serde_json::json!({
+                "task_id": task.id,
+                "title": task.title,
+                "subagent": task.subagent,
+                "can_stop": task.stoppable,
+                "running_s": secs(now - task.started_at_ms),
+            })
+        })
+        .collect()
 }
 
 /// Whether `thread`'s agent works, and what it waits for, as the agents following it read it.

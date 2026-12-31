@@ -242,6 +242,31 @@ fn a_long_title_stays_inside_the_artifacts_menu(cx: &mut TestAppContext) {
     }).unwrap();
 }
 
+/// What the agent left running shows under its answer and in the artifacts menu, which shows
+/// its call and stops it.
+#[gpui_kit::test]
+fn a_command_left_running_is_listed_and_stopped_from_the_artifacts_menu(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let own = fixture.new_thread(cx);
+    fixture.until_both_show(&own, &fixture.app, cx);
+    fixture.say(&own, LEAVE_SERVER, cx);
+    let task = fixture.thread(&own).background_tasks.remove(0);
+    let row = gpui_kit::SharedString::from(format!("work-task-{SERVER}"));
+
+    fixture.click("left-running", cx);
+    fixture.click(row.clone(), cx);
+    fixture.wait(row.clone(), true, cx);
+    let state = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap().read(cx).selected_thread().unwrap());
+    let call = task.item_id.unwrap();
+    assert!(cx.update(|cx| state.read(cx).is_expanded(&call, false)), "its call is open in the conversation");
+
+    fixture.click("thread-work", cx);
+    fixture.click(gpui_kit::SharedString::from(format!("stop-task-{SERVER}")), cx);
+    fixture.until("the server is stopped", cx, |this, _| this.thread(&own).background_tasks.is_empty());
+    fixture.wait("left-running", true, cx);
+    assert!(fixture.shows(row, cx), "the menu stays open, its row saying it ended");
+}
+
 /// A thread the agent started in another project shows as a card that opens it there.
 #[gpui_kit::test]
 fn a_thread_started_in_another_project_opens_in_that_projects_chat(cx: &mut TestAppContext) {

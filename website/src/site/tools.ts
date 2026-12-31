@@ -122,6 +122,7 @@ export const tools: Groups = {
       "Read how a thread stands, its latest reply and its transcript, waiting until the agent is done if asked.",
     report_result:
       "Say what came of a task: outcome, summary, commits, checks and what is left open.",
+    stop_background_task: "Stop one thing a thread’s agent left running in the background.",
     stop_chat: "Stop what a thread’s agent, and the threads it started, are doing.",
     close_chat_thread:
       "Close a thread with its agent, the threads it started and what runs in its own worktree, saying what still runs first.",

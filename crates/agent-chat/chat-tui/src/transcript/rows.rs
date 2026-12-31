@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use agent_chat_model::active::now_ms;
 use agent_chat_model::artifacts::published;
+use agent_chat_model::background::LeftRunning;
 use agent_chat_model::items::{compact_count, human_duration, in_background, relative_to, summarize, tool_label};
 use agent_chat_model::names::{effort_label, harness_name, pretty_model};
 use agent_chat_model::reports::{completed_label, local_time_ms, time_written};
@@ -131,7 +132,7 @@ impl Look<'_> {
             What::Work { turn, open } => inner.work(&block.key, &self.model.turns[*turn], *open),
             What::Working { turn } => inner.working(&self.model.turns[*turn]),
             What::Footer { turn } => inner.footer(*turn),
-            What::Waiting => vec![Row::of(TEXT, format!("◌ Waiting for {}", self.model.thread.waiting_on.join(", "))).chip(WORK, inner.columns), Row::default()],
+            What::LeftRunning => inner.left_running(),
             What::Limit => inner.limit(),
             What::Queued(ix) => inner.queued(&self.model.queue[*ix]),
         };
@@ -262,6 +263,15 @@ impl Look<'_> {
         rows.extend(self.markdown(plan, self.columns.saturating_sub(INDENT)).map(|row| row.indent(INDENT)));
         rows.push(Row::default());
         rows
+    }
+
+    /// What the agent left running; choosing it lists it.
+    fn left_running(&self) -> Vec<Row> {
+        let Some(left) = LeftRunning::of(&self.model.thread) else {
+            return Vec::new();
+        };
+        let row = Row::of(TEXT, format!("◌ {} {}", left.verb(), left.what)).chip(WORK, self.columns);
+        vec![row.does(Action::Open(PopupOf::Artifacts)), Row::default()]
     }
 
     /// The agent another agent started: what it does now, or answered.

@@ -160,6 +160,10 @@ pub struct Thread {
     /// is): with no turn running, the thread is waiting on these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting_on: Vec<String>,
+    /// All the agent left running in the background, also what it does not
+    /// wait for. A host from before it only tells `waiting_on`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background_tasks: Vec<BackgroundTask>,
     /// The last turn was stopped by the agent's usage limit. Gone when the
     /// next turn starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -382,6 +386,25 @@ pub struct HarnessSessionState {
 /// A chat releases a thread after one day without activity.
 pub const IDLE_CLOSE_MS: i64 = 24 * 60 * 60 * 1000;
 
+/// Work an agent started that goes on beside its turns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundTask {
+    /// Names it in [`crate::Request::StopBackgroundTask`].
+    pub id: String,
+    /// What it is, for people: its description, or the command it runs.
+    pub title: String,
+    pub started_at_ms: i64,
+    /// The tool call that started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<ItemId>,
+    /// A subagent, whose own item shows what it does.
+    #[serde(default)]
+    pub subagent: bool,
+    /// Whether it can be stopped by itself.
+    #[serde(default)]
+    pub stoppable: bool,
+}
+
 impl Thread {
     /// Shared membership, or no decision yet for a legacy thread.
     pub fn shared_activity(&self, now: i64) -> Option<bool> {
@@ -395,6 +418,20 @@ impl Thread {
     /// Idle, but waiting on background work it started.
     pub fn is_waiting(&self) -> bool {
         !self.waiting_on.is_empty() && matches!(self.status, ThreadStatus::Idle)
+    }
+
+    /// What each thing its agent left running in the background is.
+    pub fn in_background(&self) -> Vec<&str> {
+        if self.background_tasks.is_empty() {
+            return self.waiting_on.iter().map(String::as_str).collect();
+        }
+        self.background_tasks.iter().map(|task| task.title.as_str()).collect()
+    }
+
+    /// Nothing runs in the background any more.
+    pub fn clear_background(&mut self) {
+        self.waiting_on.clear();
+        self.background_tasks.clear();
     }
 }
 
@@ -482,6 +519,7 @@ impl Thread {
             started_at_ms,
             draft,
             waiting_on,
+            background_tasks,
             limit,
             automation_id,
             pull_request,
@@ -518,6 +556,7 @@ impl Thread {
             started_at_ms: *started_at_ms,
             draft: draft.clone(),
             waiting_on: waiting_on.clone(),
+            background_tasks: background_tasks.clone(),
             limit: *limit,
             automation_id: automation_id.clone(),
             pull_request: pull_request.clone(),

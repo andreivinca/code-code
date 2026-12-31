@@ -1,6 +1,7 @@
 // Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed for the embedded chat. Per-thread state and rows separated from the host connection; a thread started with code-code's `send_chat_message` shows as one started with `spawn_thread`. How the rows are told to the list (`plan_row_sync`) is 20186eb8's.
 //! One conversation's model, timeline rows, scroll position and rendered documents.
 
+use agent_chat_model::background::LeftRunning;
 use agent_chat_model::turns;
 
 use super::{AppStore, is_noise, request_in, spawned_thread_id, starts_thread};
@@ -128,7 +129,7 @@ pub enum Row {
     /// The agent is between steps (or hasn't answered yet).
     Pending,
     /// No turn running, but background work the agent started is.
-    Waiting,
+    LeftRunning,
     /// A report asked for with `/context` or `/usage` (index into `cards`).
     Card(usize),
     TurnFooter {
@@ -190,7 +191,7 @@ impl Row {
                     || (ra.is_none() && rb.is_none() && !ta.is_empty() && ta.first() == tb.first())
             }
             (Row::Pending, Row::Pending)
-            | (Row::Waiting, Row::Waiting)
+            | (Row::LeftRunning, Row::LeftRunning)
             | (Row::Limit, Row::Limit)
             | (Row::Worktree, Row::Worktree) => true,
             (Row::Card(a), Row::Card(b)) => a == b,
@@ -611,6 +612,31 @@ impl ThreadState {
         }
     }
 
+    /// Scroll to the tool call `id`, opened, with what it is folded in.
+    pub fn show_call(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        let turn = self.model.as_ref().and_then(|model| model.items.iter().find(|item| item.id == id)?.turn_id.clone());
+        if let Some(turn) = turn && self.row_of_item(&id).is_none() {
+            self.toggle_work(&turn, cx);
+        }
+        if let Some(Row::WorkRollup { key, expanded: false, .. }) = self.row_of_item(&id).map(|row| &self.rows[row]) {
+            self.toggle_rollup(key.clone(), cx);
+        }
+        let group = match self.row_of_item(&id).map(|row| &self.rows[row]) {
+            Some(Row::ToolGroup { members: calls } | Row::WorkStep { tools: calls, .. }) if calls.len() > 1 => self.item_id(calls[0]).map(crate::items::group_key),
+            _ => None,
+        };
+        for folded in group.into_iter().chain([id.clone()]) {
+            if !self.is_expanded(&folded, false) {
+                self.toggle(folded, false, cx);
+            }
+        }
+        self.reveal(id, cx);
+    }
+
+    fn item_id(&self, ix: usize) -> Option<&ItemId> {
+        Some(&self.model.as_ref()?.items.get(ix)?.id)
+    }
+
     pub fn toggle(&mut self, key: ItemId, default_open: bool, cx: &mut Context<Self>) {
         let open = self.expanded.get(&key).copied().unwrap_or(default_open);
         self.expanded.insert(key.clone(), !open);
@@ -650,7 +676,7 @@ impl ThreadState {
             Row::WorkRollup { tools, .. } => tools.contains(&ix),
             Row::Work { .. }
             | Row::Pending
-            | Row::Waiting
+            | Row::LeftRunning
             | Row::TurnFooter { .. }
             | Row::Card(_)
             | Row::Limit
@@ -791,8 +817,8 @@ impl ThreadState {
             push_runs(&mut rows, items, &visible);
             rows.push(Row::TurnFooter { turn_ix });
         }
-        if model.thread.is_waiting() {
-            rows.push(Row::Waiting);
+        if LeftRunning::of(&model.thread).is_some() {
+            rows.push(Row::LeftRunning);
         }
         // Reports sit where they were asked: before the first row holding a
         // later item.

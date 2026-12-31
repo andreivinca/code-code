@@ -366,6 +366,7 @@ impl ChatView {
                 self.progress = message.clone();
                 cx.notify();
             }
+            StoreEvent::ShowWork { thread_id } if self.store.read(cx).selected.as_ref() == Some(thread_id) => self.open_work(window, cx),
             StoreEvent::EditQueued { thread_id, id } => {
                 self.edit_queued(thread_id, *id, window, cx);
             }

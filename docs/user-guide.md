@@ -205,7 +205,12 @@ Open a nested folder separately to use its own Makefile.
   leaves it running. A thread the agent started in code-code shows as a card with its status;
   clicking it opens that thread, in its own project's chat. The agent goes on by itself when that
   thread is done, after a message that starts with `[code-code, not the user]`; stopping an agent
-  while it works stops the threads it started too. A queued message's pencil puts it back in the composer to edit.
+  while it works stops the threads it started too. What an agent leaves running when its turn ends
+  (a server, a long build) shows under its answer: **Waiting on** when the agent goes on by itself
+  once it ends, as Claude Code does, **Still running** when it does not, as Codex. Click it, or the
+  Artifacts button, for the **Background tasks**: how long each has run, a button that stops it, and
+  a click on its name opens its command in the conversation, where what Codex's prints comes as it
+  runs. Codex also leaves running the command it waited for when you stop its turn. A queued message's pencil puts it back in the composer to edit.
   The chat's own commands are the same in the window, on the phone and in the terminal: `/new` starts a thread, `/threads` lists them,
   `/model`, `/effort` and `/mode` choose how the agent runs, `/usage`, `/diff` and `/artifacts` show what
   their buttons do, `/rename` and a name names the thread, `/reconnect` starts the agent again on the next message.
@@ -751,7 +756,8 @@ copied may not reach the clipboard from the older console window.
   branch of the project's files, or its worktree. Click it to switch the branch while the agent
   does not work and, until the first message, to choose a worktree or the project's files. In a
   list opened from there, Esc goes back. **▤** with a number, or `/artifacts`, lists the changed
-  files, the artifacts, the images of the agent's replies, the subagents and the threads the agent
+  files, the artifacts, the images of the agent's replies, what the agent left running in the
+  background (Delete, or its ×, stops it), the subagents and the threads the agent
   started, each counted, as the window's Artifacts button does: choosing an artifact copies its address, to open in the browser of your
   computer, choosing an image copies its path, choosing a subagent shows it in the
   conversation, and choosing a thread shows it in its project's chat, as its row in the

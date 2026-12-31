@@ -248,6 +248,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::GetChatThread => chat::get_chat_thread(ide, here()?, args).await,
         Tool::ReportResult => chat::report_result(args).await,
         Tool::StopChat => chat::stop_chat(ide, here()?, args).await,
+        Tool::StopBackgroundTask => chat::stop_background_task(ide, here()?, args).await,
         Tool::CloseChatThread => chat::close_chat_thread(ide, here()?, args).await,
         Tool::SetChatThread => chat::set_chat_thread(ide, here()?, args).await,
         Tool::ListChatModels => chat::list_chat_models(args).await,

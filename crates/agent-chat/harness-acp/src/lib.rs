@@ -897,7 +897,7 @@ async fn run(
                         t.steer_with(&input.text, images)
                     }
                     Some(SessionCommand::Interrupt) => t.interrupt(),
-                    Some(SessionCommand::StopSubagent(_)) => vec![],
+                    Some(SessionCommand::StopSubagent(_) | SessionCommand::StopBackgroundTask(_)) => vec![],
                     Some(SessionCommand::Query { kind, reply }) => {
                         if kind == loft_protocol::AgentInfoKind::Usage
                             && let Some((bin, env, hint)) = usage_probe.clone()

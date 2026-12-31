@@ -1,4 +1,4 @@
-// From Agentloft 3a35dcf, unchanged adapter loop. See D-10 and D-12.
+// From Agentloft 3a35dcf, its adapter loop changed only to stop a background task. See D-10, D-12 and D-15.
 //! Codex harness (ADR-0004): one `codex app-server` child per active thread,
 //! JSON-RPC over stdio. The Agentloft MCP server is attached through
 //! `-c mcp_servers.agentloft.*` overrides.
@@ -200,6 +200,7 @@ async fn run(
                     }
                     Some(SessionCommand::Interrupt) => t.interrupt(),
                     Some(SessionCommand::StopSubagent(_)) => vec![],
+                    Some(SessionCommand::StopBackgroundTask(id)) => t.stop_background_task(&id),
                     Some(SessionCommand::Query { kind, reply }) => {
                         let (query, outs) = match kind {
                             loft_protocol::AgentInfoKind::Session => t.query_session(),

@@ -291,7 +291,7 @@ impl Chat {
 
     pub fn perform(&mut self, action: Action) {
         // What was chosen from a list closes it, except closing threads one after another.
-        let stays = matches!(action, Action::Nothing | Action::CloseThread(_) | Action::CloseIdle | Action::LoadMore);
+        let stays = matches!(action, Action::Nothing | Action::StopTask(_) | Action::CloseThread(_) | Action::CloseIdle | Action::LoadMore);
         if !stays {
             self.popup = None;
         }
@@ -378,6 +378,7 @@ impl Chat {
             Action::Retry(turn) => self.store.retry_turn(id, turn),
             Action::Revert(turn) => self.store.revert_turn(id, turn),
             Action::StopAgent(item) => self.store.stop_subagent(id, item),
+            Action::StopTask(task) => self.store.stop_background_task(id, task),
             Action::SendQueued(queued) => self.store.send_queued(id, queued),
             Action::Dequeue(queued) => self.store.dequeue(id, queued),
             Action::EditQueued(queued) => self.edit_queued(id, queued),
