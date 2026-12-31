@@ -109,3 +109,11 @@ The core keeps the questions an agent didn't stop for (`ThreadActor::questions`)
 **Why.** Kept by the harness, a question is lost with its session: when the host restarts, or the agent ends for being idle. Kept by the core, it is answered all the same. It still expires when the agent says something after it, so an agent that went on leaves no thread waiting.
 
 **Cost.** An update of Agentloft needs a look at what it changes about questions in `thread.rs` and `harness-codex/src/translate.rs`. `loft-store` now rewrites Windows folders without `\\?\`, so the core makes paths canonical with `loft_config::canonicalize`.
+
+## D-14: what was taken of Agentloft 0.0.17 to 0.0.19 (2026-12-31)
+
+**Decision.** The crates used as they are move to `c4d5fd5e`, and the copied protocol takes its version, 0.0.19. Into the copied files goes only what the thread waits on in one line, also when that is a whole script (`4e96d7c`). The host asks `loft_client::local::check_peer` who connects, which says why it refuses and lets an administrator's SSH session on Windows reach it (`341785a`). Left out: other computers' threads in one window, which code-code has its own way for, the built-in browser, dictation, and the computer's name in `UiFiles`, which only Agentloft's settings show.
+
+**Why.** An update of `loft-client` alone would leave the copied protocol unused: Cargo puts a patch only in the place of the version it is.
+
+**Cost.** `loft-store` keeps `rusqlite` at 0.41, and only one crate of a build may link SQLite, so code-code stays at that version until Agentloft moves.

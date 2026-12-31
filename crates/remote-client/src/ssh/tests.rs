@@ -181,7 +181,8 @@ impl russh::server::Handler for KnowsAddresses {
 #[tokio::test]
 async fn a_machine_that_knows_the_device_by_its_address_lets_it_in_and_its_banner_is_heard() {
     let key = DeviceKey::generate().unwrap();
-    let config = russh::server::Config { keys: vec![DeviceKey::generate().unwrap().0], ..Default::default() };
+    let mut config = russh::server::Config::default();
+    config.keys = vec![DeviceKey::generate().unwrap().0];
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target = Target { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), user: "me".into() };
     tokio::spawn(async move {

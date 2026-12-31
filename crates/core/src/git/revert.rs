@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use sha2::{Digest as _, Sha256};
 
 use super::{Change, Listed, STATUS, command, git_bytes, git_checked, listed, native};
+use crate::hex::hex;
 use crate::paths::canonical_or_normalized;
 
 /// The lock of each working tree reverted so far: one revert at a time in a
@@ -298,7 +299,7 @@ fn version(root: &Path, head: Option<&str>, index: &Entries, committed: &Entries
         field(&mut digest, index.get(path.as_bytes()).map(|records| records.join("\n")).unwrap_or_default().as_bytes());
         disk_state(&mut digest, root, path)?;
     }
-    Ok(format!("{VERSION_PREFIX}{:x}", digest.finalize()))
+    Ok(format!("{VERSION_PREFIX}{}", hex(&digest.finalize())))
 }
 
 /// Whether reverting `path` writes that one file and nothing else: none of

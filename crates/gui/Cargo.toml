@@ -22,11 +22,11 @@ anyhow.workspace = true
 smol.workspace = true
 serde_json.workspace = true
 lsp-types.workspace = true
-dirs = "6"
+dirs = "7"
 alacritty_terminal = "0.26.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-fontconfig = "0.10"
+fontconfig = "0.11"
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

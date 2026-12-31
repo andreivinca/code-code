@@ -351,7 +351,7 @@ Before distribution, still:
 
 ### GPUI compatibility
 
-[The workspace lockfile](../Cargo.lock) resolves GPUI Kit 1.0 and
+[The workspace lockfile](../Cargo.lock) resolves GPUI Kit 1.2 and
 `gpui-kit-material` 0.7 against official GPUI 0.3.0 on desktop and phones.
 Check the platform and renderer with `cargo tree -i gpui` for each mobile target.
 The phone passes keyboard actions through the input state. Android receives

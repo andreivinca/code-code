@@ -47,7 +47,7 @@
 use std::{
     ffi::c_void,
     sync::{
-        atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, OnceLock,
     },
     time::Duration,
@@ -87,10 +87,6 @@ static INIT_WINDOW_PENDING: AtomicBool = AtomicBool::new(false);
 static WINDOW_RESIZED_PENDING: AtomicBool = AtomicBool::new(false);
 static CONFIG_CHANGED_PENDING: AtomicBool = AtomicBool::new(false);
 
-/// How much of the window's bottom the soft keyboard covers, in physical pixels,
-/// as `GpuiInputActivity` last heard from the window's insets; 0 while it is hidden.
-static KEYBOARD_HEIGHT: AtomicI32 = AtomicI32::new(0);
-
 /// GPUI consumed the key-down of the Back press in flight, so its key-up is
 /// GPUI's too.
 static BACK_DOWN_CONSUMED: AtomicBool = AtomicBool::new(false);
@@ -124,11 +120,16 @@ static BACK_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Who answers a key event: GPUI or the Activity.
 ///
-/// Every key stays with GPUI except Back when nothing in the app consumed it:
-/// that one falls through so the Activity leaves the app as Android expects.
+/// The volume and media keys always go to the Activity, because Android only
+/// acts on them when the app leaves them unhandled. Every other key stays with
+/// GPUI except Back when nothing in the app consumed it: that one falls through
+/// so the Activity leaves the app as Android expects.
 /// The Activity only acts when it sees both halves of the press, so the key-up
 /// follows what happened to its key-down.
 fn key_falls_through_to_activity(key_code: i32, is_down: bool, consumed_by_gpui: bool) -> bool {
+    if super::keyboard::is_system_audio_key(key_code) {
+        return true;
+    }
     if key_code != super::keyboard::AKEYCODE_BACK {
         return false;
     }
@@ -153,25 +154,6 @@ fn press_back(win: &super::window::AndroidWindow) -> bool {
     let taken = super::window::LAST_KEY_CONSUMED.load(Ordering::Acquire);
     win.handle_key_event(press(1));
     taken
-}
-
-/// Have `GpuiInputActivity` open `url` in the app the user has for it. Only its
-/// scheme is logged: a link may carry a token.
-pub(crate) fn open_url(url: &str) {
-    if let Err(error) = with_env(|env| {
-        let activity = activity(env)?;
-        let url = env.new_string(url).map_err(|e| e.to_string())?;
-        env.call_method(&activity, jni::jni_str!("gpuiOpenUrl"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&url)])
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }) {
-        let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
-        log::warn!("a link of scheme {scheme} not opened: {error}");
-        let _ = with_env(|env| {
-            env.exception_clear();
-            Ok(())
-        });
-    }
 }
 
 /// Tell `GpuiInputActivity` that nothing in the app took the Back it handed in,
@@ -304,6 +286,7 @@ pub fn find_app_class<'local>(
             env.exception_clear();
             let msg = format!("getClassLoader failed: {e}");
             log::error!("find_app_class({class_name}): {msg}");
+            report_jni_error(&format!("find_app_class({class_name}): {msg}"));
             msg
         })?;
 
@@ -323,6 +306,7 @@ pub fn find_app_class<'local>(
             env.exception_clear();
             let msg = format!("loadClass({class_name}) failed: {e}");
             log::error!("{msg}");
+            report_jni_error(&msg);
             msg
         })?;
 
@@ -759,17 +743,17 @@ pub fn run_event_loop(app: &AndroidApp) {
 
         // ── Poll for events ──
         //
-        // Blocks until something reaches the looper: a lifecycle command,
-        // input, a main-thread task, or the vsync callback that
-        // `frame_source` posted for a wanted frame. The timeout only covers
-        // the delayed dispatcher tasks `platform.tick()` has to release and
-        // the clock fallback without a choreographer.
-        let timeout = super::frame_source::poll_timeout(
-            PLATFORM
-                .get()
-                .and_then(|platform| platform.next_delayed_due()),
-            INIT_WINDOW_DONE.load(Ordering::Relaxed) && app_is_active,
-        );
+        // A drain_events poll after rendering or a lifecycle callback can
+        // consume the only wake for a whole batch of foreground tasks.
+        let platform = PLATFORM.get();
+        let timeout = if platform.is_some_and(|p| p.has_main_thread_tasks()) {
+            Duration::ZERO
+        } else {
+            super::frame_source::poll_timeout(
+                platform.and_then(|p| p.next_delayed_due()),
+                INIT_WINDOW_DONE.load(Ordering::Relaxed) && app_is_active,
+            )
+        };
         app.poll_events(Some(timeout), |event| match event {
             PollEvent::Main(main_event) => {
                 handle_main_event(app, main_event);
@@ -849,7 +833,7 @@ pub fn run_event_loop(app: &AndroidApp) {
                         // Trigger GPUI resize so layout adapts to new dimensions.
                         existing.handle_resize();
 
-                        refresh_insets(app, &existing);
+                        refresh_safe_area(app, &existing);
 
                         INIT_WINDOW_DONE.store(true, Ordering::Relaxed);
                     } else {
@@ -861,7 +845,7 @@ pub fn run_event_loop(app: &AndroidApp) {
                                     scale_factor
                                 );
 
-                                refresh_insets(app, &win);
+                                refresh_safe_area(app, &win);
                             }
                             Err(e) => {
                                 log::error!("failed to open window: {e:#}");
@@ -880,7 +864,7 @@ pub fn run_event_loop(app: &AndroidApp) {
             if let Some(platform) = PLATFORM.get() {
                 if let Some(win) = platform.primary_window() {
                     win.handle_resize();
-                    refresh_insets(app, &win);
+                    refresh_safe_area(app, &win);
                 }
             }
         }
@@ -929,7 +913,7 @@ pub fn run_event_loop(app: &AndroidApp) {
                 if let Some(win) = platform.primary_window() {
                     win.set_active(true);
                     // The root insets may only be known once the window has focus.
-                    refresh_insets(app, &win);
+                    refresh_safe_area(app, &win);
                 }
             }
             // Resume platform views
@@ -1163,10 +1147,13 @@ pub(crate) fn query_display_refresh_rates() -> Option<(f32, f32)> {
     .ok()
 }
 
-/// System-bar and display-cutout insets of the Activity window, in physical
-/// pixels as `(left, top, right, bottom)`. `None` when the decor view has no
-/// root insets yet or a JNI call fails.
-fn query_system_bar_insets() -> Option<(i32, i32, i32, i32)> {
+/// `(left, top, right, bottom)` in physical pixels.
+type EdgeInsets = (i32, i32, i32, i32);
+
+/// Insets of the Activity window: the system bars with the display cutout, then the
+/// soft keyboard. `None` when the decor view has no root insets yet or a JNI call
+/// fails.
+fn query_root_insets() -> Option<(EdgeInsets, EdgeInsets)> {
     with_env(|env| {
         let activity_obj = activity(env)?;
         macro_rules! object {
@@ -1201,25 +1188,55 @@ fn query_system_bar_insets() -> Option<(i32, i32, i32, i32)> {
                     })?
             };
         }
-        Ok((
+        let system_bars = (
             edge!("getSystemWindowInsetLeft"),
             edge!("getSystemWindowInsetTop"),
             edge!("getSystemWindowInsetRight"),
             edge!("getSystemWindowInsetBottom"),
-        ))
+        );
+        let ime = ime_insets(env, &insets).unwrap_or_else(|e| {
+            env.exception_clear();
+            log::debug!("no keyboard insets: {e}");
+            EdgeInsets::default()
+        });
+        Ok((system_bars, ime))
     })
     .ok()
 }
 
-/// Recompute the window's insets: its safe area from the content rect and the
-/// system bars, and the soft keyboard's height.
-fn refresh_insets(app: &AndroidApp, win: &super::window::AndroidWindow) {
+/// The keyboard's part of `insets`, a `WindowInsets`. Fails below API 30, which has no
+/// `WindowInsets.Type`.
+fn ime_insets(env: &mut jni::Env<'_>, insets: &JObject<'_>) -> jni::errors::Result<EdgeInsets> {
+    let types = env.find_class(jni::jni_str!("android/view/WindowInsets$Type"))?;
+    let ime = env
+        .call_static_method(&types, jni::jni_str!("ime"), jni::jni_sig!("()I"), &[])?
+        .i()?;
+    let ime = env
+        .call_method(
+            insets,
+            jni::jni_str!("getInsets"),
+            jni::jni_sig!("(I)Landroid/graphics/Insets;"),
+            &[JValue::Int(ime)],
+        )?
+        .l()?;
+    let mut edge = |name| env.get_field(&ime, name, jni::jni_sig!("I"))?.i();
+    Ok((
+        edge(jni::jni_str!("left"))?,
+        edge(jni::jni_str!("top"))?,
+        edge(jni::jni_str!("right"))?,
+        edge(jni::jni_str!("bottom"))?,
+    ))
+}
+
+/// Recompute the window's safe area from the content rect and the system bars, and
+/// the region that the keyboard covers.
+fn refresh_safe_area(app: &AndroidApp, win: &super::window::AndroidWindow) {
     let cr = app.content_rect();
-    win.update_safe_area(
-        (cr.left, cr.top, cr.right, cr.bottom),
-        query_system_bar_insets(),
-    );
-    win.update_keyboard_height(KEYBOARD_HEIGHT.load(Ordering::Acquire).max(0) as f32);
+    let (system_bars, ime) = query_root_insets().unzip();
+    win.update_safe_area((cr.left, cr.top, cr.right, cr.bottom), system_bars);
+    if let Some(ime) = ime {
+        win.update_ime_insets(ime);
+    }
 }
 
 /// Pause all platform views when the app goes to background.
@@ -1409,6 +1426,25 @@ pub fn poll_events(timeout_ms: i32) -> bool {
 }
 
 // ── public init / run helpers ─────────────────────────────────────────────────
+
+/// The app's JNI error reporter, see [`set_error_reporter`].
+static ERROR_REPORTER: OnceLock<fn(&str)> = OnceLock::new();
+
+/// Sets the function that receives the text of every JNI exception this crate
+/// clears and logs (the class lookup, the IME and the accessibility setup), so
+/// the app can report it. Set once: a later call is ignored. Until it is set,
+/// nothing is reported.
+pub fn set_error_reporter(report: fn(&str)) {
+    let _ = ERROR_REPORTER.set(report);
+}
+
+/// Hands `message` to the error reporter, if the app set one. Called where a
+/// JNI exception is cleared and logged.
+pub(crate) fn report_jni_error(message: &str) {
+    if let Some(report) = ERROR_REPORTER.get() {
+        report(message);
+    }
+}
 
 /// Install a panic hook that routes panic messages to logcat.
 ///
@@ -1925,6 +1961,7 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
         Ok(())
     }) {
         log::warn!("IME requires GpuiInputActivity: {error}");
+        report_jni_error(&format!("IME requires GpuiInputActivity: {error}"));
         let _ = with_env(|env| {
             env.exception_clear();
             Ok(())
@@ -2054,24 +2091,6 @@ pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeImeAction(
     super::host::ime_action(session as u64);
 }
 
-/// `GpuiInputActivity`'s window insets listener: the soft keyboard covers
-/// `height` physical pixels of the window's bottom now. Kept for the main
-/// loop, which hands it to the window as it does the other insets.
-///
-/// # Safety
-/// Called by JNI on the UI thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeKeyboardHeight(
-    _env: *mut c_void,
-    _class: *mut c_void,
-    height: i32,
-) {
-    if KEYBOARD_HEIGHT.swap(height, Ordering::AcqRel) != height {
-        WINDOW_RESIZED_PENDING.store(true, Ordering::Relaxed);
-        super::frame_source::wake();
-    }
-}
-
 /// `GpuiInputActivity`'s keyboard connection: the keyboard pasted `bytes` of
 /// type `mime` from its own clipboard, in input session `session`. Kept for the
 /// main loop.
@@ -2142,6 +2161,36 @@ pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeA11yClient
     connected: u8,
 ) {
     super::a11y::clients_changed(connected != 0);
+}
+
+/// `GpuiInputActivity`'s listener for window insets: the system bars or the keyboard
+/// changed. NativeActivity reports only the content rect, which the keyboard does not
+/// change when the window is edge to edge.
+///
+/// # Safety
+/// Called by JNI on the UI thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeInsetsChanged(
+    _env: *mut c_void,
+    _class: *mut c_void,
+) {
+    WINDOW_RESIZED_PENDING.store(true, Ordering::Relaxed);
+    super::frame_source::wake();
+}
+
+/// `GpuiInputActivity`'s layout listener on the accessibility host view: where
+/// that view sits in the window, in physical pixels (see `a11y::set_host_offset`).
+///
+/// # Safety
+/// Called by JNI on the UI thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeA11yHostOffset(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    x: i32,
+    y: i32,
+) {
+    super::a11y::set_host_offset(f64::from(x), f64::from(y));
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -2284,6 +2333,22 @@ mod tests {
         // Every other key stays with GPUI, consumed or not.
         assert!(!key_falls_through_to_activity(66, true, false));
         assert!(!key_falls_through_to_activity(66, false, false));
+    }
+
+    #[test]
+    fn volume_and_media_keys_fall_through() {
+        use super::super::keyboard::*;
+
+        for key in [
+            AKEYCODE_VOLUME_UP,
+            AKEYCODE_VOLUME_DOWN,
+            AKEYCODE_VOLUME_MUTE,
+            AKEYCODE_HEADSETHOOK,
+            AKEYCODE_MEDIA_PLAY_PAUSE,
+        ] {
+            assert!(key_falls_through_to_activity(key, true, false));
+            assert!(key_falls_through_to_activity(key, false, false));
+        }
     }
 
     #[test]

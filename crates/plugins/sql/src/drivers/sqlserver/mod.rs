@@ -43,6 +43,8 @@ impl MsConnection {
         tds.port(config.port);
         tds.authentication(AuthMethod::sql_server(config.user(), password));
         tds.application_name("code-code");
+        // A statement runs until it is done or the user stops it; the driver's own limit is 30 seconds.
+        tds.command_timeout(None);
         tds.encryption(match config.encryption {
             Encryption::Off => EncryptionLevel::Off,
             Encryption::Preferred => EncryptionLevel::On,

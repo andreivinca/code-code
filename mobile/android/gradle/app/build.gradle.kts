@@ -16,7 +16,7 @@ val codeCodeVersion = Regex("^version = \"(.+)\"", RegexOption.MULTILINE)
 
 android {
     namespace = "dev.codecode.mobile"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "dev.codecode.mobile"
@@ -53,6 +53,6 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core:1.12.0")
-    implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("androidx.core:core:1.20.0")
+    implementation("androidx.core:core-splashscreen:1.2.0")
 }

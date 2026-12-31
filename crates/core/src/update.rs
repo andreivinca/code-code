@@ -10,6 +10,7 @@ use anyhow::{Context as _, anyhow, ensure};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
+use crate::hex::hex;
 use crate::install::{run_quietly, system_tool};
 use crate::process;
 
@@ -126,7 +127,7 @@ fn sha256(path: &Path) -> std::io::Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex(&hasher.finalize()))
 }
 
 /// Whether the release tagged `tag` (`v0.0.14`) is a later version than `current` (`0.0.13`).

@@ -42,24 +42,24 @@ pub(super) fn read_project(path: &Path, display_name: Option<String>) -> Project
 
 fn scan_project_xml(text: &str, project: &mut Project) {
     let mut reader = Reader::from_str(text);
-    let mut current = Vec::<u8>::new();
+    let mut current = String::new();
     let mut depth = 0usize;
     let mut test_package = false;
     let mut is_test_project = None::<bool>;
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let name = e.name().as_ref().to_vec();
-                let attr = |key: &[u8]| attribute(&e, key);
-                match name.as_slice() {
-                    b"Project" if depth == 0 => project.sdk = attr(b"Sdk").unwrap_or_default(),
-                    b"Sdk" | b"Import" if project.sdk.is_empty() => {
-                        if let Some(sdk) = attr(b"Name").or_else(|| attr(b"Sdk")) {
+                let name = e.name().as_ref().to_owned();
+                let attr = |key: &str| attribute(&e, key);
+                match name.as_str() {
+                    "Project" if depth == 0 => project.sdk = attr("Sdk").unwrap_or_default(),
+                    "Sdk" | "Import" if project.sdk.is_empty() => {
+                        if let Some(sdk) = attr("Name").or_else(|| attr("Sdk")) {
                             project.sdk = sdk;
                         }
                     }
-                    b"PackageReference" => {
-                        let include = attr(b"Include").unwrap_or_default().to_ascii_lowercase();
+                    "PackageReference" => {
+                        let include = attr("Include").unwrap_or_default().to_ascii_lowercase();
                         if include == "microsoft.net.test.sdk" || include.starts_with("xunit") || include == "mstest" || include == "mstest.testframework" || include == "nunit" {
                             test_package = true;
                         }
@@ -74,13 +74,13 @@ fn scan_project_xml(text: &str, project: &mut Project) {
                 current.clear();
             }
             Ok(Event::Text(t)) => {
-                let value = t.decode().map(|v| v.trim().to_string()).unwrap_or_default();
+                let value = t.xml10_content().trim().to_string();
                 if value.is_empty() {
                     continue;
                 }
-                match current.as_slice() {
-                    b"OutputType" => project.output_type = value,
-                    b"IsTestProject" => is_test_project = Some(value.eq_ignore_ascii_case("true")),
+                match current.as_str() {
+                    "OutputType" => project.output_type = value,
+                    "IsTestProject" => is_test_project = Some(value.eq_ignore_ascii_case("true")),
                     _ => {}
                 }
             }

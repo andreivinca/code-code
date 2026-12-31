@@ -13,10 +13,10 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 smol.workspace = true
-dirs = "6"
+dirs = "7"
 url = "2"
 # How busy this machine is, for the machines that show it.
-sysinfo = { version = "0.31", default-features = false, features = ["disk", "system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["disk", "system"] }
 
 [dev-dependencies]
 code-code-core = { workspace = true, features = ["fixture"] }

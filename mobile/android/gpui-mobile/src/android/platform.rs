@@ -91,36 +91,139 @@ impl AndroidClipboard {
     }
 }
 
-// ── stub: credential store ────────────────────────────────────────────────────
+// ── opening URLs and files ────────────────────────────────────────────────────
 
-/// Android credential store backed by the Android Keystore system.
+/// Calls a `void method(Context, String)` of `GpuiOpener.java`.
+fn call_opener(method: &'static ::jni::strings::JNIStr, argument: &str) -> Result<()> {
+    super::jni::with_env(|env| {
+        let class = super::jni::find_app_class(env, "dev.gpui.mobile.GpuiOpener")?;
+        let activity = super::jni::activity(env)?;
+        let argument = env.new_string(argument).map_err(|e| e.to_string())?;
+        env.call_static_method(
+            &class,
+            method,
+            ::jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
+            &[(&activity).into(), (&argument).into()],
+        )
+        .map(|_| ())
+        .map_err(|e| {
+            env.exception_clear();
+            e.to_string()
+        })
+    })
+    .map_err(|e| anyhow::anyhow!(e))
+}
+
+// ── credential store ──────────────────────────────────────────────────────────
+
+/// Android credential store backed by the Android Keystore system, through
+/// `GpuiCredentials.java`.
 ///
-/// Stubbed with an in-memory map; replace with a real JNI implementation.
+/// Holds one credential per service, as `Platform::read_credentials` expects.
+/// Without an activity (unit tests) credentials are only kept in memory.
 #[derive(Default)]
 pub struct AndroidCredentialStore {
-    store: std::collections::HashMap<(String, String), Vec<u8>>,
+    memory: std::collections::HashMap<String, Vec<u8>>,
 }
 
 impl AndroidCredentialStore {
-    pub fn write(&mut self, service: &str, username: &str, password: &[u8]) -> Result<()> {
-        self.store.insert(
-            (service.to_string(), username.to_string()),
-            password.to_vec(),
-        );
-        Ok(())
+    fn store(&mut self, service: &str, secret: Option<&[u8]>) -> Result<()> {
+        if super::jni::activity_as_ptr().is_null() {
+            match secret {
+                Some(secret) => self.memory.insert(service.to_string(), secret.to_vec()),
+                None => self.memory.remove(service),
+            };
+            return Ok(());
+        }
+        super::jni::with_env(|env| {
+            let class = super::jni::find_app_class(env, "dev.gpui.mobile.GpuiCredentials")?;
+            let activity = super::jni::activity(env)?;
+            let service = env.new_string(service).map_err(|e| e.to_string())?;
+            let secret = match secret {
+                Some(secret) => env
+                    .byte_array_from_slice(secret)
+                    .map_err(|e| e.to_string())?
+                    .into(),
+                None => ::jni::objects::JObject::null(),
+            };
+            env.call_static_method(
+                &class,
+                ::jni::jni_str!("write"),
+                ::jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;[B)V"),
+                &[(&activity).into(), (&service).into(), (&secret).into()],
+            )
+            .map(|_| ())
+            .map_err(|e| {
+                env.exception_clear();
+                e.to_string()
+            })
+        })
+        .map_err(|e| anyhow::anyhow!(e))
     }
 
+    fn load(&self, service: &str) -> Result<Option<Vec<u8>>> {
+        if super::jni::activity_as_ptr().is_null() {
+            return Ok(self.memory.get(service).cloned());
+        }
+        super::jni::with_env(|env| {
+            let class = super::jni::find_app_class(env, "dev.gpui.mobile.GpuiCredentials")?;
+            let activity = super::jni::activity(env)?;
+            let service = env.new_string(service).map_err(|e| e.to_string())?;
+            let secret = env
+                .call_static_method(
+                    &class,
+                    ::jni::jni_str!("read"),
+                    ::jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)[B"),
+                    &[(&activity).into(), (&service).into()],
+                )
+                .and_then(|value| value.l())
+                .map_err(|e| {
+                    env.exception_clear();
+                    e.to_string()
+                })?;
+            if secret.is_null() {
+                return Ok(None);
+            }
+            let secret = env
+                .cast_local::<::jni::objects::JByteArray>(secret)
+                .map_err(|e| e.to_string())?;
+            env.convert_byte_array(&secret)
+                .map(Some)
+                .map_err(|e| e.to_string())
+        })
+        .map_err(|e| anyhow::anyhow!(e))
+    }
+
+    /// Replaces the credential of `service`.
+    pub fn write(&mut self, service: &str, username: &str, password: &[u8]) -> Result<()> {
+        // The username cannot hold a NUL, so it marks where the password begins.
+        anyhow::ensure!(!username.contains('\0'), "the username contains a NUL");
+        self.store(
+            service,
+            Some(&[username.as_bytes(), b"\0", password].concat()),
+        )
+    }
+
+    /// The username and password of `service`.
+    pub fn find(&self, service: &str) -> Result<Option<(String, Vec<u8>)>> {
+        Ok(self.load(service)?.and_then(|secret| {
+            let end = secret.iter().position(|byte| *byte == 0)?;
+            let username = String::from_utf8(secret[..end].to_vec()).ok()?;
+            Some((username, secret[end + 1..].to_vec()))
+        }))
+    }
+
+    /// The password of `service`, if it is stored for `username`.
     pub fn read(&self, service: &str, username: &str) -> Result<Option<Vec<u8>>> {
         Ok(self
-            .store
-            .get(&(service.to_string(), username.to_string()))
-            .cloned())
+            .find(service)?
+            .filter(|(stored, _)| stored == username)
+            .map(|(_, password)| password))
     }
 
-    pub fn delete(&mut self, service: &str, username: &str) -> Result<()> {
-        self.store
-            .remove(&(service.to_string(), username.to_string()));
-        Ok(())
+    /// Removes the credential of `service`.
+    pub fn delete(&mut self, service: &str) -> Result<()> {
+        self.store(service, None)
     }
 }
 
@@ -233,6 +336,35 @@ fn font_has_cbdt_tables(data: &[u8]) -> bool {
     false
 }
 
+/// Maps a font file read-only and keeps the mapping for the life of the process.
+///
+/// The text system keeps the fonts it is given and reads glyphs out of them on
+/// demand. A mapping keeps those bytes off the heap: the pages are clean and
+/// file-backed, so the kernel can share them with other processes that map the
+/// same file and drop them under memory pressure.
+///
+/// Only use this for files the app cannot change, such as those in
+/// `/system/fonts`: truncating a mapped file makes the next read of it a SIGBUS.
+pub fn map_system_font(path: impl AsRef<Path>) -> std::io::Result<&'static [u8]> {
+    Ok(leak_mapping(map_font_file(path.as_ref())?))
+}
+
+/// The mapping behind [`map_system_font`], still owned, so a caller that does
+/// not keep the font can drop it and unmap it.
+fn map_font_file(path: &Path) -> std::io::Result<memmap2::Mmap> {
+    let file = std::fs::File::open(path)?;
+    // SAFETY: the file is a read-only system font, which nothing changes while
+    // the process maps it (see `map_system_font`).
+    unsafe { memmap2::Mmap::map(&file) }
+}
+
+/// Keeps `map` for the life of the process: the `'static` bytes that
+/// `PlatformTextSystem::add_fonts` takes without copying.
+fn leak_mapping(map: memmap2::Mmap) -> &'static [u8] {
+    let map: &'static memmap2::Mmap = Box::leak(Box::new(map));
+    map
+}
+
 /// Load a file from the Android APK assets directory via the NDK
 /// `AAssetManager`.
 ///
@@ -315,6 +447,9 @@ impl AndroidPlatform {
                 "/system/fonts/NotoSansArabic-Regular.ttf",
                 "/system/fonts/NotoSansHebrew-Regular.ttf",
                 "/system/fonts/NotoSansThai-Regular.ttf",
+                // Symbols such as ☾ and ⚙, which none of the fonts above has.
+                "/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf",
+                "/system/fonts/NotoSansSymbols-Regular-Subsetted2.ttf",
                 // Emoji fonts — loaded so glyphs like 🦀 ✅ ❤️ render.
                 // NOTE: On Android 13+ (API 33+) the system NotoColorEmoji.ttf
                 // uses COLR v1 color outlines which swash cannot render.  We
@@ -327,10 +462,12 @@ impl AndroidPlatform {
             ];
             let mut font_data: Vec<std::borrow::Cow<'static, [u8]>> = Vec::new();
             for path in font_paths {
-                match std::fs::read(path) {
+                // Mapped, not read: the text system takes the borrowed bytes
+                // as they are, so the font is not copied onto the heap.
+                match map_system_font(path) {
                     Ok(bytes) => {
-                        log::info!("loaded system font: {path} ({} bytes)", bytes.len());
-                        font_data.push(std::borrow::Cow::Owned(bytes));
+                        log::info!("mapped system font: {path} ({} bytes)", bytes.len());
+                        font_data.push(std::borrow::Cow::Borrowed(bytes));
                     }
                     Err(e) => {
                         log::debug!("skipping system font {path}: {e}");
@@ -347,13 +484,16 @@ impl AndroidPlatform {
             let system_emoji_path = "/system/fonts/NotoColorEmoji.ttf";
             let mut emoji_loaded = false;
 
-            if let Ok(system_emoji_bytes) = std::fs::read(system_emoji_path) {
-                if font_has_cbdt_tables(&system_emoji_bytes) {
+            // Mapped like the other fonts. The probe reads only the table
+            // directory at the start of the file; a font that is not usable is
+            // unmapped again.
+            if let Ok(system_emoji_map) = map_font_file(Path::new(system_emoji_path)) {
+                if font_has_cbdt_tables(&system_emoji_map) {
                     log::info!(
                         "system emoji font has CBDT tables — using it ({} bytes)",
-                        system_emoji_bytes.len()
+                        system_emoji_map.len()
                     );
-                    font_data.push(std::borrow::Cow::Owned(system_emoji_bytes));
+                    font_data.push(std::borrow::Cow::Borrowed(leak_mapping(system_emoji_map)));
                     emoji_loaded = true;
                 } else {
                     log::info!(
@@ -712,7 +852,11 @@ impl AndroidPlatform {
 
     /// Delete credentials from the Android Keystore.
     pub fn delete_credentials(&self, service: &str, username: &str) -> Result<()> {
-        self.state.lock().credentials.delete(service, username)
+        let credentials = &mut self.state.lock().credentials;
+        if credentials.read(service, username)?.is_some() {
+            credentials.delete(service)?;
+        }
+        Ok(())
     }
 
     // ── misc platform queries ─────────────────────────────────────────────────
@@ -1000,6 +1144,11 @@ impl AndroidPlatform {
         self.state.lock().dispatcher.next_delayed_due()
     }
 
+    /// The event loop must not block while foreground tasks are queued.
+    pub(crate) fn has_main_thread_tasks(&self) -> bool {
+        self.state.lock().dispatcher.has_main_thread_tasks()
+    }
+
     /// Drain all pending main-thread tasks synchronously.
     ///
     /// The main loop calls this each time the looper wakes it; headless tests
@@ -1071,7 +1220,10 @@ impl Platform for AndroidPlatform {
     }
 
     fn text_system(&self) -> Arc<dyn PlatformTextSystem> {
-        self.state.lock().text_system.clone()
+        // An unknown family resolves to Roboto instead of panicking in GPUI.
+        Arc::new(super::system_font_fallback::SystemFontFallback(
+            self.state.lock().text_system.clone(),
+        ))
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
@@ -1166,7 +1318,9 @@ impl Platform for AndroidPlatform {
     }
 
     fn open_url(&self, url: &str) {
-        super::jni::open_url(url);
+        if let Err(error) = call_opener(::jni::jni_str!("openUrl"), url) {
+            log::error!("open_url failed: {error}");
+        }
     }
 
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {
@@ -1207,10 +1361,10 @@ impl Platform for AndroidPlatform {
         log::info!("AndroidPlatform::reveal_path — not supported on Android");
     }
 
-    fn open_with_system(&self, _path: &Path) {
-        // A full implementation would call startActivity with an ACTION_VIEW
-        // Intent via JNI.  For now, log the request.
-        log::info!("AndroidPlatform::open_with_system — Intent launch not yet implemented");
+    fn open_with_system(&self, path: &Path) {
+        if let Err(error) = call_opener(::jni::jni_str!("openFile"), &path.to_string_lossy()) {
+            log::error!("open_with_system failed: {error}");
+        }
     }
 
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
@@ -1320,19 +1474,12 @@ impl Platform for AndroidPlatform {
     }
 
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
-        // The credential store is keyed by (service, username) but the
-        // Platform trait only provides `url`.  Use a fixed username for now.
-        let result = self
-            .state
-            .lock()
-            .credentials
-            .read(url, "default")
-            .map(|opt| opt.map(|pw| ("default".to_string(), pw)));
+        let result = self.state.lock().credentials.find(url);
         Task::ready(result)
     }
 
     fn delete_credentials(&self, url: &str) -> Task<Result<()>> {
-        let result = self.state.lock().credentials.delete(url, "default");
+        let result = self.state.lock().credentials.delete(url);
         Task::ready(result)
     }
 
@@ -1674,6 +1821,21 @@ mod tests {
         p.write_credentials("svc", "user", b"pass123").unwrap();
         let result = p.read_credentials("svc", "user").unwrap();
         assert_eq!(result.as_deref(), Some(b"pass123".as_slice()));
+    }
+
+    #[test]
+    fn credentials_are_found_by_service_with_their_username() {
+        let p = headless();
+        p.write_credentials("svc", "old", b"1").unwrap();
+        p.write_credentials("svc", "user", b"a\0b").unwrap();
+        let found = p.state.lock().credentials.find("svc").unwrap();
+        assert_eq!(found, Some(("user".to_string(), b"a\0b".to_vec())));
+        assert_eq!(p.read_credentials("svc", "old").unwrap(), None);
+
+        p.delete_credentials("svc", "old").unwrap();
+        assert!(p.read_credentials("svc", "user").unwrap().is_some());
+        p.delete_credentials("svc", "user").unwrap();
+        assert_eq!(p.read_credentials("svc", "user").unwrap(), None);
     }
 
     #[test]

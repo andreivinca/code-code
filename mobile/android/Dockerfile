@@ -4,8 +4,8 @@
 FROM eclipse-temurin:21-jdk-noble
 
 ARG CMDLINE_TOOLS=16111833
-ARG ANDROID_PLATFORM=36
-ARG BUILD_TOOLS=36.0.0
+ARG ANDROID_PLATFORM=37.0
+ARG BUILD_TOOLS=37.0.0
 ARG NDK=28.2.13676358
 ARG GRADLE=9.9.2
 # The Rust toolchain and cargo-ndk the app was last built and checked with.

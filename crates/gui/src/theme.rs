@@ -99,9 +99,9 @@ fn desktop_monospace_family() -> Option<String> {
     use fontconfig::{FC_FAMILY, Fontconfig, Pattern};
 
     let fontconfig = Fontconfig::new()?;
-    let mut pattern = Pattern::new(&fontconfig);
-    pattern.add_string(FC_FAMILY, c"monospace");
-    pattern.font_match().get_string(FC_FAMILY).map(str::to_owned)
+    let mut pattern = Pattern::new(&fontconfig).ok()?;
+    pattern.add_string(FC_FAMILY, c"monospace").ok()?;
+    pattern.font_match().ok()?.get_string(FC_FAMILY).map(str::to_owned).ok()
 }
 
 /// The color of the header or the status bar: `color`, 30% transparent over the panels' `panel` color.

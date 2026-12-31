@@ -12,11 +12,12 @@
 //!
 //! ## Integration with GPUI
 //!
-//! This crate depends on the official `gpui` crate for all
-//! core types: `Platform`, `PlatformWindow`, `PlatformDisplay`, `Pixels`,
-//! `DevicePixels`, `Size`, `Point`, `Bounds`, event types, text system traits,
-//! etc. It also depends on `gpui_renderer_wgpu` for the GPU renderer (`WgpuRenderer`)
-//! and text system (`CosmicTextSystem`) on both platforms.
+//! This crate depends on the official Zed `gpui` crate (0.3.0, from crates.io)
+//! for all core types: `Platform`, `PlatformWindow`, `PlatformDisplay`,
+//! `Pixels`, `DevicePixels`, `Size`, `Point`, `Bounds`, event types, text
+//! system traits, etc. It also depends on `gpui_renderer_wgpu` (imported as
+//! `gpui_wgpu`) for the GPU renderer (`WgpuRenderer`) and text system
+//! (`CosmicTextSystem`) on both platforms.
 //!
 //! ## iOS
 //!
@@ -73,6 +74,7 @@ pub use gpui;
 
 #[cfg(feature = "components")]
 pub mod components;
+pub mod fingers;
 #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 pub(crate) mod fling_guard;
 #[cfg(any(target_os = "android", test))]
@@ -285,6 +287,55 @@ pub fn show_keyboard_with_type(keyboard_type: KeyboardType) {
     {
         let _ = keyboard_type;
     }
+}
+
+/// Set what the focused text field asks of the soft keyboard: its layout,
+/// whether the entry is secure and the action of the return key.
+///
+/// On iOS this configures the text input view; call it before the field takes
+/// focus (GPUI then opens the keyboard itself), or while the keyboard is up to
+/// change it in place. On other platforms this is a no-op.
+pub fn set_keyboard_input(
+    keyboard_type: KeyboardType,
+    secure: bool,
+    action: gpui::TextInputAction,
+) {
+    #[cfg(target_os = "ios")]
+    {
+        if let Some(wrapper) = ios::ffi::IOS_WINDOW_LIST.get() {
+            unsafe {
+                let windows = &*wrapper.0.get();
+                if let Some(&window) = windows.last() {
+                    (*window).set_keyboard_input(keyboard_type, secure, action);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (keyboard_type, secure, action);
+    }
+}
+
+/// Show the soft keyboard with the traits last set by [`set_keyboard_input`],
+/// where [`show_keyboard`] resets them to the default.
+///
+/// On iOS this makes the text input view first responder. On other platforms
+/// this is [`show_keyboard`].
+pub fn show_keyboard_as_configured() {
+    #[cfg(target_os = "ios")]
+    {
+        if let Some(wrapper) = ios::ffi::IOS_WINDOW_LIST.get() {
+            unsafe {
+                let windows = &*wrapper.0.get();
+                if let Some(&window) = windows.last() {
+                    (*window).show_keyboard_as_configured();
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    show_keyboard();
 }
 
 /// Hide the software keyboard.

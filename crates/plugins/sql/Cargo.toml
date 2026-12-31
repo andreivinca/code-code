@@ -21,7 +21,7 @@ tokio-postgres = { version = "0.7", features = ["with-chrono-0_4", "with-uuid-1"
 tokio-postgres-rustls = "0.14"
 # Microsoft SQL Server: the maintained continuation of tiberius. Both drivers' TLS is rustls
 # with its default provider, aws-lc-rs (ring's lacks post-quantum key exchange).
-tiberius-ng = { version = "0.13", default-features = false, features = ["tds80", "chrono", "rustls"] }
+tiberius-ng = { version = "0.14", default-features = false, features = ["tds80", "chrono", "rustls"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
 

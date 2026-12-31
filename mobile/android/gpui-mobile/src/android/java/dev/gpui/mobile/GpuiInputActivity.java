@@ -1,10 +1,8 @@
 package dev.gpui.mobile;
 
 import android.app.NativeActivity;
-import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -18,7 +16,7 @@ import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowInsets;
+import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -84,9 +82,12 @@ public class GpuiInputActivity extends NativeActivity {
             throw new IllegalStateException(error);
         }
         super.onCreate(state);
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+            nativeInsetsChanged();
+            return view.onApplyWindowInsets(insets);
+        });
         AccessibilityManager manager = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
         if (manager != null) manager.addAccessibilityStateChangeListener(a11yListener);
-        listenToKeyboardHeight();
         listenToBack();
     }
 
@@ -109,35 +110,13 @@ public class GpuiInputActivity extends NativeActivity {
         runOnUiThread(() -> moveTaskToBack(true));
     }
 
-    /** Opens {@code url} in the app the user has for it, a browser for a web page. */
-    public void gpuiOpenUrl(String url) {
-        Uri uri = Uri.parse(url);
-        runOnUiThread(() -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, uri));
-            } catch (ActivityNotFoundException error) {
-                Log.w(TAG, "no app opens links of scheme " + uri.getScheme());
-            }
-        });
-    }
-
-    /**
-     * Tells Rust how much of the window the soft keyboard covers. Since Android 15 an app
-     * targeting it is drawn edge to edge, and adjustResize no longer shrinks its window
-     * for the keyboard: GPUI keeps the content clear of it by this inset instead. Before
-     * Android 11 the insets have no keyboard type, and the window still shrinks.
-     */
-    private void listenToKeyboardHeight() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            return;
-        }
-        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
-            nativeKeyboardHeight(insets.getInsets(WindowInsets.Type.ime()).bottom);
-            return view.onApplyWindowInsets(insets);
-        });
-    }
-
     @Override protected void onDestroy() {
+        if (a11yHost != null && a11yHostLayout != null) {
+            ViewTreeObserver observer = a11yHost.getViewTreeObserver();
+            if (observer.isAlive()) observer.removeOnGlobalLayoutListener(a11yHostLayout);
+            a11yHost = null;
+            a11yHostLayout = null;
+        }
         AccessibilityManager manager = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
         if (manager != null) manager.removeAccessibilityStateChangeListener(a11yListener);
         super.onDestroy();
@@ -151,10 +130,41 @@ public class GpuiInputActivity extends NativeActivity {
      */
     public View gpuiA11yHost() {
         View view = findViewById(android.R.id.content);
+        if (view == null) return null;
         while (view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) {
             view = ((ViewGroup) view).getChildAt(0);
         }
+        final View host = view;
+        runOnUiThread(() -> trackA11yHostOffset(host));
         return view;
+    }
+
+    private View a11yHost;
+    private ViewTreeObserver.OnGlobalLayoutListener a11yHostLayout;
+    private int a11yHostX = Integer.MIN_VALUE;
+    private int a11yHostY = Integer.MIN_VALUE;
+
+    /**
+     * Tells Rust where the accessibility host view sits in the window, now and after every
+     * layout pass that moves it (rotation, the status bar showing or hiding). GPUI's node
+     * bounds are relative to the window, but AccessKit places them relative to the host view,
+     * which is laid out below the status bar when the window is not edge to edge.
+     */
+    private void trackA11yHostOffset(View host) {
+        if (a11yHostLayout != null) return;
+        a11yHost = host;
+        a11yHostLayout = () -> reportA11yHostOffset(host);
+        host.getViewTreeObserver().addOnGlobalLayoutListener(a11yHostLayout);
+        reportA11yHostOffset(host);
+    }
+
+    private void reportA11yHostOffset(View host) {
+        int[] location = new int[2];
+        host.getLocationInWindow(location);
+        if (location[0] == a11yHostX && location[1] == a11yHostY) return;
+        a11yHostX = location[0];
+        a11yHostY = location[1];
+        nativeA11yHostOffset(a11yHostX, a11yHostY);
     }
 
     public void gpuiShowKeyboard(int keyboardType, int field, long session) {
@@ -171,8 +181,18 @@ public class GpuiInputActivity extends NativeActivity {
             applyField();
             input.requestFocus();
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            imm.restartInput(input);
-            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+            // A proxy added and focused in this same pass has not been laid out, and the IME
+            // does not treat it as the served view yet, so restarting input and showing the
+            // keyboard right away are ignored: the first text field never got a keyboard on
+            // some phones. Do both on the proxy's next turn of the UI loop, unless a hide (which
+            // clears focus) came in first. The user tapped a text field, so ask explicitly:
+            // some keyboards ignore SHOW_IMPLICIT.
+            final InputProxy proxy = input;
+            proxy.post(() -> {
+                if (!proxy.hasFocus()) return;
+                imm.restartInput(proxy);
+                imm.showSoftInput(proxy, 0);
+            });
         });
     }
 
@@ -540,9 +560,11 @@ public class GpuiInputActivity extends NativeActivity {
     private static native void nativeImeAction(long session);
     private static native void nativeTerminalInput(long session, String text);
 
+    private static native void nativeInsetsChanged();
+
     private static native void nativeA11yClients(boolean connected);
 
-    private static native void nativeKeyboardHeight(int height);
+    private static native void nativeA11yHostOffset(int x, int y);
 
     private static native void nativeBack();
 

@@ -19,6 +19,7 @@ pub mod framing;
 pub mod fuzzy;
 pub mod git;
 pub mod handle;
+mod hex;
 pub mod ide;
 pub mod install;
 pub mod kept_chats;

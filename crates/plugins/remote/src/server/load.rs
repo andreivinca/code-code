@@ -9,16 +9,18 @@ use code_code_core::runtime::{self, Task};
 use code_code_remote_protocol::{self as protocol, ServerMessage};
 use serde_json::Value;
 use smol::channel::Sender;
-use sysinfo::{Disks, MINIMUM_CPU_UPDATE_INTERVAL, System};
+use sysinfo::{Disks, Error, MINIMUM_CPU_UPDATE_INTERVAL, System};
 
 /// The time between two measures.
 const EVERY: Duration = Duration::from_secs(30);
 
 /// Say to `out` how busy this machine is, soon and then [`EVERY`] so often, until the task
-/// is dropped or nobody hears it.
+/// is dropped or nobody hears it. Of a system that can't be measured nothing is said.
 pub(super) fn watch(out: Sender<Value>) -> Task<()> {
     runtime::spawn(async move {
-        let mut meter = runtime::background(Meter::start).await;
+        let Ok(mut meter) = runtime::background(Meter::start).await else {
+            return;
+        };
         runtime::sleep(MINIMUM_CPU_UPDATE_INTERVAL).await;
         loop {
             let load;
@@ -46,10 +48,10 @@ struct Meter {
 }
 
 impl Meter {
-    fn start() -> Self {
-        let mut system = System::new();
+    fn start() -> Result<Self, Error> {
+        let mut system = System::new()?;
         system.refresh_cpu_usage();
-        Self { system, disks: Disks::new(), home: dirs::home_dir().and_then(|home| paths::canonical(&home)) }
+        Ok(Self { system, disks: Disks::new()?, home: dirs::home_dir().and_then(|home| paths::canonical(&home)) })
     }
 
     fn measure(&mut self) -> MachineLoad {
@@ -64,7 +66,7 @@ impl Meter {
 
     /// How full the disk of the home folder is: the one mounted nearest above it.
     fn home_disk(&mut self) -> Option<Usage> {
-        self.disks.refresh_list();
+        self.disks.refresh(true);
         let home = self.home.as_ref()?;
         let disk = self.disks.iter().filter(|disk| home.starts_with(disk.mount_point())).max_by_key(|disk| disk.mount_point().components().count())?;
         let total_bytes = disk.total_space();

@@ -13,10 +13,10 @@
 //! gpui_ios_request_frame(ptr)  // called every CADisplayLink tick; returns whether GPUI wants another
 //! ```
 
-use gpui::{App, AppContext, Application, RequestFrameOptions, WindowOptions};
+use gpui::{App, AppContext, Application, RequestFrameOptions, TaskExt as _, WindowOptions};
 use std::ffi::c_void;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// Global storage for the GPUI application state.
 /// This is set during initialization and used by FFI callbacks.
@@ -307,6 +307,13 @@ pub extern "C" fn gpui_ios_handle_touch(
 /// the return value. A null `window_ptr` returns `false`: there is no window
 /// to draw, so a pausing host stays paused until it registers a real one.
 ///
+/// The host owns the frame rate. To render at 120 Hz on ProMotion iPhones,
+/// set `preferredFrameRateRange` on the display link (for example
+/// `CAFrameRateRangeMake(60, max, max)` with `max` from
+/// `UIScreen.maximumFramesPerSecond`) and add
+/// `CADisableMinimumFrameDurationOnPhone = YES` to the app's Info.plist;
+/// without the key iPhones are capped at 60 Hz.
+///
 /// The window_ptr should be the value returned by gpui_ios_get_window().
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_request_frame(window_ptr: *mut c_void) -> bool {
@@ -506,6 +513,14 @@ unsafe impl Sync for AppCallbackCell {}
 
 static APP_CALLBACK: OnceLock<AppCallbackCell> = OnceLock::new();
 
+/// Applied to the `Application` before `run_embedded`, so a host can register
+/// things that must exist before the first frame — an asset source, most
+/// importantly.
+type Configure = Box<dyn FnOnce(Application) -> Application + Send>;
+
+/// Set by [`set_app_callback_with_assets`], consumed by [`run_app`].
+static CONFIGURE: Mutex<Option<Configure>> = Mutex::new(None);
+
 thread_local! {
     // UIKit owns the run loop. Keep GPUI alive after the launch callback returns
     // so native window pointers and their callbacks remain valid.
@@ -526,6 +541,26 @@ pub fn set_app_callback(cb: Box<dyn FnOnce(&mut App)>) {
     unsafe {
         *cell.0.get() = Some(cb);
     }
+}
+
+/// Like [`set_app_callback`], but also registers an [`gpui::AssetSource`] on
+/// the `Application` that [`run_app`] builds.
+///
+/// `Application::with_assets` consumes the builder before `run_embedded`, so a
+/// host that only gets `&mut App` in its callback has no way to install one —
+/// anything resolved through the asset source (icons, SVGs) would silently come
+/// back empty. This is the iOS counterpart of `android::host::start_with_assets`.
+///
+/// # Safety
+/// Must be called from the main thread only.
+pub fn set_app_callback_with_assets<A>(assets: A, cb: Box<dyn FnOnce(&mut App)>)
+where
+    A: gpui::AssetSource,
+{
+    *CONFIGURE.lock().expect("poisoned") = Some(Box::new(move |application: Application| {
+        application.with_assets(assets)
+    }));
+    set_app_callback(cb);
 }
 
 #[allow(clippy::type_complexity)]
@@ -551,6 +586,9 @@ pub extern "C" fn gpui_ios_run_demo() {
 /// GPUI run loop.  The actual UI is determined by a callback previously
 /// registered via [`set_app_callback`].  If no callback was registered a
 /// default empty window is opened so the app doesn't crash.
+///
+/// A window that the callback opens with `cx.open_window` exists when this
+/// returns, so [`gpui_ios_get_window`] can be called right after it.
 pub fn run_app() {
     log::info!("GPUI iOS: Starting application");
 
@@ -564,26 +602,30 @@ pub fn run_app() {
     }
 
     let platform = Rc::new(super::IosPlatform::new());
-    let application = Application::with_platform(platform).run_embedded(|cx: &mut App| {
+    let mut application = Application::with_platform(platform);
+    // Take it before calling it, so the lock is not held while the host's
+    // configuration runs.
+    let configure = CONFIGURE.lock().expect("poisoned").take();
+    if let Some(configure) = configure {
+        application = configure(application);
+    }
+    let application = application.run_embedded(|cx: &mut App| {
         if let Some(cb) = take_app_callback() {
             log::info!("GPUI iOS: Invoking user-provided app callback");
             cb(cx);
         } else {
             log::warn!("GPUI iOS: No app callback registered — opening default empty window");
-            let opened = cx.open_window(
+            cx.open_window(
                 WindowOptions {
                     window_bounds: None,
                     ..Default::default()
                 },
                 |_, cx| cx.new(|_| gpui::Empty),
-            );
-            cx.spawn(async move |cx| {
-                match opened.await {
-                    Ok(_) => cx.update(|cx| cx.activate(true)),
-                    Err(err) => log::error!("Failed to open default window: {err:#}"),
-                }
-            })
-            .detach();
+            )
+            // `open_window` returns a `Task`; dropping a pending one cancels
+            // the request, so detach it and log a failure.
+            .detach_and_log_err(cx);
+            cx.activate(true);
         }
     });
 
@@ -596,7 +638,10 @@ pub fn run_app() {
         let callback = unsafe { (*state.finish_launching.get()).take() };
         if let Some(callback) = callback {
             log::info!("GPUI iOS: Invoking Application::run callback");
-            callback();
+            // `cx.open_window` only queues the window as a main-thread task, so
+            // run that work before returning: hosts call `gpui_ios_get_window()`
+            // next.
+            super::dispatcher::run_with_main_thread_work(callback);
         }
     }
 }

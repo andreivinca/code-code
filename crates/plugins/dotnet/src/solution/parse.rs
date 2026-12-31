@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use quick_xml::XmlVersion;
 use quick_xml::events::BytesStart;
 use serde_json::Value;
 
@@ -23,8 +24,8 @@ pub(super) fn resolve(base: &Path, rel: &str) -> PathBuf {
 }
 
 /// The unescaped value of an element's attribute.
-pub(super) fn attribute(element: &BytesStart, name: &[u8]) -> Option<String> {
-    element.attributes().flatten().find(|a| a.key.as_ref() == name).and_then(|a| a.unescape_value().ok().map(|v| v.to_string()))
+pub(super) fn attribute(element: &BytesStart, name: &str) -> Option<String> {
+    element.attributes().flatten().find(|a| a.key.as_ref() == name).and_then(|a| a.normalized_value(XmlVersion::Implicit1_0).ok().map(|v| v.to_string()))
 }
 
 /// `line`, or nothing when the whole line is a `//` comment.

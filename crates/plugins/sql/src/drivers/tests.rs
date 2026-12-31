@@ -124,3 +124,17 @@ fn sql_server_round_trip() {
     }))
     .unwrap();
 }
+
+/// The driver stops a statement after 30 seconds unless told otherwise.
+#[test]
+#[ignore = "needs a SQL Server: CODE_CODE_TEST_SQLSERVER"]
+fn sql_server_lets_a_long_statement_finish() {
+    let (config, password) = server("CODE_CODE_TEST_SQLSERVER", Engine::SqlServer);
+    smol::block_on(runtime::run(async move {
+        let mut connection = connect(&config, &password, None).await?;
+        let report = connection.run("WAITFOR DELAY '00:00:32'; SELECT 1", 10).await;
+        assert_eq!(report.error, None);
+        Ok(())
+    }))
+    .unwrap();
+}

@@ -10,6 +10,7 @@ use anyhow::{Context as _, ensure};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+use crate::hex::hex;
 use crate::paths;
 use crate::state::path_key;
 
@@ -45,7 +46,7 @@ impl ProjectMemory {
     /// The memory of the project at `project`, kept in the folder `root`.
     pub fn under(root: &Path, project: &Path) -> Self {
         let digest = Sha256::digest(path_key(project).as_bytes());
-        let id: String = digest.iter().take(6).map(|byte| format!("{byte:02x}")).collect();
+        let id = hex(&digest[..6]);
         let name = project.file_stem().map_or_else(|| "project".into(), |name| name.to_string_lossy());
         Self { file: root.join(format!("{name}-{id}.md")), project: project.to_path_buf() }
     }

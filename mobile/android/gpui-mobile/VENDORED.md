@@ -2,20 +2,17 @@
 
 GPUI's Android (and iOS) platform, from
 [itsbalamurali/gpui-mobile](https://github.com/itsbalamurali/gpui-mobile) at
-`391d8b5bf9803020cf6eba09c5d0758d21fd17f5` (10 December 2026), used under its
+`247d46235e3f5b09db8ef69c216d5ce3b354ce4e` (30 December 2026), used under its
 Apache-2.0 option. code-code's phone app runs on it on Android
 ([docs/mobile.md](../../../docs/mobile.md)).
 
-Changes for GPUI Kit 1.0
+Changed to fit code-code's workspace and GPUI:
 
-- The platform and renderer use official `gpui` and `gpui_renderer_wgpu` 0.3.0
-  with `wgpu` 31.0.1. Upstream used the `gpui-pre` snapshots. Only the workspace
-  root sets build profiles.
+- Only the workspace root sets build profiles.
 - When the renderer has no surface, GPUI's `HeadlessAtlas` handles
   sprite allocation and invalidation.
-- The vendored iOS backend opens windows asynchronously and collects Core
-  Text glyphs in GPUI's `ShapedGlyphs`. The iPhone app uses the official
-  `gpui_platform_ios` backend.
+- The iPhone app uses the official `gpui_platform_ios` backend, not the iOS
+  one here.
 - GPUI 0.3.0 uses AccessKit 0.24. `accesskit_android` 0.7.5 matches its tree
   format and reexports JNI 0.21. The Android host uses JNI 0.22. The adapter
   receives the local view reference and environment in the same JNI frame.
@@ -25,6 +22,8 @@ Changed to fix what code-code's app ran into:
 - `src/pinch.rs` and `src/android/window.rs` offer a pinch to GPUI at the
   midpoint of two contacts. A listener claims it with `stop_propagation`
   on the start event. Only then is the pending single contact cancelled.
+  Upstream's own tracker, which sends the pinch beside the touches and lets no
+  view claim it, is left out.
 - `src/android/files.rs`, `src/android/images.rs` and `GpuiExport.java` save
   files the app made and export encoded pictures.
   The application registers a private activity for the document picker
@@ -37,17 +36,8 @@ Changed to fix what code-code's app ran into:
   keyboard (`show_soft_keyboard`, `hide_soft_keyboard`), as GPUI's iOS window
   does. A text field asks for it when tapped; without them, a keyboard the user
   hid never came back while a field kept focus, or when another field took it.
-- `src/android/java/dev/gpui/mobile/GpuiInputActivity.java`, `src/android/jni.rs`
-  and `src/android/window.rs`: the window tells GPUI how much the soft keyboard
-  covers, as `WindowInsets::ime` (`WindowInsets.Type.ime()`, which GPUI's docs
-  name for Android). Since Android 15 an app targeting it is drawn edge to edge
-  and `adjustResize` no longer shrinks its window, so the keyboard hid the
-  bottom of the screen, a chat's composer with it.
-- `src/android/window.rs`: the surface coming and going (`init_window`,
-  `term_window`) goes through `set_active`, so GPUI hears of it. They flipped
-  the window's active flag silently, and the `set_active(true)` that followed a
-  return found nothing changed: GPUI kept the window inactive, and a focused
-  text input showed no cursor.
+- `src/android/window.rs`: the surface going (`term_window`) goes through
+  `set_active`, as its return does upstream, so GPUI hears of both.
 - `GpuiInputActivity.java` and `src/android/jni.rs`: from Android 13 on Back
   comes as an `OnBackInvokedCallback` (opted into by the app's manifest, and
   always so for an app targeting Android 16), no longer as a key. The callback
@@ -88,9 +78,6 @@ Changed to fix what code-code's app ran into:
   keyboard sends it while a word is still composed, and the connection's
   deletions start before that word: Delete removed the space before the word,
   or nothing when the word began the text.
-- `GpuiInputActivity.java`, `src/android/jni.rs` and `src/android/platform.rs`:
-  `open_url` opens the link with an `ACTION_VIEW` Intent (`gpuiOpenUrl`),
-  logging only its scheme when it fails. It only logged the whole link before.
 
 Changed so that the app carries only what it uses:
 

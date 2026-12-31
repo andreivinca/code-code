@@ -38,10 +38,10 @@ pub(super) fn parse_slnx(path: &Path) -> Result<Solution> {
             Event::Empty(e) => (e.clone(), true),
             Event::End(e) => {
                 match e.name().as_ref() {
-                    b"Folder" => {
+                    "Folder" => {
                         folder_stack.pop();
                     }
-                    b"Configurations" => in_configurations = false,
+                    "Configurations" => in_configurations = false,
                     _ => {}
                 }
                 continue;
@@ -49,27 +49,27 @@ pub(super) fn parse_slnx(path: &Path) -> Result<Solution> {
             Event::Eof => break,
             _ => continue,
         };
-        let attr = |name: &[u8]| attribute(&e, name);
+        let attr = |name: &str| attribute(&e, name);
         match e.name().as_ref() {
-            b"Folder" => {
-                let name = attr(b"Name").unwrap_or_default();
+            "Folder" => {
+                let name = attr("Name").unwrap_or_default();
                 folder_entry(&mut folders, &name);
                 if !is_empty {
                     folder_stack.push(name);
                 }
             }
-            b"Project" => {
-                if let Some(rel) = attr(b"Path") {
+            "Project" => {
+                if let Some(rel) = attr("Path") {
                     let ix = solution.projects.len();
-                    solution.projects.push(read_project(&resolve(&solution.dir, &rel), attr(b"DisplayName")));
+                    solution.projects.push(read_project(&resolve(&solution.dir, &rel), attr("DisplayName")));
                     match folder_stack.last() {
                         Some(f) => folder_entry(&mut folders, f).push(SlnNode::Project(ix)),
                         None => solution.root.push(SlnNode::Project(ix)),
                     }
                 }
             }
-            b"File" => {
-                if let Some(rel) = attr(b"Path") {
+            "File" => {
+                if let Some(rel) = attr("Path") {
                     let file = SlnNode::File(resolve(&solution.dir, &rel));
                     match folder_stack.last() {
                         Some(f) => folder_entry(&mut folders, f).push(file),
@@ -77,9 +77,9 @@ pub(super) fn parse_slnx(path: &Path) -> Result<Solution> {
                     }
                 }
             }
-            b"Configurations" => in_configurations = !is_empty,
-            b"BuildType" if in_configurations => {
-                if let Some(name) = attr(b"Name") {
+            "Configurations" => in_configurations = !is_empty,
+            "BuildType" if in_configurations => {
+                if let Some(name) = attr("Name") {
                     solution.configurations.push(name);
                 }
             }

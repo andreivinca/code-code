@@ -18,8 +18,8 @@ anyhow.workspace = true
 tracing.workspace = true
 # SSH in the app itself: a phone has no ssh to run. ring rather than aws-lc: it
 # builds for Android and iOS with the platform's C compiler alone.
-russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "kex-ecdh", "key-ecdsa", "key-rsa"] }
-getrandom = "0.3"
+russh = { version = "0.67", default-features = false, features = ["ring", "flate2", "kex-ecdh", "key-ecdsa", "key-rsa"] }
+getrandom = "0.4"
 
 [dev-dependencies]
 tempfile.workspace = true

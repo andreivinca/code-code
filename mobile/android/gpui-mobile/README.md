@@ -6,7 +6,7 @@ Mobile platform layer for [GPUI](https://github.com/zed-industries/zed) — run 
 
 ## Overview
 
-Implements the `gpui::Platform` trait for mobile targets, following the same architecture as Zed's desktop platform crates.
+Implements the `gpui::Platform` trait for mobile targets, following the same architecture as Zed's desktop platform crates. It builds on the official [`gpui`](https://crates.io/crates/gpui) 0.3.0 and `gpui_renderer_wgpu` 0.3.0 crates from crates.io.
 
 | Platform | Renderer | Text |
 |----------|----------|------|
@@ -24,6 +24,13 @@ native `InputConnection`. Include `GpuiInputActivity.java` and retain the usual
 `GpuiPathPicker.java` and register its non-exported Activity as shown in the
 example manifest. The picker imports documents into app cache before returning
 filesystem paths; it does not require broad storage permissions.
+
+`open_url` and `open_with_system` need `GpuiOpener.java`, and credentials need
+`GpuiCredentials.java`. To open files, also register `GpuiOpener` as a provider
+with the authority `${applicationId}.gpui.opener`, as shown in the example
+manifest. Credentials are encrypted with a key in the Android Keystore, which a
+backup does not carry over: exclude `gpui-credentials.xml` from backups, or set
+`android:allowBackup="false"`.
 
 ## Accessibility (Android)
 
@@ -47,8 +54,8 @@ package. They ship with the crate:
 - Each package keeps its own helpers in `src/packages/<name>/java/`, for
   example `src/packages/clipboard/java/dev/gpui/mobile/GpuiClipboard.java`.
 - Classes used by the core or by more than one package (`GpuiActivity`,
-  `GpuiInputActivity`, `GpuiPathPicker`, `GpuiPickerActivity`,
-  `GpuiPlatformView`) are in `src/android/java/`.
+  `GpuiCredentials`, `GpuiInputActivity`, `GpuiOpener`, `GpuiPathPicker`,
+  `GpuiPickerActivity`, `GpuiPlatformView`) are in `src/android/java/`.
 
 An app adds the `java` folder of each package it enables to its Gradle source
 set.
@@ -80,7 +87,7 @@ android {
 
 ### Prerequisites
 
-- **Rust** 1.75+
+- **Rust** 1.100+ (the official `gpui-macros` 0.3.0 uses `str::trim_prefix`, stable since 1.100.0)
 - **iOS**: macOS + Xcode 15+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 - **Android**: Android SDK + NDK r25+, [cargo-ndk](https://github.com/nickelc/cargo-ndk) (`cargo install cargo-ndk`)
 

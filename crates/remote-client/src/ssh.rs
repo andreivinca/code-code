@@ -304,11 +304,9 @@ fn carry(handle: Arc<Handle<Handler>>, channel: Channel<Msg>) -> (DuplexStream, 
 /// either: Tailscale SSH knows the device by its network address, and answers
 /// once the user approved it at the link it gives in a banner, when it wants that.
 async fn sign_in(target: &Target, credentials: Credentials<'_>, pinned: Option<&str>, banners: mpsc::UnboundedSender<String>) -> Result<(Handle<Handler>, String)> {
-    let config = client::Config {
-        keepalive_interval: Some(KEEPALIVE),
-        keepalive_max: KEEPALIVE_MISSES,
-        ..client::Config::default()
-    };
+    let mut config = client::Config::default();
+    config.keepalive_interval = Some(KEEPALIVE);
+    config.keepalive_max = KEEPALIVE_MISSES;
     let handler = Handler { pinned: pinned.map(str::to_owned), shown: Arc::default(), banners };
     let shown = handler.shown.clone();
     let connecting = client::connect(Arc::new(config), (target.host.as_str(), target.port), handler);
