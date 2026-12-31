@@ -622,7 +622,7 @@ fn render_item_spaced(
                         .cursor_pointer()
                         .hover(|d| d.text_color(p.foreground))
                         .child(Icon::new(IconName::GitFork).small())
-                        .child("Context loaded from the original thread")
+                        .child(div().min_w_0().child("Context loaded from the original thread"))
                         .child(chevron(open))
                         .on_click(move |_, _, cx| {
                             thread.update(cx, |t, cx| t.toggle(key.clone(), false, cx));
@@ -667,8 +667,23 @@ fn render_item_spaced(
                 Some(m) if !m.trim().is_empty() => crate::workspace::pretty_model(m),
                 _ => crate::workspace::harness_name(h).to_owned(),
             };
-            let from_label = endpoint_label(from_harness, from_model);
-            let to_label = endpoint_label(to_harness, to_model);
+            let endpoint = |h: &loft_protocol::HarnessId, model: &Option<String>, destination: bool| {
+                h_flex()
+                    .min_w_0()
+                    .max_w_full()
+                    .gap_1()
+                    .when(destination, |d| {
+                        d.child(Icon::new(IconName::ArrowRight).xsmall().text_color(p.faint_foreground))
+                    })
+                    .children(crate::brand::agent_logo(h.as_str(), px(12.), p))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.foreground)
+                            .child(endpoint_label(h, model)),
+                    )
+            };
             let mut meta_parts = Vec::new();
             if *strategy == loft_protocol::HandoffStrategy::Delta {
                 meta_parts.push("delta".to_owned());
@@ -699,6 +714,7 @@ fn render_item_spaced(
                 .child(
                     h_flex()
                         .id(SharedString::from(format!("handoff-{}", item.id)))
+                        .test_support()
                         .w_full()
                         .gap_2()
                         .items_center()
@@ -712,12 +728,11 @@ fn render_item_spaced(
                         .child(div().flex_1().h(px(1.)).bg(p.border))
                         .child(
                             h_flex()
-                                .flex_none()
+                                .min_w_0()
                                 .gap_1p5()
-                                .items_center()
                                 .px_2()
                                 .py(px(2.))
-                                .rounded(px(999.))
+                                .rounded(px(12.))
                                 .border_1()
                                 .border_color(if failed {
                                     p.danger.opacity(0.4)
@@ -725,49 +740,25 @@ fn render_item_spaced(
                                     p.border
                                 })
                                 .bg(p.elevated)
-                                .child(Icon::new(IconName::GitCompare).xsmall())
-                                .child(if failed {
-                                    "Context handoff failed"
-                                } else {
-                                    "Context handoff"
-                                })
-                                .child(div().text_color(p.faint_foreground).child("·"))
                                 .child(
                                     h_flex()
-                                        .gap_1()
-                                        .items_center()
-                                        .children(crate::brand::agent_logo(
-                                            from_harness.as_str(),
-                                            px(12.),
-                                            p,
-                                        ))
+                                        .min_w_0()
+                                        .flex_wrap()
+                                        .gap_x_2()
+                                        .gap_y_1()
                                         .child(
-                                            div()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(p.foreground)
-                                                .child(from_label),
-                                        ),
-                                )
-                                .child(
-                                    Icon::new(IconName::ArrowRight)
-                                        .xsmall()
-                                        .text_color(p.faint_foreground),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .items_center()
-                                        .children(crate::brand::agent_logo(
-                                            to_harness.as_str(),
-                                            px(12.),
-                                            p,
-                                        ))
-                                        .child(
-                                            div()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(p.foreground)
-                                                .child(to_label),
-                                        ),
+                                            h_flex()
+                                                .max_w_full()
+                                                .gap_1p5()
+                                                .child(Icon::new(IconName::GitCompare).xsmall())
+                                                .child(if failed {
+                                                    "Context handoff failed"
+                                                } else {
+                                                    "Context handoff"
+                                                }),
+                                        )
+                                        .child(endpoint(from_harness, from_model, false))
+                                        .child(endpoint(to_harness, to_model, true)),
                                 )
                                 .child(chevron(open)),
                         )
@@ -1206,6 +1197,8 @@ fn render_signed_out(
             .when(actionable, |d| {
                 d.child(
                     h_flex()
+                        .max_w_full()
+                        .flex_wrap()
                         .pt_1()
                         .gap_2()
                         .items_center()
@@ -3352,6 +3345,7 @@ fn render_turn_changes(
     };
     let header = h_flex()
         .id(SharedString::from(format!("turn-changes-{}", turn.id)))
+        .flex_wrap()
         .px_3()
         .py_2()
         .gap_2()
@@ -3605,26 +3599,33 @@ fn render_turn_footer(
     let ended = h_flex()
         .id(SharedString::from(format!("turn-ended-{}", turn.id)))
         .test_support()
-        .gap_1p5()
+        .max_w_full()
+        .flex_wrap()
+        .gap_x_1p5()
         .items_center()
-        .child(Icon::new(icon).xsmall())
         .child(
             h_flex()
-                .gap_1()
-                .items_center()
-                .child(label)
-                // The model that ran the turn; in a thread several agents
-                // worked in, with that agent's logo (and its name when the
-                // model isn't known).
-                .when_some(who, |d, who| {
-                    d.child("·")
-                        .when(multi_harness, |d| {
-                            d.children(crate::brand::agent_logo(turn_harness.as_str(), px(12.), p))
-                        })
-                        .child(who)
-                })
-                .children(effort.into_iter().flat_map(|effort| ["·".to_owned(), effort])),
+                .max_w_full()
+                .gap_1p5()
+                .child(Icon::new(icon).xsmall())
+                .child(label),
         )
+        // The model that ran the turn; in a thread several agents
+        // worked in, with that agent's logo (and its name when the
+        // model isn't known).
+        .when_some(who, |d, who| {
+            d.child(
+                h_flex()
+                    .max_w_full()
+                    .gap_1()
+                    .child("·")
+                    .when(multi_harness, |d| {
+                        d.children(crate::brand::agent_logo(turn_harness.as_str(), px(12.), p))
+                    })
+                    .child(div().min_w_0().child(who)),
+            )
+        })
+        .when_some(effort, |d, effort| d.child(format!("· {effort}")))
         .child(
             h_flex()
                 .ml_1()
@@ -3653,7 +3654,7 @@ fn render_turn_footer(
                     .max_w_full()
                     .gap_1p5()
                     .child(div().flex_none().size_3())
-                    .child(div().min_w_0().truncate().child(parts.join(" · "))),
+                    .child(div().min_w_0().child(parts.join(" · "))),
             )
         })
         .into_any_element()

@@ -401,7 +401,7 @@ pub async fn read_bytes(session: Session, target: Option<Target>, path: &str) ->
             let project = session.call(calls::list_projects()).await?.into_iter()
                 .filter(|project| code_code_core::paths::spelled_within(path, &project.dir.to_string_lossy()))
                 .max_by_key(|project| project.dir.as_os_str().len())
-                .ok_or_else(|| anyhow::anyhow!("Open the project containing this image first"))?;
+                .ok_or_else(|| anyhow::anyhow!("Open the project containing this file first"))?;
             (project.path, None)
         }
     };

@@ -9,11 +9,16 @@ pub fn save(name: String, mime: &'static str, extension: &'static str, bytes: Ve
     export("save", name, mime, extension, bytes);
 }
 
+/// Keep the supplied file name and let Android resolve its MIME type.
+pub fn save_original(name: String, bytes: std::sync::Arc<[u8]>) {
+    export("save", name, "application/octet-stream", "", bytes);
+}
+
 /// Do `action` (`copy`, `save`, `share` or `open`) with a file of `bytes` called `name`,
 /// with `extension` in place of its own.
-pub(super) fn export(action: &'static str, name: String, mime: &'static str, extension: &'static str, bytes: Vec<u8>) {
+pub(super) fn export(action: &'static str, name: String, mime: &'static str, extension: &'static str, bytes: impl AsRef<[u8]> + Send + 'static) {
     std::thread::spawn(move || {
-        if let Err(error) = send(action, &name, mime, extension, &bytes) {
+        if let Err(error) = send(action, &name, mime, extension, bytes.as_ref()) {
             log::error!("Android export failed: {error}");
         }
     });

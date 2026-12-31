@@ -41,18 +41,24 @@ pub struct Loaded {
     pub version: DiskVersion,
 }
 
+/// A NUL near the beginning rules out opening the contents in the text editor.
+pub fn is_binary(bytes: &[u8]) -> bool {
+    let content = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    content.iter().take(8000).any(|b| *b == 0)
+}
+
 /// Read a file as `\n`-normalized text, with the format to write it back with and
 /// the version of the file that was read.
 pub fn read(path: &Path) -> io::Result<Loaded> {
     let bytes = std::fs::read(path)?;
+    if is_binary(&bytes) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "binary file"));
+    }
     let version = DiskVersion::of(&bytes);
     let (bytes, bom) = match bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         Some(rest) => (rest.to_vec(), true),
         None => (bytes, false),
     };
-    if bytes.iter().take(8000).any(|b| *b == 0) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "binary file"));
-    }
     let (text, latin1) = match String::from_utf8(bytes) {
         Ok(t) => (t, false),
         // Legacy encodings: show as Latin-1 rather than refusing to open.

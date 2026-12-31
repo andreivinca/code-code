@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
+import android.webkit.MimeTypeMap;
 import android.widget.Toast;
 import androidx.core.content.FileProvider;
 import java.io.File;
@@ -39,12 +40,19 @@ public final class GpuiExport extends Activity {
                     }
                 }
             }
-            File file = File.createTempFile("export-", "." + extension, directory);
+            File file = File.createTempFile("export-", extension.isEmpty() ? null : "." + extension, directory);
             try (FileOutputStream stream = new FileOutputStream(file)) {
                 stream.write(bytes);
             }
             String base = new File(name).getName().replaceAll("[\\p{Cntrl}/\\\\]", "_");
             int dot = base.lastIndexOf('.');
+            if (extension.isEmpty()) {
+                String type = dot > 0 ? MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+                    base.substring(dot + 1).toLowerCase(Locale.ROOT)) : null;
+                String original = base;
+                host.runOnUiThread(() -> present(host, file, action, original, type == null ? mime : type));
+                return;
+            }
             if (dot > 0) {
                 base = base.substring(0, dot);
             }

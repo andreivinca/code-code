@@ -130,7 +130,7 @@ impl ScriptedMachine {
                     let bytes = code_code_core::document::read_image(Path::new(path))?;
                     return Ok(json!({ "path": path, "image_base64": BASE64.encode(bytes) }));
                 }
-                let content = std::fs::read_to_string(path).with_context(|| format!("No file {path} here"))?;
+                let (content, _) = code_code_core::document::load(Path::new(path)).with_context(|| format!("Cannot read {path}"))?;
                 let lines: Vec<&str> = content.lines().collect();
                 let count = args["line_count"].as_u64().map_or(lines.len(), |count| count as usize);
                 let start = args["start_line"].as_u64().unwrap_or(1) as usize;

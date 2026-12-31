@@ -8,6 +8,7 @@ use std::sync::Arc;
 use code_code_core::git::DiffRange;
 use code_code_core::{document, paths};
 use code_code_document_ui::source_editor;
+use code_code_remote_client::Session;
 use code_code_touch_kit::{TOUCH_TARGET, file_image};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::diff::{Diff, DiffFile, DiffParseOptions, DiffState};
@@ -51,6 +52,7 @@ enum Shown {
     Loading,
     File(TextFile),
     Image(Arc<Image>),
+    Binary { bytes: Arc<[u8]>, error: Option<String> },
     Diff { info: tools::Diff, view: PatchView },
     Failed(String),
 }
@@ -58,7 +60,28 @@ enum Shown {
 enum Loaded {
     File(FileText),
     Image(Arc<Image>),
+    Binary(Arc<[u8]>),
     Diff(tools::Diff),
+}
+
+impl Loaded {
+    async fn file(session: Session, target: Option<Target>, path: String) -> anyhow::Result<Self> {
+        if document::is_image(Path::new(&path)) {
+            let bytes = tools::read_bytes(session, target, &path).await?;
+            return Ok(Self::Image(Arc::new(file_image(Path::new(&path), bytes)?)));
+        }
+        // Prefer the editor's unsaved buffer. The remote text API doesn't
+        // distinguish binary data from other errors, so verify the bytes.
+        let error = match tools::read_file(session.clone(), target.clone(), path.clone()).await {
+            Ok(file) => return Ok(Self::File(file)),
+            Err(error) => error,
+        };
+        match tools::read_bytes(session, target, &path).await {
+            Ok(bytes) if document::is_binary(&bytes) => Ok(Self::Binary(bytes.into())),
+            Ok(_) => Err(error),
+            Err(transfer) => Err(transfer.context(error)),
+        }
+    }
 }
 
 enum PatchView {
@@ -103,11 +126,7 @@ impl FileScreen {
         let reading = self.machine.read(cx).with_session(move |session| async move {
             match source {
                 Source::Diff { target, lines, range } => tools::git_diff(session, target, path, lines, range).await.map(Loaded::Diff),
-                Source::File(target) if document::is_image(Path::new(&path)) => {
-                    let bytes = tools::read_bytes(session, target, &path).await?;
-                    Ok(Loaded::Image(Arc::new(file_image(Path::new(&path), bytes)?)))
-                }
-                Source::File(target) => tools::read_file(session, target, path).await.map(Loaded::File),
+                Source::File(target) => Loaded::file(session, target, path).await,
             }
         });
         // Replacing the task cancels a previous request after rapid taps.
@@ -116,6 +135,7 @@ impl FileScreen {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.shown = match read {
                     Ok(Loaded::File(file)) => Shown::File(TextFile::new(&this.path, file, this.position, window, cx)),
+                    Ok(Loaded::Binary(bytes)) => Shown::Binary { bytes, error: None },
                     Ok(Loaded::Image(image)) => Shown::Image(image),
                     Ok(Loaded::Diff(mut info)) => {
                         let language = document::language_for(Path::new(&this.path));
@@ -137,6 +157,26 @@ impl FileScreen {
                 cx.notify();
             });
         }));
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Shown::Binary { bytes, error } = &mut self.shown else {
+            return;
+        };
+        *error = None;
+        let name = self.path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let saving = code_code_touch_kit::save_bytes(name.to_owned(), bytes.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(err) = saving.await {
+                let _ = this.update(cx, |this, cx| {
+                    if let Shown::Binary { error, .. } = &mut this.shown {
+                        *error = Some(format!("Could not save file: {err:#}"));
+                        cx.notify();
+                    }
+                });
+            }
+        }).detach();
         cx.notify();
     }
 
@@ -209,6 +249,17 @@ impl Render for FileScreen {
             Shown::Loading => screen.child(ui::note("Loading…", p.muted_foreground, &p)),
             Shown::File(file) => screen.child(file.render(&self.path, &self.zoom, &p, cx)),
             Shown::Image(pic) => screen.child(self.zoom.picture(img(pic.clone()), &p, cx, |screen| &mut screen.zoom)),
+            Shown::Binary { bytes, error } => {
+                let size = match bytes.len() {
+                    n @ 0..1024 => format!("{n} bytes"),
+                    n @ 1024..1048576 => format!("{:.1} KiB", n as f64 / 1024.),
+                    n => format!("{:.1} MiB", n as f64 / 1048576.),
+                };
+                let save = ui::main_button("save-file", "Save as…").on_click(cx.listener(|this, _, _, cx| this.save(cx)));
+                screen.child(ui::note(format!("Binary file · {size}"), p.muted_foreground, &p))
+                    .child(div().px(p.gutter).child(save))
+                    .children(error.as_ref().map(|message| ui::note(message.clone(), p.danger, &p)))
+            }
             Shown::Diff { info, view } => {
                 let warning = info.truncated.then(|| ui::note("Partial diff. Open on desktop to see all changes.", p.warning, &p));
                 let update = info.context_lines.is_none().then(|| ui::note("Update code-code on the machine to adjust diff context.", p.muted_foreground, &p));

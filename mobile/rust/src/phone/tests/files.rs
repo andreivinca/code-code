@@ -214,3 +214,37 @@ fn an_html_file_opens_in_the_browser_only_when_asked(cx: &mut TestAppContext) {
     assert!(cx.opened_url().unwrap().starts_with("http://127.0.0.1:"));
     assert_eq!(fixture.machine.calls("read_file"), 1);
 }
+
+#[gpui_kit::test]
+fn a_binary_link_saves_the_original_bytes_only_when_asked(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    let source = project.dir.join("RevoSignIn.apk");
+    let bytes = b"PK\x03\x04\x00\xff\r\n";
+    std::fs::write(&source, bytes).unwrap();
+    fixture.ask(Ask::File {
+        machine: fixture.profile.id.clone(),
+        target: Some(crate::tools::Target::project(project)),
+        path: source.to_string_lossy().into_owned(),
+    }, cx);
+    fixture.wait("save-file", false, cx);
+    assert!(!cx.did_prompt_for_new_path());
+    let reads = fixture.machine.calls("read_file");
+    fixture.tap("save-file", cx);
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_new_path());
+    let saved = fixture.home.path().join("copy.apk");
+    cx.simulate_new_path_selection(|_| Some(saved.clone()));
+    fixture.wait_until("the saved APK", || std::fs::read(&saved).is_ok_and(|copy| copy == bytes), cx);
+    assert_eq!(fixture.machine.calls("read_file"), reads);
+}
+
+#[gpui_kit::test]
+fn binary_detection_uses_the_contents_instead_of_the_suffix(cx: &mut TestAppContext) {
+    let fixture = explorer(&[("artifact", b"abc\0def"), ("example.apk", b"plain text")], cx);
+    fixture.tap("explorer-artifact", cx);
+    fixture.wait("save-file", false, cx);
+    fixture.tap("back", cx);
+    fixture.tap("explorer-example.apk", cx);
+    fixture.wait("file-lines", false, cx);
+}

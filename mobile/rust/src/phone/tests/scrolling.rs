@@ -209,3 +209,53 @@ fn the_machines_scroll_and_keep_their_place_through_a_project(cx: &mut TestAppCo
     fixture.finish_page_entrance(cx);
     assert_eq!(top(cx), scrolled, "Back lost the place in the list");
 }
+
+#[gpui_kit::test]
+fn the_agent_handoff_wraps_on_a_phone_and_fits_one_line_on_a_tablet(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    use loft_protocol::{HandoffStrategy, ItemBody};
+
+    let fixture = Fixture::for_navigation(cx);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: fixture.the_project_named(PROJECT) }, cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.tap("stop", cx);
+    fixture.wait("stop", true, cx);
+    fixture.finish_page_entrance(cx);
+    let thread = fixture.phone.read_with(cx, |phone, cx| {
+        let (_, project) = phone.shown_project().unwrap();
+        project.read(cx).chat_store().unwrap().read(cx).selected_thread().unwrap()
+    });
+    let id = thread.update(cx, |thread, cx| {
+        let model = thread.model.as_mut().unwrap();
+        let item = model.items.iter_mut().rev().find(|item| matches!(item.body, ItemBody::UserMessage { .. })).unwrap();
+        item.body = ItemBody::Handoff {
+            from_harness: HarnessId(HarnessId::CODEX.into()),
+            from_model: Some("GPT-6.3 Astra".into()),
+            to_harness: HarnessId::claude(),
+            to_model: Some("Claude Opus 5.6".into()),
+            strategy: HandoffStrategy::Full,
+            selected_items: 1,
+            omitted_items: 0,
+            delivery: None,
+            text: "Summary".into(),
+        };
+        let id = item.id.clone();
+        thread.toggle(id.clone(), true, cx);
+        thread.reveal(id.clone(), cx);
+        id
+    });
+    let row = SharedString::from(format!("handoff-{id}"));
+    fixture.wait(row.clone(), false, cx);
+    let bounds = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find(row.clone()).bounds()
+    }).unwrap();
+    let phone = bounds(cx);
+    cx.simulate_window_resize(fixture.window, size(px(800.), px(780.)));
+    cx.run_until_parked();
+    let tablet = bounds(cx);
+    assert!(phone.size.height > tablet.size.height, "{phone:?} vs {tablet:?}");
+    fixture.tap(row.clone(), cx);
+    assert!(thread.read_with(cx, |thread, _| thread.is_expanded(&id, false)));
+}

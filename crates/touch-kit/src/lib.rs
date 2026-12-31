@@ -9,7 +9,7 @@ mod image;
 mod rem_size;
 
 pub use controls::*;
-pub use file::{TextFile, save_text};
+pub use file::{TextFile, save_bytes, save_text};
 pub use image::{file_image, image_format};
 pub use rem_size::{WithRemSize, with_rem_size};
 
