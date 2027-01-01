@@ -188,8 +188,8 @@ export const tools: Groups = {
       "List the machines added, how busy each one and this one is, and the computers and phones connected to this one.",
     remove_machine: "Remove a machine. What runs there goes on.",
     remove_parent: "Have a machine or phone connected to this one drop it from its list.",
-    block_parent: "Disconnect a machine or phone and keep it out.",
-    unblock_parent: "Let a blocked machine or phone connect again.",
+    block_parent: "Block the connection of a machine or phone to this one.",
+    unblock_parent: "Let a machine or phone whose connection is blocked connect again.",
     list_remote_directory:
       "List the folders, and the files that open as projects, in a folder of a machine.",
     create_remote_folder: "Create a folder on a machine.",

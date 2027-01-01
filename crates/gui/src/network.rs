@@ -17,14 +17,14 @@ use gpui_kit::*;
 
 use crate::ui::{buttons, popup};
 
-/// How far below the button its popup opens.
-const POPUP_OFFSET: Pixels = px(6.);
+/// How far below the button its popup opens: clear of the title bar.
+const POPUP_OFFSET: Pixels = px(11.);
 
 /// The popup's size, in a window that has room for it.
-const SIZE: Size<Pixels> = size(px(1080.), px(610.));
+const SIZE: Size<Pixels> = size(px(1320.), px(610.));
 
 /// What the popup leaves of the window: at its sides, and for the title bar.
-const WINDOW_MARGIN: Size<Pixels> = size(px(24.), px(64.));
+const WINDOW_MARGIN: Size<Pixels> = size(px(24.), px(69.));
 
 /// The title bar's button: how many parents are connected, no number without any; clicked, it
 /// opens the graph.
@@ -46,12 +46,14 @@ pub fn button(ide: &Model<Ide>) -> impl IntoElement {
         .content(move |_, window, cx| {
             let popover = cx.entity_id();
             let graph = window.use_keyed_state(("network-graph", popover), cx, |_, _| NetworkGraph::new(MachineNetwork(ide), Pointer::Mouse));
+            let close = buttons::icon_button("network-close", IconName::X, "Close (Escape)", cx).on_click(cx.listener(|popover, _, window, cx| popover.dismiss(window, cx)));
             let room = window.viewport_size();
             popup::frame("network-popup-frame", cx)
                 .w(SIZE.width.min(room.width - WINDOW_MARGIN.width))
                 .h(SIZE.height.min(room.height - WINDOW_MARGIN.height))
                 .overflow_hidden()
                 .child(graph)
+                .child(div().absolute().top_2().right_2().occlude().child(close))
         })
 }
 

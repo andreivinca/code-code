@@ -450,7 +450,10 @@ Open a nested folder separately to use its own Makefile.
   (blue, with a ring), those it added and those they added, each with its projects. Drag a circle to move it; a
   machine takes its projects along, and everything stays where you put it. Click a parent to
   **Remove** it, which takes this machine out of its list until it is added there again, or to **Block**
-  it, which disconnects it and refuses it until you press Unblock at the bottom of the graph. Blocking does not take its ssh
+  its connection, which ends it and refuses it until you press Unblock. Only the connection to this machine is
+  blocked: the other machine stays in the graph with its other connections, and the blocked one is a red line with a
+  sign. The panel at the left lists the parents and the blocked connections with the same buttons; on the phone the
+  blocked ones are at the bottom of the graph. Blocking does not take its ssh
   access away, and those that reach this machine through it stay connected. A parent with an older code-code can only be blocked.
   The phone has the same button at the top of its first screen. Nothing connects to a phone, so there the
   parents are those of the machines added on it, and their menu says which machine each entry is for.

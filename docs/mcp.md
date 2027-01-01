@@ -452,8 +452,8 @@ To only end the window's connection to a machine, `disconnect_machine`.
 `remove_parent`, `block_parent` and `unblock_parent` (`parent`, required: its `computer` or
 `identity`) are what the network's graph does to the parents of this machine. A removed parent
 takes this machine out of its list, and may add it again; its code-code must be new enough to.
-A blocked one is disconnected, also where it comes through another machine, and refused until
-it is unblocked; its ssh access is not touched. Every tool that takes `machine` takes the path of one reached through another.
+`block_parent` blocks its connection to this machine, also where it comes through another one,
+until it is unblocked; its connections to other machines and its ssh access are not touched. Every tool that takes `machine` takes the path of one reached through another.
 
 The remote plugin (D-16, D-18) adds tools that reach another machine's code-code over ssh, to the
 code-code running there (when none runs, one is started without a window: that needs

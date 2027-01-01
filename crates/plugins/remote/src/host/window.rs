@@ -406,7 +406,7 @@ mod tests {
         let there = There::new("parent-blocked");
         runtime::block_on(async {
             let (ide, hosts) = parent_of(&there, &laptop()).await;
-            let kept_out = || matches!(ide.read().machine("workpc").unwrap().connection(), Connection::Offline(reason) if reason.contains("blocked this machine"));
+            let kept_out = || matches!(ide.read().machine("workpc").unwrap().connection(), Connection::Offline(reason) if reason.contains("blocked the connection from this machine"));
             let blocking = there.ide.update(|ide| ide.change_callers(CallerChange::Block("me@laptop".into())));
             blocking.await.unwrap();
             until("the parent is disconnected", || kept_out() && parents(&there.ide).is_empty()).await;

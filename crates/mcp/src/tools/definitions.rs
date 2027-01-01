@@ -812,7 +812,7 @@ impl Tool {
             Tool::BlockParent => json!({
                 "name": name,
                 "title": "Block a parent",
-                "description": "End the connections a machine or phone has to this one, also those through other machines, and refuse it from now on until unblock_parent. It keeps its code-code out of this one; it does not take its ssh access away. Only when the user asks for it. Returns what list_machines does.",
+                "description": "Block the connection of a machine or phone to this one: its connections here end, also those through other machines, and are refused from now on until unblock_parent. Its connections to other machines stay. It keeps its code-code out of this one; it does not take its ssh access away. Only when the user asks for it. Returns what list_machines does.",
                 "inputSchema": schema(json!({ "parent": { "type": "string", "minLength": 1, "description": "The computer or identity of the one to block, as list_machines gives them in clients; the identity when several have the same computer." } }), &["parent"]),
                 "annotations": { "destructiveHint": true },
             }),

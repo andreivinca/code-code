@@ -41,7 +41,7 @@ pub(super) struct Graph {
     /// The one the window is on first.
     pub machines: Vec<Machine>,
     pub links: Vec<Link>,
-    /// Those kept out, each with the index of the machine that does.
+    /// Those whose connection is blocked, each with the index of the machine that blocks it.
     pub blocked: Vec<(usize, Caller)>,
 }
 
@@ -56,6 +56,8 @@ pub(super) struct Machine {
     pub connected: bool,
     /// The machines it is a parent of, by index, among those whose parents the graph is about.
     pub parent_of: Vec<usize>,
+    /// The machines that block its connection to them, by index, among the same ones.
+    pub blocked_by: Vec<usize>,
     /// The index of the machine that added it; `None` for the one the window is on, and for a
     /// parent that is not listed.
     pub added_by: Option<usize>,
@@ -66,8 +68,17 @@ pub(super) struct Machine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Link {
     pub ends: (usize, usize),
-    /// Whether it is there now; one that is not says only that a machine added the other.
-    pub connected: bool,
+    pub state: LinkState,
+}
+
+/// How a connection is; of several between two machines, the last one here is what shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum LinkState {
+    /// Not there now: it says only that a machine added the other.
+    NotConnected,
+    /// The machine at one end refuses it.
+    Blocked,
+    Connected,
 }
 
 impl Machine {
@@ -82,16 +93,16 @@ impl Machine {
 
     fn of(listed: Listed, added_by: Option<usize>) -> Self {
         let Listed { name, label, connected, caller, projects, .. } = listed;
-        Self { key: name, label, caller, connected, parent_of: Vec::new(), added_by, projects }
+        Self { key: name, label, caller, connected, parent_of: Vec::new(), blocked_by: Vec::new(), added_by, projects }
     }
 
-    /// The parent `caller`, which no machine of the graph is.
+    /// The machine `caller`, which connects to one of the graph and is not listed.
     fn unlisted(caller: &Caller) -> Self {
         let label = match caller.computer.as_str() {
             "" => "unknown",
             computer => computer,
         };
-        Self { key: format!("parent {}", caller.key()), label: label.to_string(), caller: Some(caller.clone()), connected: true, parent_of: Vec::new(), added_by: None, projects: Vec::new() }
+        Self { key: format!("parent {}", caller.key()), label: label.to_string(), caller: Some(caller.clone()), connected: true, parent_of: Vec::new(), blocked_by: Vec::new(), added_by: None, projects: Vec::new() }
     }
 }
 
@@ -109,7 +120,10 @@ impl Graph {
             };
             let (name, connected, callers) = (machine.name.clone(), machine.connected, machine.callers.take());
             let index = graph.add_listed(machine, adder);
-            graph.link(adder, index, connected);
+            graph.link(adder, index, match connected {
+                true => LinkState::Connected,
+                false => LinkState::NotConnected,
+            });
             indexes.insert(name, index);
             connecting.extend(callers.map(|callers| (index, callers)));
         }
@@ -143,22 +157,31 @@ impl Graph {
         index
     }
 
-    /// Mark the parents among `callers`, those of the machine at `index`, adding the ones not
-    /// listed, and add those it keeps out.
+    /// Mark the parents among `callers`, those of the machine at `index`, and those whose
+    /// connection it blocks, adding the ones not listed.
     fn add_parents(&mut self, index: usize, callers: Callers) {
         for parent in callers.parents() {
-            let at = self.index_of(&parent.caller).unwrap_or_else(|| {
-                self.machines.push(Machine::unlisted(&parent.caller));
-                self.machines.len() - 1
-            });
-            self.link(at, index, true);
+            let at = self.index_or_added(&parent.caller);
+            self.link(at, index, LinkState::Connected);
             if at != 0 && !self.machines[at].parent_of.contains(&index) {
                 self.machines[at].connected = true;
                 self.machines[at].parent_of.push(index);
             }
         }
-        let blocked = callers.blocked.into_iter().map(|blocked| (index, blocked.caller));
-        self.blocked.extend(blocked);
+        for blocked in callers.blocked {
+            let at = self.index_or_added(&blocked.caller);
+            self.link(at, index, LinkState::Blocked);
+            self.machines[at].blocked_by.push(index);
+            self.blocked.push((index, blocked.caller));
+        }
+    }
+
+    /// The index of `caller`, added when no machine of the graph is it.
+    fn index_or_added(&mut self, caller: &Caller) -> usize {
+        self.index_of(caller).unwrap_or_else(|| {
+            self.machines.push(Machine::unlisted(caller));
+            self.machines.len() - 1
+        })
     }
 
     /// Link the machine at `index` to those of the graph that connect straight to it, among
@@ -166,7 +189,7 @@ impl Graph {
     fn link_callers(&mut self, index: usize, callers: &Callers) {
         for parent in callers.parents() {
             if let Some(caller) = self.index_of(&parent.caller) {
-                self.link(caller, index, true);
+                self.link(caller, index, LinkState::Connected);
             }
         }
     }
@@ -175,14 +198,15 @@ impl Graph {
         self.machines.iter().position(|machine| machine.caller.as_ref().is_some_and(|known| known.is(caller)))
     }
 
-    /// Link the machines at `from` and `to`, unless they are; `connected` once one link says so.
-    fn link(&mut self, from: usize, to: usize, connected: bool) {
+    /// Link the machines at `from` and `to`, unless they are; the link is as the best of their
+    /// connections.
+    fn link(&mut self, from: usize, to: usize, state: LinkState) {
         if from == to {
             return;
         }
         match self.links.iter_mut().find(|link| link.ends == (from, to) || link.ends == (to, from)) {
-            Some(link) => link.connected |= connected,
-            None => self.links.push(Link { ends: (from, to), connected }),
+            Some(link) => link.state = link.state.max(state),
+            None => self.links.push(Link { ends: (from, to), state }),
         }
     }
 }
@@ -196,7 +220,8 @@ fn is_certainly(one: &Caller, other: &Caller) -> bool {
 mod tests {
     use code_code_core::plugin::remote::{Blocked, Caller, Callers, Connected};
 
-    use super::{Graph, Link, Listed, Network, Project};
+    use super::LinkState::{Blocked as Refused, Connected as Linked, NotConnected};
+    use super::{Graph, Link, LinkState, Listed, Network, Project};
 
     fn caller(name: &str) -> Caller {
         Caller { identity: Some(format!("id of {name}")), ..Caller::named(name) }
@@ -229,16 +254,16 @@ mod tests {
     }
 
     /// The links of `graph` by the labels of their ends, this machine's being `here`.
-    fn links(graph: &Graph) -> Vec<(String, String, bool)> {
+    fn links(graph: &Graph) -> Vec<(String, String, LinkState)> {
         let label = |index: usize| match index {
             0 => "here".to_string(),
             index => graph.machines[index].label.clone(),
         };
-        graph.links.iter().map(|Link { ends: (from, to), connected }| (label(*from), label(*to), *connected)).collect()
+        graph.links.iter().map(|Link { ends: (from, to), state }| (label(*from), label(*to), *state)).collect()
     }
 
-    fn link(from: &str, to: &str, connected: bool) -> (String, String, bool) {
-        (from.to_string(), to.to_string(), connected)
+    fn link(from: &str, to: &str, state: LinkState) -> (String, String, LinkState) {
+        (from.to_string(), to.to_string(), state)
     }
 
     #[test]
@@ -250,11 +275,11 @@ mod tests {
         assert_eq!(
             links(&graph),
             [
-                link("here", "workpc", true),
-                link("workpc", "workpc/nas", false),
-                link("laptop", "here", true),
-                link("phone", "here", true),
-                link("laptop", "workpc", true),
+                link("here", "workpc", Linked),
+                link("workpc", "workpc/nas", NotConnected),
+                link("laptop", "here", Linked),
+                link("phone", "here", Linked),
+                link("laptop", "workpc", Linked),
             ]
         );
     }
@@ -271,7 +296,7 @@ mod tests {
         let graph = graph(here, listed);
         let keys: Vec<_> = graph.machines.iter().map(|machine| (machine.key.as_str(), machine.is_parent(), machine.projects.len())).collect();
         assert_eq!(keys, [("", false, 1), ("workpc", true, 1), ("buildbox", false, 1)]);
-        assert_eq!(links(&graph), [link("here", "workpc", true), link("here", "buildbox", true), link("workpc", "buildbox", true)]);
+        assert_eq!(links(&graph), [link("here", "workpc", Linked), link("here", "buildbox", Linked), link("workpc", "buildbox", Linked)]);
     }
 
     #[test]
@@ -282,10 +307,12 @@ mod tests {
     }
 
     #[test]
-    fn those_kept_out_are_no_machines_of_the_graph() {
+    fn one_whose_connection_is_blocked_is_no_parent_and_keeps_its_other_connections() {
         let here = Callers { blocked: vec![Blocked { caller: caller("laptop"), since_ms: 0 }], ..callers("box", &[]) };
-        let graph = graph(here, Vec::new());
-        assert_eq!((graph.machines.len(), graph.blocked), (1, vec![(0, caller("laptop"))]));
+        let graph = graph(here, vec![online("workpc", "workpc", &[("box", None), ("laptop", None)])]);
+        assert!(parents(&graph).is_empty());
+        assert_eq!(links(&graph), [link("here", "workpc", Linked), link("laptop", "here", Refused), link("laptop", "workpc", Linked)]);
+        assert_eq!(graph.blocked, [(0, caller("laptop"))]);
     }
 
     #[test]

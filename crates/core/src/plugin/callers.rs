@@ -121,7 +121,7 @@ impl Dismissal {
     pub fn reason(self, machine: &str) -> String {
         match self {
             Self::Removed => format!("{machine} removed this machine from those connected to it"),
-            Self::Blocked => format!("{machine} blocked this machine"),
+            Self::Blocked => format!("{machine} blocked the connection from this machine"),
         }
     }
 }

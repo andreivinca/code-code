@@ -54,7 +54,7 @@ fn a_machine_dragged_takes_its_projects_along_and_stays_where_it_was_put(cx: &mu
     fixture.wait(LAPTOP, true, cx);
     assert_eq!(bounds(&fixture, BUILDBOX, cx), added, "a machine moved when another left");
 
-    fixture.click("network", cx);
+    fixture.click("network-close", cx);
     fixture.wait(HERE, true, cx);
     fixture.click("network", cx);
     assert_eq!(bounds(&fixture, HERE, cx).center(), machine + by, "the graph forgot where its circles are");
@@ -74,4 +74,8 @@ fn a_click_on_a_parent_offers_to_block_it_and_the_graph_to_unblock_it(cx: &mut T
     fixture.click(("network-unblock", 0usize), cx);
     fixture.wait(("network-unblock", 0usize), true, cx);
     assert!(fixture.ide.read().callers().unwrap().blocked.is_empty());
+
+    fixture.click(("network-panel-block", 0usize), cx);
+    fixture.wait(("network-unblock", 0usize), false, cx);
+    assert_eq!(fixture.ide.read().callers().unwrap().blocked[0].caller.computer, "me@laptop");
 }

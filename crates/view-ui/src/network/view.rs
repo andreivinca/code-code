@@ -1,6 +1,8 @@
 //! The graph as it shows: circles the user moves with a mouse or a finger, a machine's projects
 //! with it, and what a click on a parent offers.
 
+mod panel;
+
 use code_code_core::plugin::remote::{Caller, CallerChange};
 use code_code_touch_kit::palette_box;
 use gpui_kit::assets::IconName;
@@ -10,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::NetworkSource;
-use super::graph::{Graph, Machine, Project};
+use super::graph::{Graph, LinkState, Machine, Project};
 use super::layout::Layout;
 use crate::{Pointer, colors};
 
@@ -20,6 +22,9 @@ const PROJECT_RADIUS: Pixels = px(8.);
 
 /// How far the ring around a parent is from its circle.
 const HALO: Pixels = px(6.);
+
+/// How large the sign on a blocked connection is.
+const SIGN_RADIUS: Pixels = px(11.);
 
 /// The gap between a circle and its label.
 const LABEL_GAP: Pixels = px(5.);
@@ -51,6 +56,8 @@ const LINK: u32 = 0x77777f;
 const PROJECT_LINK: u32 = 0x55555c;
 /// A project under the pointer.
 const PROJECT_HOVER: u32 = 0xf0cf98;
+/// How much of its color what belongs to a machine that is not connected keeps.
+const NOT_CONNECTED: f32 = 0.4;
 /// What keeps a parent out, and why something could not be done.
 const DANGER: u32 = 0xf0705f;
 
@@ -62,7 +69,7 @@ pub struct NetworkGraph<S> {
     /// The room it was last drawn in; `None` before the first time.
     room: Option<Size<Pixels>>,
     held: Option<Held>,
-    /// The key of the parent whose menu shows.
+    /// The key of the machine whose menu shows.
     menu: Option<String>,
     /// Why what the user last asked for could not be done.
     error: Option<String>,
@@ -106,7 +113,7 @@ impl Grip {
 struct Line {
     ends: (Point<Pixels>, Point<Pixels>),
     width: Pixels,
-    color: u32,
+    color: Hsla,
     dashed: bool,
 }
 
@@ -114,6 +121,8 @@ struct Line {
 #[derive(Default)]
 struct Drawing {
     lines: Vec<Line>,
+    /// The signs on the lines that are blocked.
+    signs: Vec<AnyElement>,
     projects: Vec<AnyElement>,
     machines: Vec<AnyElement>,
     /// The circles in the order they are drawn in.
@@ -213,15 +222,23 @@ impl<S: NetworkSource> NetworkGraph<S> {
         let area = layout.size;
         let machines: Vec<Grip> = graph.machines.iter().zip(&layout.machines).map(|(machine, default)| self.grip(&machine.key, None, *default, MACHINE_RADIUS, area, cx)).collect();
         let mut drawing = Drawing::default();
-        for link in &graph.links {
-            let (from, to) = link.ends;
-            drawing.lines.push(Line { ends: (machines[from].center, machines[to].center), width: px(1.6), color: LINK, dashed: !link.connected });
+        for (index, link) in graph.links.iter().enumerate() {
+            let ends = (machines[link.ends.0].center, machines[link.ends.1].center);
+            let color = match link.state {
+                LinkState::Connected => rgb(LINK).into(),
+                LinkState::NotConnected => self.shade(rgb(LINK), false, cx),
+                LinkState::Blocked => rgb(DANGER).into(),
+            };
+            drawing.lines.push(Line { ends, width: px(1.6), color, dashed: link.state != LinkState::Connected });
+            if link.state == LinkState::Blocked {
+                drawing.signs.push(self.render_blocked_sign(index, ends, cx));
+            }
         }
         for ((machine, grip), offsets) in graph.machines.iter().zip(&machines).zip(&layout.projects) {
             for (project, offset) in machine.projects.iter().zip(offsets) {
                 let beside = self.grip(&project.key, Some(grip.center), *offset, PROJECT_RADIUS, area, cx);
-                drawing.lines.push(Line { ends: (grip.center, beside.center), width: px(1.1), color: PROJECT_LINK, dashed: false });
-                drawing.projects.extend(self.render_project(project, &beside, area, cx));
+                drawing.lines.push(Line { ends: (grip.center, beside.center), width: px(1.1), color: self.shade(rgb(PROJECT_LINK), machine.connected, cx), dashed: false });
+                drawing.projects.extend(self.render_project(project, machine.connected, &beside, area, cx));
                 drawing.grips.push(beside);
             }
         }
@@ -243,11 +260,6 @@ impl<S: NetworkSource> NetworkGraph<S> {
             true => (rgb(PARENT_FILL).into(), rgb(PARENT_HOVER).into()),
             false => (cx.theme().background, cx.theme().list_active),
         };
-        let icon = match machine.added_by {
-            _ if machine.is_phone() => IconName::Smartphone,
-            None if !here => IconName::Monitor,
-            _ => IconName::Server,
-        };
         let halo = parent.then(|| circle(center, MACHINE_RADIUS + HALO).border(px(1.5)).border_color(Hsla::from(rgb(PARENT)).opacity(0.5)).into_any_element());
         let body = self
             .render_circle(format!("network-machine-{}", machine.key), grip)
@@ -255,11 +267,12 @@ impl<S: NetworkSource> NetworkGraph<S> {
             .items_center()
             .justify_center()
             .border(width)
-            .border_color(rgb(border))
+            .border_color(self.shade(rgb(border), machine.connected, cx))
+            .text_color(self.shade(cx.theme().foreground, machine.connected, cx))
             .when(!machine.connected, |circle| circle.border_dashed())
             .bg(fill)
             .hover(|circle| circle.bg(hover))
-            .child(Icon::new(icon).with_size(px(22.)))
+            .child(Icon::new(machine_icon(machine, here)).with_size(px(22.)))
             .role(Role::Button)
             .aria_label(machine.label.clone())
             .test_support()
@@ -270,15 +283,16 @@ impl<S: NetworkSource> NetworkGraph<S> {
         halo.into_iter().chain([body, label]).collect()
     }
 
-    fn render_project(&self, project: &Project, grip: &Grip, area: Size<Pixels>, cx: &App) -> [AnyElement; 2] {
+    /// The circle of `project` and its name; `connected` when its machine is.
+    fn render_project(&self, project: &Project, connected: bool, grip: &Grip, area: Size<Pixels>, cx: &App) -> [AnyElement; 2] {
         let body = self
             .render_circle(format!("network-project-{}", project.key), grip)
-            .bg(rgb(colors::FOLDER))
-            .hover(|circle| circle.bg(rgb(PROJECT_HOVER)))
+            .bg(self.shade(rgb(colors::FOLDER), connected, cx))
+            .hover(|circle| circle.bg(self.shade(rgb(PROJECT_HOVER), connected, cx)))
             .test_support()
             .into_any_element();
         let (center, way, gap) = (grip.center, grip.place(), PROJECT_RADIUS + LABEL_GAP);
-        let label = h_flex().absolute().h(PROJECT_LABEL.height).text_xs().text_color(rgb(colors::FILE));
+        let label = h_flex().absolute().h(PROJECT_LABEL.height).text_xs().text_color(self.shade(rgb(colors::FILE), connected, cx));
         let (top, width) = (center.y - PROJECT_LABEL.height / 2., PROJECT_LABEL.width);
         let label = if way.x.abs() < ASIDE {
             let below = match way.y >= px(0.) {
@@ -295,28 +309,57 @@ impl<S: NetworkSource> NetworkGraph<S> {
         [body, label.child(self.over_lines(project.name.clone(), cx)).into_any_element()]
     }
 
+    /// The sign in the middle of the `index`th link, from one of its `ends` to the other, that
+    /// says that this connection is what is blocked.
+    fn render_blocked_sign(&self, index: usize, ends: (Point<Pixels>, Point<Pixels>), cx: &App) -> AnyElement {
+        circle(point((ends.0.x + ends.1.x) / 2., (ends.0.y + ends.1.y) / 2.), SIGN_RADIUS)
+            .id(("network-blocked-link", index))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(self.ground(cx))
+            .text_color(rgb(DANGER))
+            .child(Icon::new(IconName::Ban).small())
+            .test_support()
+            .into_any_element()
+    }
+
     /// What is written above `machine`: its name, and what it is to the one the window is on.
     fn machine_label(&self, machine: &Machine, here: bool, cx: &App) -> Div {
         let (role, color) = match (here, machine.is_parent(), machine.connected) {
             (true, ..) if machine.is_phone() => (Some("this phone"), cx.theme().muted_foreground),
             (true, ..) => (Some("this machine"), cx.theme().muted_foreground),
             (_, true, _) => (Some("parent"), rgb(PARENT_TEXT).into()),
+            _ if !machine.blocked_by.is_empty() => (Some("connection blocked"), rgb(DANGER).into()),
             (.., false) => (Some("not connected"), cx.theme().muted_foreground),
             _ => (None, cx.theme().muted_foreground),
         };
         v_flex()
             .items_center()
-            .child(self.over_lines(machine.label.clone(), cx).text_color(cx.theme().accent_foreground).font_weight(FontWeight::SEMIBOLD))
-            .children(role.map(|role| self.over_lines(role.to_string(), cx).text_xs().text_color(color)))
+            .child(self.over_lines(machine.label.clone(), cx).text_color(self.shade(cx.theme().accent_foreground, machine.connected, cx)).font_weight(FontWeight::SEMIBOLD))
+            .children(role.map(|role| self.over_lines(role.to_string(), cx).text_xs().text_color(self.shade(color, machine.connected, cx))))
     }
 
     /// `text` of a label, which the lines under it do not cross.
     fn over_lines(&self, text: String, cx: &App) -> Div {
-        let under = match self.pointer {
+        div().max_w_full().px_1().rounded_sm().truncate().bg(self.ground(cx).opacity(0.8)).child(text)
+    }
+
+    /// What the graph is drawn on: the desktop's popup or the phone's screen.
+    fn ground(&self, cx: &App) -> Hsla {
+        match self.pointer {
             Pointer::Mouse => cx.theme().popover,
             Pointer::Finger => cx.theme().background,
-        };
-        div().max_w_full().px_1().rounded_sm().truncate().bg(under.opacity(0.8)).child(text)
+        }
+    }
+
+    /// The `color` of what belongs to a machine: nearer to the ground unless it is `connected`,
+    /// and still opaque, for the lines under it.
+    fn shade(&self, color: impl Into<Hsla>, connected: bool, cx: &App) -> Hsla {
+        match connected {
+            true => color.into(),
+            false => self.ground(cx).blend(color.into().opacity(NOT_CONNECTED)),
+        }
     }
 
     /// The circle `id`, which shows that it can be moved.
@@ -329,13 +372,17 @@ impl<S: NetworkSource> NetworkGraph<S> {
     }
 
     /// The menu that is open, in a graph as large as `area`: what there is to do about a
-    /// parent, for each machine it is one of.
+    /// parent, or about one whose connection is blocked, for each machine it connects to.
     fn render_menu(&self, graph: &Graph, drawing: &Drawing, area: Size<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let key = self.menu.as_ref()?;
-        let parent = graph.machines.iter().find(|machine| machine.key == *key && machine.is_parent())?;
+        let parent = graph.machines.iter().find(|machine| machine.key == *key)?;
         let caller = parent.caller.as_ref().filter(|caller| !caller.key().is_empty())?;
         let center = drawing.grips.iter().find(|grip| grip.key == *key)?.center;
-        let items: Vec<_> = parent.parent_of.iter().flat_map(|&index| self.menu_items(caller, &graph.machines[index], index, cx)).collect();
+        let mut items: Vec<_> = parent.parent_of.iter().flat_map(|&index| self.menu_items(caller, &graph.machines[index], index, cx)).collect();
+        items.extend(parent.blocked_by.iter().map(|&index| self.unblock_item(caller, &graph.machines[index], index, cx)));
+        if items.is_empty() {
+            return None;
+        }
         let (right, height) = (center.x + MACHINE_RADIUS + HALO * 2., MENU_ITEM_HEIGHT * items.len() as f32);
         let menu = palette_box(v_flex().id("network-menu").occlude(), cx)
             .absolute()
@@ -351,14 +398,11 @@ impl<S: NetworkSource> NetworkGraph<S> {
     fn menu_items(&self, caller: &Caller, machine: &Machine, index: usize, cx: &mut Context<Self>) -> [AnyElement; 2] {
         let (key, name) = (caller.key().to_string(), machine.key.clone());
         let (remove, block, from) = match index {
-            0 => ("Remove".to_string(), "Block".to_string(), "this machine".to_string()),
-            _ => (format!("Remove from {}", machine.label), format!("Block on {}", machine.label), machine.label.clone()),
+            0 => ("Remove".to_string(), "Block connection".to_string(), "this machine".to_string()),
+            _ => (format!("Remove from {}", machine.label), format!("Block connection to {}", machine.label), machine.label.clone()),
         };
         let removable = caller.identity.is_some();
-        let removes = match removable {
-            true => format!("It drops {from} from its list. It can add it again."),
-            false => "Its code-code is too old for this: update it there, or block it.".to_string(),
-        };
+        let (removes, blocks) = (removal(caller, &from), blocking(&from));
         let (removed, from) = (key.clone(), name.clone());
         [
             menu_item(("network-remove", index), IconName::Unplug, remove, removes, cx)
@@ -368,7 +412,7 @@ impl<S: NetworkSource> NetworkGraph<S> {
                 })
                 .test_support()
                 .into_any_element(),
-            menu_item(("network-block", index), IconName::Ban, block, "Disconnect it and refuse it until you unblock it.".to_string(), cx)
+            menu_item(("network-block", index), IconName::Ban, block, blocks, cx)
                 .text_color(rgb(DANGER))
                 .on_click(cx.listener(move |this, _, _, cx| this.change(&name, CallerChange::Block(key.clone()), cx)))
                 .test_support()
@@ -376,7 +420,20 @@ impl<S: NetworkSource> NetworkGraph<S> {
         ]
     }
 
-    /// Those kept out, each with what lets it in again; `None` without any.
+    /// What lets `caller` connect again to `machine`, which is at `index` and blocks it.
+    fn unblock_item(&self, caller: &Caller, machine: &Machine, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let (key, name) = (caller.key().to_string(), machine.key.clone());
+        let (unblock, to) = match index {
+            0 => ("Unblock connection".to_string(), "this machine"),
+            _ => (format!("Unblock connection to {}", machine.label), machine.label.as_str()),
+        };
+        menu_item(("network-menu-unblock", index), IconName::Link, unblock, format!("It can connect to {to} again."), cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.change(&name, CallerChange::Unblock(key.clone()), cx)))
+            .test_support()
+            .into_any_element()
+    }
+
+    /// The connections that are blocked, each with what allows it again, below the graph; `None` without any.
     fn render_blocked(&self, graph: &Graph, cx: &mut Context<Self>) -> Option<impl IntoElement + use<S>> {
         let rows: Vec<_> = graph
             .blocked
@@ -384,10 +441,7 @@ impl<S: NetworkSource> NetworkGraph<S> {
             .enumerate()
             .map(|(row, (index, caller))| {
                 let (machine, key) = (graph.machines[*index].key.clone(), caller.key().to_string());
-                let text = match index {
-                    0 => format!("Blocked: {}", caller.computer),
-                    _ => format!("Blocked on {}: {}", graph.machines[*index].label, caller.computer),
-                };
+                let text = format!("Blocked: {} to {}", caller.computer, graph.machines[*index].label);
                 let unblock = Button::new(("network-unblock", row)).secondary().small().label("Unblock");
                 h_flex()
                     .flex_none()
@@ -427,7 +481,7 @@ impl<S: NetworkSource> NetworkGraph<S> {
         let mut drawing = self.draw(graph, &layout, cx);
         let menu = self.render_menu(graph, &drawing, layout.size, cx);
         let surface = surface(cx.weak_entity(), std::mem::take(&mut drawing.lines), std::mem::take(&mut drawing.grips), layout.size);
-        let content = div().relative().w_full().h(layout.size.height).child(surface).children(drawing.projects).children(drawing.machines).children(menu);
+        let content = div().relative().w_full().h(layout.size.height).child(surface).children(drawing.signs).children(drawing.projects).children(drawing.machines).children(menu);
         div().id("network-scroll").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(content).into_any_element()
     }
 }
@@ -437,11 +491,11 @@ impl<S: NetworkSource> Render for NetworkGraph<S> {
         let graph = Graph::of(self.source.network(cx));
         let shown = self.room.map(|room| self.render_graph(&graph, room, cx));
         let error = self.error.clone().map(|error| div().flex_none().px_4().py_2().text_color(rgb(DANGER)).child(error));
-        v_flex()
-            .size_full()
-            .child(div().relative().flex_1().min_h_0().overflow_hidden().child(self.measure(cx)).children(shown))
-            .children(error)
-            .children(self.render_blocked(&graph, cx))
+        let drawn = v_flex().flex_1().min_w_0().h_full().child(div().relative().flex_1().min_h_0().overflow_hidden().child(self.measure(cx)).children(shown)).children(error);
+        match self.pointer {
+            Pointer::Mouse => h_flex().size_full().child(self.render_panel(&graph, cx)).child(drawn),
+            Pointer::Finger => h_flex().size_full().child(drawn.children(self.render_blocked(&graph, cx))),
+        }
     }
 }
 
@@ -455,7 +509,7 @@ impl Line {
         path.move_to(corner + self.ends.0);
         path.line_to(corner + self.ends.1);
         if let Ok(path) = path.build() {
-            window.paint_path(path, rgb(self.color));
+            window.paint_path(path, self.color);
         }
     }
 }
@@ -524,6 +578,28 @@ fn inside(center: Point<Pixels>, radius: Pixels, area: Size<Pixels>) -> Point<Pi
 /// A circle of `radius` around `center`.
 fn circle(center: Point<Pixels>, radius: Pixels) -> Div {
     div().absolute().left(center.x - radius).top(center.y - radius).size(radius * 2.).rounded_full()
+}
+
+/// The icon of `machine`, which the window is on when it is `here`.
+fn machine_icon(machine: &Machine, here: bool) -> IconName {
+    match machine.added_by {
+        _ if machine.is_phone() => IconName::Smartphone,
+        None if !here => IconName::Monitor,
+        _ => IconName::Server,
+    }
+}
+
+/// What comes of having the parent `caller` take the machine called `from` out of its list.
+fn removal(caller: &Caller, from: &str) -> String {
+    match caller.identity {
+        Some(_) => format!("It drops {from} from its list. It can add it again."),
+        None => "Its code-code is too old for this: update it there, or block it.".to_string(),
+    }
+}
+
+/// What comes of blocking the connection of a parent to the machine called `to`.
+fn blocking(to: &str) -> String {
+    format!("It can't connect to {to} until you unblock it. Its other connections stay.")
 }
 
 /// An item of a parent's menu: what it does, and under it what comes of it.

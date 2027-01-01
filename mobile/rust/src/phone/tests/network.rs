@@ -41,8 +41,8 @@ fn a_parent_of_a_machine_is_counted_and_blocked_from_the_phone(cx: &mut TestAppC
     fixture.tap(laptop(), cx);
     assert!(bounds(&fixture, "network-menu", cx).right() <= px(360.));
     fixture.tap(("network-block", 1usize), cx);
-    fixture.wait(laptop(), true, cx);
     fixture.wait("network-blocked", false, cx);
+    assert!(fixture.shows(&laptop().into(), cx), "its connection is blocked, not the laptop");
     fixture.tap(("network-unblock", 0usize), cx);
     fixture.wait("network-blocked", true, cx);
     assert!(fixture.back(cx));

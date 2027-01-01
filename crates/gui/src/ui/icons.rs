@@ -169,7 +169,7 @@ mod tests {
     fn every_icon_of_the_network_is_embedded() {
         use gpui_kit::AssetSource as _;
         let assets = super::AppAssets { project_icons: Vec::new() };
-        for icon in [IconName::Network, IconName::Server, IconName::Monitor, IconName::Smartphone, IconName::Unplug, IconName::Ban] {
+        for icon in [IconName::Network, IconName::Server, IconName::Monitor, IconName::Smartphone, IconName::Unplug, IconName::Ban, IconName::X] {
             assert!(assets.load(&icon.path()).unwrap().is_some(), "{} not embedded", icon.path());
         }
     }
