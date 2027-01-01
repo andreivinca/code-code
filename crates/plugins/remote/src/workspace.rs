@@ -28,8 +28,8 @@ pub(crate) struct CodeCodeWorkspace {
     replica: Model<Replica>,
     /// The machine's name here: as `ssh` names it, after the machines it is reached through.
     machine: String,
-    /// The project as that machine described it, saved with it.
-    project: RemoteProjectInfo,
+    /// What was opened there: a project file or a folder.
+    path: PathBuf,
     reach: Reach,
 }
 
@@ -56,7 +56,7 @@ impl CodeCodeWorkspace {
         let mut replica = Replica::new(machine, project.path.clone(), CopyOf::Project);
         replica.restore = tabs;
         let replica = Model::new(replica);
-        let workspace = Rc::new(Self { replica, machine: machine.to_string(), project: project.clone(), reach: reach.clone() });
+        let workspace = Rc::new(Self { replica, machine: machine.to_string(), path: project.path.clone(), reach: reach.clone() });
         RemoteProject { info: project, workspace }
     }
 
@@ -119,8 +119,8 @@ impl RemoteWorkspace for CodeCodeWorkspace {
         }
     }
 
-    fn saved(&self) -> Value {
-        let saved = Saved { tabs: self.replica.read().saved_tabs(), machine: self.machine.clone(), project: self.project.clone(), program: self.reach.hosts.program(&self.machine) };
+    fn saved(&self, project: RemoteProjectInfo) -> Value {
+        let saved = Saved { tabs: self.replica.read().saved_tabs(), machine: self.machine.clone(), project, program: self.reach.hosts.program(&self.machine) };
         serde_json::to_value(saved).unwrap_or_default()
     }
 
@@ -137,13 +137,13 @@ impl RemoteWorkspace for CodeCodeWorkspace {
 
     fn call_thread_tool(&self, target: ThreadTarget, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
         let host = self.reach.host(&self.machine);
-        let path = self.project.path.clone();
+        let path = self.path.clone();
         Box::pin(async move { host.call(calls::thread_tool(path, target.thread, target.revision, name, args)).await })
     }
 
     fn thread_workspace(&self, target: ThreadTarget) -> Rc<dyn RemoteWorkspace> {
-        let replica = Model::new(Replica::new(&self.machine, self.project.path.clone(), CopyOf::Thread(Some(target))));
-        Rc::new(Self { replica, machine: self.machine.clone(), project: self.project.clone(), reach: self.reach.clone() })
+        let replica = Model::new(Replica::new(&self.machine, self.path.clone(), CopyOf::Thread(Some(target))));
+        Rc::new(Self { replica, machine: self.machine.clone(), path: self.path.clone(), reach: self.reach.clone() })
     }
 
     fn retarget(&self, target: Option<ThreadTarget>) {
@@ -156,13 +156,13 @@ impl RemoteWorkspace for CodeCodeWorkspace {
 
     fn thread_choices(&self) -> LocalFuture<anyhow::Result<ThreadChoices>> {
         let host = self.reach.host(&self.machine);
-        let path = self.project.path.clone();
+        let path = self.path.clone();
         Box::pin(async move { host.call(calls::thread_choices(path)).await })
     }
 
     fn configure_thread(&self, choice: String, values: FormValues) -> LocalFuture<anyhow::Result<PreparedThread>> {
         let host = self.reach.host(&self.machine);
-        let path = self.project.path.clone();
+        let path = self.path.clone();
         Box::pin(async move { host.call(calls::configure_thread(path, choice, values)).await })
     }
 
@@ -174,13 +174,13 @@ impl RemoteWorkspace for CodeCodeWorkspace {
 
     fn edit_form(&self) -> LocalFuture<anyhow::Result<Form>> {
         let host = self.reach.host(&self.machine);
-        let path = self.project.path.clone();
+        let path = self.path.clone();
         Box::pin(async move { host.call(calls::edit_form(path)).await })
     }
 
     fn edit(&self, values: FormValues) -> LocalFuture<anyhow::Result<()>> {
         let host = self.reach.host(&self.machine);
-        let path = self.project.path.clone();
+        let path = self.path.clone();
         Box::pin(async move { host.call(calls::edit_project(path, values)).await })
     }
 }

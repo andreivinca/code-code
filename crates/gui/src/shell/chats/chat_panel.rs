@@ -31,8 +31,6 @@ const MAX_PANEL_WIDTH: Pixels = px(1200.);
 /// from the engine.
 pub struct ShownChat {
     pub project: ProjectRef,
-    /// The kind of project: its plugin's, or `folder`.
-    pub kind: String,
     /// The folder the agents work in, on the project's machine.
     pub dir: String,
     /// Where the project is in the engine's list.
@@ -117,8 +115,8 @@ impl ChatPanel {
         if before != self.shown && let Some(previous) = before.as_ref().and_then(|owner| self.chats.get(owner)) {
             previous.view.update(cx, |view, _| view.cancel_draft_move());
         }
-        if let Some(ShownChat { project, kind, dir, index, .. }) = chat {
-            self.open_chat(project.clone(), kind, dir, window, cx);
+        if let Some(ShownChat { project, dir, index, .. }) = chat {
+            self.open_chat(project.clone(), dir, window, cx);
             if before.as_ref() != Some(&project) && let Some(chat) = self.chats.get_mut(&project) {
                 if visible {
                     chat.store.update(cx, |store, _| store.panel_shown());
@@ -184,11 +182,11 @@ impl ChatPanel {
         self.new_when_shown = Some(NewThread { project, source });
     }
 
-    /// The chat of `project`, of `kind`, whose agents work in `dir`, connecting to its
+    /// The chat of `project`, whose agents work in `dir`, connecting to its
     /// machine's host the first time.
-    fn open_chat(&mut self, project: ProjectRef, kind: String, dir: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_chat(&mut self, project: ProjectRef, dir: String, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chats.contains_key(&project) {
-            let of = ChatOf::Project { project: project.clone(), kind };
+            let of = ChatOf::Project(project.clone());
             let chat = AgentChat::open(&self.opener, self.shell.clone(), self.ide.clone(), of, dir, window, cx);
             self.chats.insert(project, chat);
         }
@@ -226,9 +224,9 @@ impl ChatPanel {
     /// its workspace, even while the panel is hidden: the project shows that workspace
     /// again as the chat asks for it.
     pub(super) fn restore(&mut self, chat: ShownChat, thread: String, window: &mut Window, cx: &mut Context<Self>) {
-        let ShownChat { project, kind, dir, .. } = chat;
+        let ShownChat { project, dir, .. } = chat;
         self.last_project = Some(project.clone());
-        self.open_chat(project.clone(), kind, dir, window, cx);
+        self.open_chat(project.clone(), dir, window, cx);
         self.chats[&project].open_thread(thread, cx);
         cx.notify();
     }

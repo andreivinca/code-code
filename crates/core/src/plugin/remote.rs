@@ -394,8 +394,9 @@ pub trait RemoteWorkspace {
     /// Stop showing it here; it goes on where it runs.
     fn disconnect(&self);
 
-    /// What [`RemotePlugin::restore`] takes to bring it back.
-    fn saved(&self) -> Value;
+    /// What [`RemotePlugin::restore`] takes to bring back its project, which is as
+    /// `project` says now.
+    fn saved(&self, project: RemoteProjectInfo) -> Value;
 
     /// Run MCP tool `name` with `args` where it runs.
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>>;

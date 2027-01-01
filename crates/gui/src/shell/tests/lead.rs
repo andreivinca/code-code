@@ -143,6 +143,24 @@ fn the_lead_of_a_machine_out_of_reach_is_connected_again(cx: &mut TestAppContext
     assert!(fixture.shows("reconnect-lead", cx));
 }
 
+#[gpui_kit::test]
+fn the_row_of_a_machine_says_while_it_is_being_connected_to(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let machine = Stub::new("buildbox", Connection::Connecting);
+    fixture.ide.update(|ide| {
+        ide.add_machine("ssh", machine.clone());
+        ide.show_lead(None).unwrap();
+    });
+    let says = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, _| window.find("beside-buildbox").label().map(str::to_owned)).unwrap();
+    fixture.wait("beside-buildbox", false, cx);
+    assert_eq!(says(cx).as_deref(), Some("Connecting…"));
+    machine.connection.replace(Connection::Online);
+    fixture.ide.update(|ide| ide.show_lead(None)).unwrap();
+    cx.run_until_parked();
+    cx.update_window(fixture.window, |_, window, cx| window.render_frame(cx)).unwrap();
+    assert_ne!(says(cx).as_deref(), Some("Connecting…"));
+}
+
 /// Right click the row of the machine added as `name` and choose the item `ix` of its menu.
 fn choose_on_row(fixture: &Fixture, name: &str, ix: usize, cx: &mut TestAppContext) {
     let row = format!("machine-{name}");

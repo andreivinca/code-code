@@ -1,10 +1,8 @@
-//! What a client is told of this machine's folders and of the projects in its list.
+//! What a client is told of this machine's folders.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use code_code_core::ide::ProjectEntry;
-use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::{FOLDER_KIND, Plugins};
 use code_code_remote_protocol::{Entry, Listing};
 
@@ -30,15 +28,4 @@ pub(super) fn list_directory(plugins: &Plugins, path: Option<PathBuf>) -> anyhow
     entries.sort_by(|a, b| b.folder.cmp(&a.folder).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     let parent = path.parent().map(Path::to_path_buf);
     Ok(Listing { path, parent, entries })
-}
-
-/// What a client's project list shows of a project of this machine.
-pub(super) fn info_of(project: &ProjectEntry) -> RemoteProjectInfo {
-    RemoteProjectInfo {
-        name: project.name().to_string(),
-        path: project.path().to_path_buf(),
-        dir: project.dir().to_path_buf(),
-        kind: project.kind().to_string(),
-        detail: project.detail().to_string(),
-    }
 }

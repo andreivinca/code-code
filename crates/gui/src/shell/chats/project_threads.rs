@@ -136,7 +136,7 @@ impl ProjectThreads {
     /// marked as shown: each place marks the one it shows its own way.
     pub(in crate::shell) fn of_project(&self, project: &ProjectEntry, set: ThreadSet, cx: &App) -> Vec<ActiveDot> {
         let kept = KeptChat::of_project(self.ide.clone(), project);
-        let scope = ChatScope::Project { project_path: project.path().to_string_lossy().into_owned(), kind: project.kind().to_string() };
+        let scope = ChatScope::Project { project_path: project.path().to_string_lossy().into_owned() };
         self.of_chat(&kept, &scope, self.shown_thread(&project.reference(), cx), set, cx)
     }
 

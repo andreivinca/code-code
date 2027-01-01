@@ -83,7 +83,7 @@ alone, and each is refused while the other holds it (`checkout_gates.rs`, per ch
 under it is told with its next message (`seen_branch`). `CountThreadChanges` counts each Git
 checkout once and gives the count to each thread working there, never to a thread with no files
 or whose worktree is not made. `Thread::belongs_to_project` (`loft-protocol`) is the one rule of
-which threads a project's chat lists, by exact project and kind, older unbound threads by folder.
+which threads a project's chat lists, by the project's exact path, older unbound threads by folder.
 
 The store's `ChatScope` distinguishes a project, a machine's Lead and a machine-wide
 observer (`Standalone`). The application sets `CreationState` to indicate whether it is

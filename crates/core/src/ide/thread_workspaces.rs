@@ -35,7 +35,8 @@ pub struct ThreadBinding {
     pub thread: String,
     /// The project it was made for: the original's path, a project file or a folder.
     pub project: PathBuf,
-    /// The kind of that project: its plugin's, or `folder`.
+    /// The kind that project was then: its plugin's, or `folder`. It may be of another
+    /// since, once a plugin knows its folder.
     pub kind: String,
     /// The id of the plugin's choice the thread was made with.
     pub choice: String,
@@ -218,7 +219,7 @@ impl Ide {
         let ix = self.index_of(owner)?;
         let project = &mut self.projects[ix];
         anyhow::ensure!(
-            paths::same_path(&project.path, &binding.project) && project.kind == binding.kind,
+            paths::same_path(&project.path, &binding.project),
             "Thread {} was made for {}, not {}",
             binding.thread,
             binding.project.display(),
@@ -549,6 +550,8 @@ pub(super) mod tests {
         let two = own_workspace(&ide, &own("t2")).unwrap();
         assert_eq!(own_workspace(&ide, &own("t1")).map(|w| id_of(&w)).unwrap(), id_of(&one));
         assert_eq!(own_workspace(&ide, &shared).map(|w| id_of(&w)).unwrap(), id_of(&original));
+        let made_before_the_plugin = ThreadBinding { thread: "older".into(), kind: FOLDER_KIND.into(), ..shared };
+        assert_eq!(own_workspace(&ide, &made_before_the_plugin).map(|w| id_of(&w)).unwrap(), id_of(&original));
         let ids = [id_of(&original), id_of(&one), id_of(&two)];
         assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
         assert_eq!(ide.read().loaded_here().len(), 3);

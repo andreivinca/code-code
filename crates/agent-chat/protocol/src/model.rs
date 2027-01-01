@@ -470,21 +470,19 @@ impl Thread {
     /// A remembered ID in another folder still has to belong to this chat.
     pub fn belongs_to_chat(&self, folder: &ProjectId, owner: Option<&str>, elsewhere: &[String]) -> bool {
         let belongs = match owner {
-            Some(owner) => self.belongs_to_project(owner, None),
+            Some(owner) => self.belongs_to_project(owner),
             None => self.belongs_to_lead(),
         };
         belongs && (self.project_id == *folder || elsewhere.contains(&self.id.0))
     }
 
-    /// Whether it is listed among the threads of the IDE project `owner`, of `kind`
-    /// when that is known: bound to it, or bound to none (every project of its folder
-    /// shares those), and not the Lead's.
-    pub fn belongs_to_project(&self, owner: &str, kind: Option<&str>) -> bool {
+    /// Whether it is listed among the threads of the IDE project `owner`: bound to it,
+    /// whatever kind the project was then (a plugin may have come to know its folder
+    /// since), or bound to none (every project of its folder shares those), and not the
+    /// Lead's.
+    pub fn belongs_to_project(&self, owner: &str) -> bool {
         match &self.ide_binding {
-            Some(binding) => {
-                binding.project_path == owner
-                    && kind.is_none_or(|kind| binding.project_kind == kind)
-            }
+            Some(binding) => binding.project_path == owner,
             None => self.role != Some(ChatRole::Lead),
         }
     }

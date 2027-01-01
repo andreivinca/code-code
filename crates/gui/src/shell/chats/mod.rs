@@ -100,7 +100,7 @@ impl Shell {
         let ide = self.ide.read();
         let active = ide.active().map(|ix| {
             let project = &ide.projects()[ix];
-            ShownChat { project: project.reference(), kind: project.kind().to_string(), dir: project.dir().to_string_lossy().into_owned(), index: ix }
+            ShownChat { project: project.reference(), dir: project.dir().to_string_lossy().into_owned(), index: ix }
         });
         (active, ide.chat_shown().is_some(), ide.projects().iter().map(ProjectEntry::reference).collect())
     }

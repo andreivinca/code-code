@@ -1396,7 +1396,7 @@ impl Core {
                 owner,
                 query,
             } => Ok(Response::Json {
-                value: self.list_threads_json(query.as_deref(), Some(&project_id), |t| t.belongs_to_project(&owner, None))?,
+                value: self.list_threads_json(query.as_deref(), Some(&project_id), |t| t.belongs_to_project(&owner))?,
             }),
             Request::ThreadOutcome { thread_id, .. } => Ok(Response::Json {
                 value: self.thread_outcome(&thread_id)?,

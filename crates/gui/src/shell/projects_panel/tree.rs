@@ -168,10 +168,15 @@ impl<'a> Tree<'a> {
         v_flex().ml(rows::INSET + (rows::TILE_SIZE - BRANCH_LINE) / 2.).children(list).child(tree(machines, rise, surface, muted))
     }
 
-    /// The rows of `own`, the projects of `machine`, or a line saying that none is open.
+    /// The rows of `own`, the projects of `machine`, or a line saying that none is open, or
+    /// that they are not known while the machine is not reached.
     fn projects(&self, machine: Option<&str>, own: Vec<Row>, cx: &App) -> Vec<Branch> {
         if own.is_empty() && self.view.search.trim().is_empty() {
-            let empty = h_flex().h(EMPTY_HEIGHT).pl(rows::INSET).text_sm().text_color(cx.theme().muted_foreground).child("No projects open");
+            let why = match self.machines.iter().find(|entry| Some(entry.name.as_str()) == machine).map(|entry| &entry.connection) {
+                None | Some(Connection::Online) => "No projects open",
+                Some(away) => connection_state(away),
+            };
+            let empty = h_flex().h(EMPTY_HEIGHT).pl(rows::INSET).text_sm().text_color(cx.theme().muted_foreground).child(why);
             return vec![Branch { content: empty.into_any_element(), row_height: EMPTY_HEIGHT }];
         }
         let list = ProjectList(machine.map(str::to_string));
@@ -200,10 +205,10 @@ impl<'a> Tree<'a> {
 
     /// The row of `machine`, drawn as a band unlike a project's row: the computer it is,
     /// lined up with the projects' tiles, or how busy that is once it said (hovered, in
-    /// percents; clicked, measured again), a green dot while this engine reaches it, its
-    /// name, a warning when its code-code speaks another protocol, the address it is
-    /// reached at, unless that is its name, and through which machine, when it is not the
-    /// root (hovered, it says how this engine
+    /// percents; clicked, measured again), a green dot while this engine reaches it or a
+    /// yellow one while it connects, its name, a warning when its code-code speaks another
+    /// protocol, the address it is reached at, unless that is its name, and through which machine, when it is not the
+    /// root, or that it connects while it does (hovered, it says how this engine
     /// reaches it, or the warning in full); then a button that connects
     /// again once it is offline, and the buttons that show its Lead, unless the Lead panel
     /// shows it, and open a project on it. Clicked, it expands or collapses (`expanded`
@@ -218,10 +223,18 @@ impl<'a> Tree<'a> {
             Connection::Offline(_) => muted,
             _ => fg,
         };
-        let online = matches!(machine.connection, Connection::Online).then(|| div().size(px(6.)).flex_none().rounded_full().bg(rgb(theme::RUNNING)));
+        let light: Option<Hsla> = match machine.connection {
+            Connection::Online => Some(rgb(theme::RUNNING).into()),
+            Connection::Connecting => Some(theme.warning),
+            Connection::Idle | Connection::Offline(_) => None,
+        };
+        let light = light.map(|color| div().size(px(6.)).flex_none().rounded_full().bg(color));
         let via = reached_through(&machine.name).filter(|through| Some(*through) != self.lead).map(|through| format!("via {through}"));
         let address = Some(own_name(&machine.name)).filter(|address| *address != machine.label).map(str::to_string);
-        let reached = address.into_iter().chain(via).collect::<Vec<_>>().join(" ");
+        let beside_name: SharedString = match machine.connection {
+            Connection::Connecting => connection_state(&machine.connection).into(),
+            _ => address.into_iter().chain(via).collect::<Vec<_>>().join(" ").into(),
+        };
         let name = machine.name.clone();
         let load = machine.load.map(|load| load_button(&name, &load, machine.refreshing_load, self.shell, cx));
         let icon = load.is_none().then(|| div().w(rows::TILE_SIZE).flex_none().flex().justify_center().child(Icon::new(AssetIcon::Monitor).with_size(rows::TILE_ICON_SIZE).text_color(name_color)));
@@ -241,11 +254,23 @@ impl<'a> Tree<'a> {
                 h_flex()
                     .min_w_0()
                     .gap_1p5()
-                    .children(online)
+                    .children(light)
                     .child(div().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(machine.label.clone())),
             )
             .children(warning)
-            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(muted).child(reached))
+            .child(
+                div()
+                    .id(SharedString::from(format!("beside-{name}")))
+                    .role(Role::Label)
+                    .aria_label(beside_name.clone())
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(beside_name),
+            )
             .tooltip(move |window, cx| Tooltip::new(state.clone()).build(window, cx))
             .on_click(move |_, _, cx| {
                 let _ = panel.read_with(cx, |panel, _| panel.toggle_machine(&toggled));
@@ -324,11 +349,12 @@ fn project_list(machine: Option<&str>, holder: Div) -> Stateful<Div> {
     sliding::confine(holder.id(id), ProjectList(machine.map(str::to_string)), px(0.))
 }
 
-/// What a machine's row says of `connection` when hovered.
+/// What a machine's row says of `connection` when hovered, and the line under it in place
+/// of the projects not known.
 fn connection_state(connection: &Connection) -> &'static str {
     match connection {
         Connection::Idle => "Not connected",
-        Connection::Connecting => "Connecting",
+        Connection::Connecting => "Connecting…",
         Connection::Online => "Online",
         Connection::Offline(_) => "Offline",
     }

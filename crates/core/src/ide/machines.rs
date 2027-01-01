@@ -351,12 +351,12 @@ impl Ide {
     }
 
     /// The index of `project` of remote plugin `plugin` in the list, added at the end
-    /// when it is not there; it has the name its machine gives it now.
+    /// when it is not there; it is as its machine describes it now.
     fn list_remote(&mut self, plugin: &str, project: RemoteProject) -> usize {
         let machine = elsewhere(project.workspace.location());
         match self.projects.iter().position(|listed| listed.is(machine.as_deref(), &project.info.path)) {
             Some(ix) => {
-                self.projects[ix].name = project.info.name;
+                self.projects[ix].describe(project.info);
                 ix
             }
             None => {
@@ -423,14 +423,17 @@ mod tests {
     use crate::testing::RemoteStub;
 
     #[test]
-    fn a_project_renamed_on_its_machine_is_renamed_here() {
+    fn a_project_is_listed_and_saved_as_its_machine_describes_it_now() {
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let mut project = RemoteStub::project("box", "/srv/shop");
         ide.update(|ide| {
             ide.list_remote("remote", project.clone());
             project.info.name = "Shop prod".into();
-            ide.list_remote("remote", project);
-            assert_eq!(ide.projects().iter().map(ProjectEntry::name).collect::<Vec<_>>(), ["Shop prod"]);
+            project.info.kind = "rust".into();
+            ide.list_remote("remote", project.clone());
+            assert_eq!(ide.projects().iter().map(ProjectEntry::info).collect::<Vec<_>>(), [project.info.clone()]);
+            let saved = ide.projects()[0].saved();
+            assert_eq!((saved.kind.as_str(), saved.remote.unwrap().data), ("rust", serde_json::to_value(&project.info).unwrap()));
         });
     }
 

@@ -39,8 +39,8 @@ use crate::theme;
 pub(super) enum ChatOf {
     /// The Lead's of a machine: this one for `None`.
     Lead(Option<String>),
-    /// A project's, of `kind`.
-    Project { project: ProjectRef, kind: String },
+    /// A project's.
+    Project(ProjectRef),
 }
 
 impl ChatOf {
@@ -48,7 +48,7 @@ impl ChatOf {
     fn machine(&self) -> Option<String> {
         match self {
             ChatOf::Lead(machine) => machine.clone(),
-            ChatOf::Project { project, .. } => project.machine.clone(),
+            ChatOf::Project(project) => project.machine.clone(),
         }
     }
 
@@ -56,7 +56,7 @@ impl ChatOf {
     fn owner(&self) -> ChatOwner {
         match self {
             ChatOf::Lead(_) => ChatOwner::Lead,
-            ChatOf::Project { project, .. } => ChatOwner::Project(project.path.clone()),
+            ChatOf::Project(project) => ChatOwner::Project(project.path.clone()),
         }
     }
 
@@ -64,7 +64,7 @@ impl ChatOf {
     fn scope(&self) -> ChatScope {
         match self {
             ChatOf::Lead(_) => ChatScope::Lead,
-            ChatOf::Project { project, kind } => ChatScope::Project { project_path: project.path.to_string_lossy().into_owned(), kind: kind.clone() },
+            ChatOf::Project(project) => ChatScope::Project { project_path: project.path.to_string_lossy().into_owned() },
         }
     }
 }
@@ -92,7 +92,7 @@ impl AgentChat {
         let machine = of.machine();
         let project = match &of {
             ChatOf::Lead(_) => None,
-            ChatOf::Project { project, .. } => Some(project.clone()),
+            ChatOf::Project(project) => Some(project.clone()),
         };
         let place = opener.place(machine.clone());
         let kept = KeptChat::new(ide.clone(), machine.clone(), dir.clone(), of.owner());

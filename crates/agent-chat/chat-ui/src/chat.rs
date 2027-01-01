@@ -2659,7 +2659,8 @@ impl ChatView {
         )
     }
 
-    /// No thread yet: connecting, or why the host can't be reached.
+    /// No thread yet: connecting, or why the host can't be reached; or none to come, when
+    /// the one asked for is not in the list.
     fn render_waiting(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         // Only a visible desktop chat should create a thread. Recheck after
         // rendering in case another action selected or started one meanwhile.
@@ -2670,9 +2671,11 @@ impl ChatView {
                 }
             });
         }
-        let why = match &self.store.read(cx).conn {
+        let store = self.store.read(cx);
+        let is_missing = store.lacks_requested_thread();
+        let why = match &store.conn {
             ConnState::Disconnected(why) => Some(why.clone()),
-            _ => None,
+            _ => is_missing.then(|| "This thread is no longer listed for this project.".to_owned()),
         };
         v_flex()
             .flex_1()
@@ -2681,8 +2684,8 @@ impl ChatView {
             .gap_3()
             .px_6()
             .text_color(p.muted_foreground)
-            .child(Spinner::new().color(p.muted_foreground))
-            .children(why.map(|why| div().max_w(px(560.)).text_sm().text_center().child(why)))
+            .children((!is_missing).then(|| Spinner::new().color(p.muted_foreground)))
+            .children(why.map(|why| div().id("no-thread").test_support().max_w(px(560.)).text_sm().text_center().child(why)))
             .into_any_element()
     }
 }

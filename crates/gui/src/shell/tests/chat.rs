@@ -150,6 +150,9 @@ fn opening_another_projects_thread_never_subscribes_or_sends_to_it(cx: &mut Test
     cx.update(|cx| {
         assert!(store.read(cx).selected.is_none());
         assert!(!store.read(cx).threads.contains_key(&foreign));
+    });
+    fixture.wait("no-thread", false, cx);
+    cx.update(|cx| {
         store.update(cx, |store, cx| store.send_message(foreign.clone(), "Wrong project".into(), cx));
     });
     fixture.ide.update(|ide| ide.show_chat(ix, Some(own.0.clone()))).unwrap();

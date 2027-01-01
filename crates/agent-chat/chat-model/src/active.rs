@@ -403,7 +403,7 @@ mod tests {
         mine.role = Some(loft_protocol::ChatRole::Project);
         workspace.threads = vec![lead, mine, thread("unknown", ThreadStatus::Idle, 0)];
         let elsewhere = ["lead".into(), "mine".into()];
-        let scope = ChatScope::Project { project_path: "/src".into(), kind: "folder".into() };
+        let scope = ChatScope::Project { project_path: "/src".into() };
         for (chat, expected) in [(scope, "mine"), (ChatScope::Lead, "lead")] {
             let ids: Vec<_> = matching_threads(&workspace, &chat, |_| false, &elsewhere).map(|thread| thread.id.0.as_str()).collect();
             assert_eq!(ids, [expected]);

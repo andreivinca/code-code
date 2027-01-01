@@ -48,7 +48,7 @@ impl ChatKey {
 
     /// The chat of `project` of `machine`.
     pub fn project(machine: &str, project: &RemoteProjectInfo) -> Self {
-        let scope = ChatScope::Project { project_path: project.path.to_string_lossy().into_owned(), kind: project.kind.clone() };
+        let scope = ChatScope::Project { project_path: project.path.to_string_lossy().into_owned() };
         Self { machine: machine.to_owned(), dir: project.dir.to_string_lossy().into_owned(), scope, owner: ChatOwner::Project(project.path.clone()) }
     }
 

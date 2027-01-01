@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use code_code_core::Ide;
-use code_code_core::ide::CloseDecision;
+use code_code_core::ide::{CloseDecision, ProjectEntry};
 use code_code_core::machine_name::reached_through;
 use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo, ReviewedClose, UnsavedDocument};
 use code_code_core::plugin::view::FormValues;
@@ -12,14 +12,14 @@ use code_code_core::runtime::{LocalFuture, Model};
 use code_code_core::workspace::Reply;
 use code_code_remote_protocol::{Response, ServerMessage};
 
-use super::super::listing::{info_of, list_directory};
+use super::super::listing::list_directory;
 use super::Session;
 
 impl Session {
     /// The projects of this machine's list.
     pub(super) fn projects(&self) -> anyhow::Result<Vec<RemoteProjectInfo>> {
         let ide = self.ide()?;
-        let projects = ide.read().projects().iter().filter(|p| !p.is_remote()).map(info_of).collect();
+        let projects = ide.read().projects().iter().filter(|p| !p.is_remote()).map(ProjectEntry::info).collect();
         Ok(projects)
     }
 
@@ -94,13 +94,13 @@ impl Session {
     pub(super) fn open_project(&self, path: PathBuf) -> anyhow::Result<Response> {
         let ide = self.ide()?;
         let opened = ide.update(|ide| ide.add_project(path))?;
-        Ok(Response::Project(info_of(&ide.read().projects()[opened.index])))
+        Ok(Response::Project(ide.read().projects()[opened.index].info()))
     }
 
     pub(super) fn create_project(&self, kind: &str, values: &FormValues) -> anyhow::Result<Response> {
         let ide = self.ide()?;
         let opened = ide.update(|ide| ide.add_created_project(kind, values))?;
-        Ok(Response::Project(info_of(&ide.read().projects()[opened.index])))
+        Ok(Response::Project(ide.read().projects()[opened.index].info()))
     }
 
     /// The client's window shows the project at `path` now.

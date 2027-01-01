@@ -115,8 +115,8 @@ impl RemoteWorkspace for RemoteStub {
 
     fn disconnect(&self) {}
 
-    fn saved(&self) -> Value {
-        Value::Null
+    fn saved(&self, project: RemoteProjectInfo) -> Value {
+        serde_json::to_value(project).unwrap()
     }
 
     fn call_tool(&self, _: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {

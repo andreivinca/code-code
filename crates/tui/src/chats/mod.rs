@@ -554,7 +554,7 @@ impl Chats {
 
 /// Whose threads the chat of `project` lists and makes.
 fn scope_of(project: &ProjectEntry) -> ChatScope {
-    ChatScope::Project { project_path: project.path().to_string_lossy().into_owned(), kind: project.kind().to_string() }
+    ChatScope::Project { project_path: project.path().to_string_lossy().into_owned() }
 }
 
 /// Say that the Lead's `machine` is being reached, or is out of reach, with a way to

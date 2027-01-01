@@ -924,6 +924,14 @@ impl AppStore {
             && matches!(self.selection, Selection::Immediate | Selection::Original)
     }
 
+    /// Whether the thread asked for is none of those this chat lists, as its host said:
+    /// nothing is on its way then.
+    pub(crate) fn lacks_requested_thread(&self) -> bool {
+        self.conn == ConnState::Connected
+            && self.selected.is_none()
+            && self.requested_thread().is_some_and(|id| !self.selection_loading(id) && !self.listed_threads().any(|thread| thread.id == *id))
+    }
+
     /// Start a new thread with the folder and agent the window began with,
     /// and show it once the host has made it (nothing shows till then).
     pub fn new_thread(&mut self, cx: &mut Context<Self>) {

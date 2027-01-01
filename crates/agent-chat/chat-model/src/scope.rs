@@ -14,9 +14,9 @@ pub enum ChatScope {
     /// host recorded who made them; a new one is the Lead's.
     Lead,
     /// The chat of the IDE project opened as `project_path` (a project file or a
-    /// folder), of `kind`: its threads, and those of its folder bound to no project; a
-    /// new one is made as its [`CreationState`] says.
-    Project { project_path: String, kind: String },
+    /// folder): its threads, and those of its folder bound to no project; a new one is
+    /// made as its [`CreationState`] says.
+    Project { project_path: String },
 }
 
 impl ChatScope {
@@ -25,9 +25,7 @@ impl ChatScope {
         match self {
             ChatScope::Standalone => true,
             ChatScope::Lead => thread.belongs_to_lead(),
-            ChatScope::Project { project_path, kind } => {
-                thread.belongs_to_project(project_path, Some(kind))
-            }
+            ChatScope::Project { project_path } => thread.belongs_to_project(project_path),
         }
     }
 }
@@ -153,16 +151,15 @@ mod tests {
 
     /// Two solutions of one folder list their own threads and those bound to none; the
     /// Lead lists its own and those made before the host recorded who made them, never
-    /// a project's.
+    /// a project's. A thread made while its project was of another kind (a folder no
+    /// plugin knew yet) stays the project's.
     #[test]
     fn each_chat_of_a_folder_holds_its_own_threads() {
         let api = ChatScope::Project {
             project_path: "/src/Api.slnx".into(),
-            kind: "dotnet".into(),
         };
         let web = ChatScope::Project {
             project_path: "/src/Web.slnx".into(),
-            kind: "dotnet".into(),
         };
         let of_api = thread(Some(ChatRole::Project), Some(("/src/Api.slnx", "dotnet")));
         let of_api_as_folder = thread(Some(ChatRole::Project), Some(("/src/Api.slnx", "folder")));
@@ -171,7 +168,7 @@ mod tests {
         let lead = thread(Some(ChatRole::Lead), None);
 
         assert!(api.holds(&of_api) && !web.holds(&of_api) && !ChatScope::Lead.holds(&of_api));
-        assert!(!api.holds(&of_api_as_folder));
+        assert!(api.holds(&of_api_as_folder) && !web.holds(&of_api_as_folder));
         assert!(api.holds(&unbound) && web.holds(&unbound) && !ChatScope::Lead.holds(&unbound));
         assert!(api.holds(&legacy) && ChatScope::Lead.holds(&legacy));
         assert!(!api.holds(&lead) && ChatScope::Lead.holds(&lead));
