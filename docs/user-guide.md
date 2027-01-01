@@ -453,7 +453,10 @@ Open a nested folder separately to use its own Makefile.
   they know its projects, and **Open Folder...**; the entry picked browses that machine's folders, as VS Code's
   remote Open Folder does: the box holds the folder's path, typing after it narrows its
   entries, and an edited path (`/tmp`, `E:`) goes to that folder, or opens the file. The
-  plugin's project files (a solution) come first, or **Open this folder**; `..` is last.
+  plugin's project files (a solution) come first, or **Open this folder** and **New folder...**,
+  which asks for a name, creates the folder there and shows it, to open; `..` is last. On the
+  phone, **New folder…** is under **Open this folder**. For this computer, the system's own
+  dialog makes new folders.
   Its **Add SQL Server...** adds a server to that machine as if added there: **Test
   Connection** connects from that machine, and the server's settings and password are kept
   there. **Edit...** on such a server changes it there.
@@ -766,7 +769,7 @@ copied may not reach the clipboard from the older console window.
 - **Adding projects:** **+** at the top of the Projects panel, or on a machine's row, has the
   window's entries: Open .net Solution, Open Folder, [Add SQL Server](#sql-servers) and, for this
   computer, Add Remote code-code Machine. With no system dialog to pick a file in, type its path or
-  choose along it; Ctrl+O takes any project's. In a form, Tab or the arrows go from field to field,
+  choose along it; **New folder...** makes one in the folder shown. Ctrl+O takes any project's. In a form, Tab or the arrows go from field to field,
   Left and Right change a choice, Space ticks a box or opens a list, Enter submits and Esc cancels.
   A right click on a project or machine edits or removes it, and moves a project up or down.
 - **SQL servers:** the databases show in place of the Explorer. Right and Left open and close an

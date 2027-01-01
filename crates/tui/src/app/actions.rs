@@ -510,7 +510,7 @@ impl App {
         }
     }
 
-    pub(super) fn ask(&mut self, prompt: Prompt) {
+    pub(crate) fn ask(&mut self, prompt: Prompt) {
         self.prompts.push_back(prompt);
     }
 

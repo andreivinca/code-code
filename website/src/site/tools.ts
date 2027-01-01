@@ -184,6 +184,7 @@ export const tools: Groups = {
     remove_machine: "Remove a machine. What runs there goes on.",
     list_remote_directory:
       "List the folders, and the files that open as projects, in a folder of a machine.",
+    create_remote_folder: "Create a folder on a machine.",
     open_remote_project: "Open a project on a machine and show it here.",
   },
   "UI tools": {

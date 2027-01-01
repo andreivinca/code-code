@@ -9,7 +9,7 @@ use code_code_core::machine_name::reached_through;
 use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo, ReviewedClose, UnsavedDocument};
 use code_code_core::plugin::view::FormValues;
 use code_code_core::runtime::{LocalFuture, Model};
-use code_code_core::workspace::Reply;
+use code_code_core::workspace::{Reply, create_folder};
 use code_code_remote_protocol::{Response, ServerMessage};
 
 use super::super::listing::list_directory;
@@ -145,6 +145,12 @@ impl Session {
         let ide = self.ide()?;
         let listing = list_directory(ide.read().plugins(), path)?;
         Ok(Response::Directory(listing))
+    }
+
+    /// Create a folder named `name` in the folder `parent` here.
+    pub(super) fn create_folder(&self, parent: &Path, name: &str) -> anyhow::Result<Response> {
+        let folder = create_folder(parent, name)?;
+        self.list_directory(Some(folder))
     }
 
     /// Try `values` of the creation form of `kind` here.

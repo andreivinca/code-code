@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use agent_chat_ui::renaming::ThreadRename;
 use code_code_core::events::Question;
-use code_code_core::plugin::remote::{Flow, FlowStep};
+use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep};
 use code_code_core::runtime::LocalFuture;
 use gpui_kit::*;
 use smol::channel::Sender;
@@ -77,7 +77,7 @@ impl Shell {
     /// Ask `question`. A flow waiting for its next step goes on once it is answered;
     /// closing the question ends it.
     pub(super) fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
-        let asking = QuestionPalette::new(&question);
+        let asking = QuestionPalette::new(&question.prompt, question.secret);
         let on_answer = move |this: &mut Self, answer: &String, window: &mut Window, cx: &mut Context<Self>| {
             question.answer(Some(answer.clone()));
             match this.flows.waiting.is_some() {
@@ -135,7 +135,7 @@ impl Shell {
         }
     }
 
-    /// Show `step` of `running`: what to pick, or what it ends with.
+    /// Show `step` of `running`: what to pick or to type, or what it ends with.
     fn show_step(&mut self, running: RunningFlow, step: FlowStep, window: &mut Window, cx: &mut Context<Self>) {
         match step {
             FlowStep::Pick(pick) => {
@@ -145,6 +145,14 @@ impl Shell {
                     this.await_step(running.clone(), next, working.clone(), window, cx);
                 };
                 self.show_flow_palette(FlowPalette::pick(pick), on_choice, window, cx);
+            }
+            FlowStep::Ask(question) => {
+                let asking = QuestionPalette::new(&question.prompt, false);
+                let on_answer = move |this: &mut Self, typed: &String, window: &mut Window, cx: &mut Context<Self>| {
+                    let next = running.flow.answer(FlowAnswer::Typed(typed.clone()));
+                    this.await_step(running.clone(), next, question.working.clone(), window, cx);
+                };
+                self.show_flow_palette(asking, on_answer, window, cx);
             }
             FlowStep::Done(found) => {
                 self.close_flow(window, cx);

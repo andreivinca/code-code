@@ -57,6 +57,32 @@ fn opening_a_folder_adds_a_project_and_shows_its_pages(cx: &mut TestAppContext) 
     fixture.wait(fixture.of_machine("{id}-project-1"), false, cx);
 }
 
+/// A new folder shows once made, to open; one that can't be made says why over its folder.
+#[gpui_kit::test]
+fn a_new_folder_is_made_in_the_one_shown_and_opens(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    browse_web(&fixture, cx);
+    let name_it = |name: &str, cx: &mut TestAppContext| {
+        fixture.tap("new-folder", cx);
+        fixture.wait("new-folder-name", false, cx);
+        fixture.type_text(name, cx);
+        cx.update_window(fixture.window, |_, window, cx| window.press("enter", cx)).unwrap();
+        fixture.wait("new-folder-name", true, cx);
+    };
+    name_it("a/b", cx);
+    fixture.wait("open-error", false, cx);
+    fixture.wait("new-folder", false, cx);
+    name_it("fresh", cx);
+    fixture.wait_until("the folder is made", || fixture.machine.home().join("web/fresh").is_dir(), cx);
+    fixture.wait("open-error", true, cx);
+    fixture.tap("open-folder", cx);
+    fixture.wait("chat-back", false, cx);
+    let Some(Place::Project { project, .. }) = fixture.last(cx) else {
+        panic!("the phone doesn't keep that the user is in the project");
+    };
+    assert_eq!(project.name, "fresh");
+}
+
 #[gpui_kit::test]
 fn a_sql_server_is_added_from_the_machines_form_and_shows_its_pages(cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);

@@ -336,6 +336,7 @@ impl Session {
                 Ok(Response::Projects(session.watched_projects.watch(projects)))
             }),
             Request::ListDirectory { path } => Self::answer(this, id, |session| session.list_directory(path)),
+            Request::CreateFolder { parent, name } => Self::answer(this, id, |session| session.create_folder(&parent, &name)),
             Request::OpenProject { path } => Self::answer(this, id, |session| session.open_project(path)),
             Request::CloseProject { path, discard } => Self::answer(this, id, |session| session.close_project(&path, discard)),
             Request::ReviewClose { path } => Self::answer(this, id, |session| session.review_close(&path)),

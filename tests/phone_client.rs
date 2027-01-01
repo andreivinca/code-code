@@ -177,6 +177,14 @@ async fn the_phone_watches_the_projects_of_a_computer_without_attaching() {
     let names: Vec<&str> = listing.entries.iter().map(|entry| entry.name.as_str()).collect();
     assert_eq!(names, ["api", "web"]);
 
+    let work = computer.home().join("work");
+    let created = session.call(calls::create_folder(work.clone(), "new".into())).await.unwrap();
+    assert_eq!((&created.path, created.entries.len()), (&work.join("new"), 0));
+    assert!(created.path.is_dir());
+    for refused in ["new", "../other", ""] {
+        session.call(calls::create_folder(work.clone(), refused.into())).await.unwrap_err();
+    }
+
     let web = computer.home().join("work/web");
     let opened = session.call(calls::open_project(web.clone())).await.unwrap();
     assert_eq!(opened.dir, web);

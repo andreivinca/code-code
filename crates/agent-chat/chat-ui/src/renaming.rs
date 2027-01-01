@@ -3,22 +3,18 @@
 
 use agent_chat_model::renaming::new_title;
 use agent_chat_model::threads::row_title;
-use code_code_touch_kit::{ContextSheetExt, SheetHeader, open_menu, palette_box, palette_prompt};
+use code_code_touch_kit::{ContextSheetExt, PalettePrompt, SheetHeader, open_menu};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::notification::{Notification, NotificationType};
-use gpui_kit::component::{Icon, Size, WindowExt as _};
-use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, Task, TestSupportExt as _, TextInputAction, Window, px};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::{AnyElement, App, Context, Entity, IntoElement, SharedString, Task, Window};
 use loft_protocol::{Request, ThreadId};
 
 use crate::store::AppStore;
 
 /// What the box a thread's new title is typed in says while it is empty.
 pub const NEW_NAME: &str = "New name of the thread";
-
-/// How far under the top of a phone's screen that box is.
-const FROM_TOP: Pixels = px(44.);
 
 /// The row of a thread in a list, which a right click, or a long press on a phone, opens a
 /// menu on.
@@ -63,27 +59,8 @@ impl ThreadRename {
         let Some(current) = self.current(cx) else {
             return;
         };
-        let input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder(NEW_NAME).default_value(current.clone()).input_action(TextInputAction::Done);
-            input.set_selected_range(0..current.len(), cx);
-            input
-        });
-        let field = input.clone();
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let prompt = palette_prompt(&input, Icon::new(IconName::Pencil), Size::Large, cx);
-            let (rename, input, current) = (self.clone(), input.clone(), current.clone());
-            palette_box(dialog, cx)
-                .min_h_0()
-                .margin_top(window.insets().effective().top + FROM_TOP)
-                .close_button(false)
-                .child(prompt.id("thread-title").test_support())
-                .on_ok(move |_, window, cx| {
-                    let typed = input.read(cx).value();
-                    rename.answer(&current, &typed, window, cx);
-                    true
-                })
-        });
-        field.update(cx, |field, cx| field.focus(window, cx));
+        let prompt = PalettePrompt { id: "thread-title", icon: IconName::Pencil, placeholder: NEW_NAME.into(), value: current.clone() };
+        prompt.ask(move |typed, window, cx| self.answer(&current, typed, window, cx), window, cx);
     }
 
     /// The user, asked for a new title while it was called `current`, typed `typed`. Nothing,

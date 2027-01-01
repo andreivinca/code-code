@@ -2,14 +2,14 @@
 //! machine (one connected before, one of `~/.ssh/config`, or one typed); when no
 //! code-code runs there and none is on the machine's `PATH`, it asks where it is
 //! there. Edit takes the same steps for a machine added, from the address it has.
-//! Open Project on a machine browses its folders for one to open there.
+//! Open Project on a machine browses its folders for one to open there, or makes a new one.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use code_code_core::machine_name::{HERE, added_by, joined, own_name};
-use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Found, Opening, Pick, PickItem};
+use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Found, Opening, Pick, PickItem, TextQuestion};
 use code_code_core::runtime::LocalFuture;
 use code_code_remote_protocol::{Entry, Listing, calls};
 
@@ -182,29 +182,35 @@ pub(crate) struct OpenProject {
     reach: Reach,
     /// The folder shown, once listed.
     listing: Rc<RefCell<Option<Listing>>>,
+    /// Whether the name of a new folder in it is asked, rather than what to do with it.
+    naming: Rc<Cell<bool>>,
 }
 
 /// What a row of a folder leads to: another folder (`None` for the home folder), or
 /// the project to open; or what a typed path does: go into it when it is a folder,
-/// else open it.
+/// else open it; or the new folder of the name typed, in the folder shown.
 enum Next {
     Folder(Option<PathBuf>),
     Open(PathBuf),
     Typed(PathBuf),
+    New { parent: PathBuf, name: String },
 }
 
 impl OpenProject {
     pub(crate) fn new(machine: &str, opening: Opening, reach: &Reach) -> Self {
-        Self { machine: machine.to_string(), opening, reach: reach.clone(), listing: Rc::new(RefCell::new(None)) }
+        Self { machine: machine.to_string(), opening, reach: reach.clone(), listing: Rc::new(RefCell::new(None)), naming: Rc::new(Cell::new(false)) }
     }
 
     /// The step after `answer` to the folder shown; a failure shows it again, saying why.
     async fn step(&self, answer: FlowAnswer) -> FlowStep {
         let listing = self.listing.borrow().clone();
+        let naming = self.naming.take();
         let next = match (answer, &listing) {
+            (FlowAnswer::Typed(name), Some(listing)) if naming => Next::New { parent: listing.path.clone(), name: name.trim().to_string() },
             (FlowAnswer::Typed(path), _) => Next::Typed(PathBuf::from(path.trim())),
             (FlowAnswer::Item(ix), Some(listing)) => match folder_rows(listing, &self.opening).into_iter().nth(ix) {
                 Some(FolderRow::OpenHere) => Next::Open(listing.path.clone()),
+                Some(FolderRow::New) => return self.ask_name(listing),
                 Some(FolderRow::Enter(path)) => Next::Folder(Some(path)),
                 Some(FolderRow::Open(path)) => Next::Open(path),
                 None => return self.show(listing.clone(), Some("No such entry".into())),
@@ -228,7 +234,17 @@ impl OpenProject {
                 Err(error) if self.opening.is_folder() => self.failed(error, listing),
                 Err(_) => self.open(path, listing).await,
             },
+            Next::New { parent, name } => match host.call(calls::create_folder(parent, name)).await {
+                Ok(created) => self.show(created, None),
+                Err(error) => self.failed(error, listing),
+            },
         }
+    }
+
+    /// Ask for the name of a new folder in the folder `listing` shows.
+    fn ask_name(&self, listing: &Listing) -> FlowStep {
+        self.naming.set(true);
+        FlowStep::Ask(TextQuestion { prompt: format!("Name of the new folder in {}", listing.path.display()), working: "Creating the folder...".to_string() })
     }
 
     /// Open the project at `path`, or give the folder at `path` when the flow chooses
@@ -284,6 +300,7 @@ impl OpenProject {
 impl Flow for OpenProject {
     fn start(&self) -> LocalFuture<FlowStep> {
         *self.listing.borrow_mut() = None;
+        self.naming.set(false);
         let this = self.clone();
         Box::pin(async move { this.go(Next::Folder(None), None).await })
     }
@@ -302,9 +319,11 @@ fn with_problem(placeholder: String, problem: Option<String>) -> String {
     }
 }
 
-/// A row of a folder: open the folder itself, go into a folder (or up), or open a project file.
+/// A row of a folder: open the folder itself, make a new one in it, go into a folder (or up),
+/// or open a project file.
 enum FolderRow {
     OpenHere,
+    New,
     Enter(PathBuf),
     Open(PathBuf),
 }
@@ -315,6 +334,7 @@ impl FolderRow {
         match self {
             FolderRow::OpenHere if *opening == Opening::ChooseFolder => PickItem::new("Choose this folder", listing.path.display().to_string()),
             FolderRow::OpenHere => PickItem::new("Open this folder", listing.path.display().to_string()),
+            FolderRow::New => PickItem::new("New folder...", ""),
             FolderRow::Enter(path) if Some(path) == listing.parent.as_ref() => PickItem::new("..", "the folder above"),
             FolderRow::Enter(path) => entry_item(listing, path, "/"),
             FolderRow::Open(path) => entry_item(listing, path, ""),
@@ -332,10 +352,10 @@ fn entry_item(listing: &Listing, path: &Path, mark: &str) -> PickItem {
 }
 
 /// The rows of `listing` for `opening`, in the order shown: what opens first (the folder
-/// itself, or the files of the plugin asked for), then the folders to go into, then the
-/// one above.
+/// itself, or a new one in it; or the files of the plugin asked for), then the folders to go
+/// into, then the one above.
 fn folder_rows(listing: &Listing, opening: &Opening) -> Vec<FolderRow> {
-    let open_here = opening.is_folder().then_some(FolderRow::OpenHere);
+    let here = opening.is_folder().then_some([FolderRow::OpenHere, FolderRow::New]);
     let opens = |entry: &Entry| match opening {
         Opening::ProjectFile { kind, .. } => !entry.folder && entry.kind.as_ref() == Some(kind),
         Opening::Folder | Opening::ChooseFolder => false,
@@ -343,7 +363,7 @@ fn folder_rows(listing: &Listing, opening: &Opening) -> Vec<FolderRow> {
     let files = listing.entries.iter().filter(|entry| opens(entry)).map(|entry| FolderRow::Open(entry.path.clone()));
     let folders = listing.entries.iter().filter(|entry| entry.folder).map(|entry| FolderRow::Enter(entry.path.clone()));
     let parent = listing.parent.clone().map(FolderRow::Enter);
-    open_here.into_iter().chain(files).chain(folders).chain(parent).collect()
+    here.into_iter().flatten().chain(files).chain(folders).chain(parent).collect()
 }
 
 /// The folder `path` as the query box starts with it: ending with its separator, so
@@ -404,7 +424,7 @@ mod tests {
     use code_code_core::runtime::{self, Model};
     use code_code_remote_protocol::{Entry, Listing};
 
-    use super::{FolderRow, ReachMachine, folder_query, folder_rows, parse_ssh_hosts};
+    use super::{FolderRow, OpenProject, ReachMachine, folder_query, folder_rows, parse_ssh_hosts};
     use crate::hosts::{Hosts, Reach};
     use crate::machine::CodeCodeMachine;
 
@@ -462,15 +482,27 @@ mod tests {
                 .into_iter()
                 .map(|row| match row {
                     FolderRow::OpenHere => "open here".to_string(),
+                    FolderRow::New => "new".to_string(),
                     FolderRow::Enter(path) => format!("enter {}", path.display()),
                     FolderRow::Open(path) => format!("open {}", path.display()),
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(shown(&Opening::Folder), ["open here", "enter /src/Api", "enter /"]);
-        assert_eq!(shown(&Opening::ChooseFolder), ["open here", "enter /src/Api", "enter /"]);
+        assert_eq!(shown(&Opening::Folder), ["open here", "new", "enter /src/Api", "enter /"]);
+        assert_eq!(shown(&Opening::ChooseFolder), ["open here", "new", "enter /src/Api", "enter /"]);
         let dotnet = Opening::ProjectFile { kind: "dotnet".into(), label: "Open .net Solution...".into() };
         assert_eq!(shown(&dotnet), ["open /src/Api.slnx", "enter /src/Api", "enter /"]);
+    }
+
+    #[test]
+    fn a_new_folder_s_name_is_asked_for_in_the_folder_shown() {
+        let (_ide, reach) = with_machines(&["a.invalid"]);
+        let flow = OpenProject::new("a.invalid", Opening::Folder, &reach);
+        flow.show(Listing { path: "/src".into(), parent: Some("/".into()), entries: Vec::new() }, None);
+        let FlowStep::Ask(question) = runtime::block_on(flow.answer(FlowAnswer::Item(1))) else {
+            panic!("the name isn't asked");
+        };
+        assert_eq!(question.prompt, "Name of the new folder in /src");
     }
 
     #[test]

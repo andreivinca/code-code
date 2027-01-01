@@ -525,7 +525,7 @@ sequenceDiagram
     R->>S: ssh -W 127.0.0.1:port host, token, Hello
     S->>X: the running code-code (when none runs: ssh host -- code-code --remote-stdio starts one)
     R->>X: ListProjects, then WatchProjects (the list, and each change of it)
-    R->>X: ListDirectory / OpenProject / CloseProject
+    R->>X: ListDirectory / CreateFolder / OpenProject / CloseProject
     R->>X: TestForm / CreateProject / EditForm / EditProject (a SQL server there)
     R->>X: Attach project, or Attach Lead
     X-->>R: the workspace, then batched updates

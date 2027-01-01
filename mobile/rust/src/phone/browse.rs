@@ -1,14 +1,15 @@
 //! `Open on <machine>`: the machine's folders, to open one as a project
-//! there. Only that machine's folders: the phone has no projects of its own.
+//! there, or to make a new one in. Only that machine's folders: the phone has no projects of its own.
 
 use std::path::PathBuf;
 
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::{OutcomeUnknown, Session, calls};
 use code_code_remote_protocol::Listing;
+use code_code_touch_kit::PalettePrompt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
-use gpui_kit::{Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window};
+use gpui_kit::{App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window};
 
 use super::{Ask, PhoneScreen, ui};
 use crate::machine::Machine;
@@ -18,7 +19,7 @@ use crate::phone::colors::Palette;
 pub(super) struct BrowseScreen {
     machine: Entity<Machine>,
     shown: Shown,
-    /// Why the last opening failed, over the folder listed again.
+    /// Why the last opening, or new folder, failed, over the folder listed again.
     error: Option<String>,
     /// The listing on its way; a new one replaces it.
     listing: Option<Task<()>>,
@@ -87,6 +88,49 @@ impl BrowseScreen {
                     Err(err) => Shown::Failed(format!("{err:#}")),
                 };
                 cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Ask in `window` for the name of a new folder in the folder shown,
+    /// unless a project is opening.
+    fn ask_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Shown::Folder(listing, seen), None) = (&self.shown, &self.opening) else {
+            return;
+        };
+        let (parent, seen, screen) = (listing.path.clone(), seen.clone(), cx.weak_entity());
+        let prompt = PalettePrompt { id: "new-folder-name", icon: IconName::Folder, placeholder: "Name of the new folder".into(), value: String::new() };
+        let create = move |typed: &str, _: &mut Window, cx: &mut App| {
+            let name = typed.trim().to_owned();
+            if !name.is_empty() {
+                let _ = screen.update(cx, |screen, cx| screen.create_folder(parent.clone(), name, &seen, cx));
+            }
+        };
+        prompt.ask(create, window, cx);
+    }
+
+    /// Make a folder named `name` in `parent` there, through `seen`, the
+    /// connection that one was listed through, and show it. When it fails,
+    /// `parent` is listed again, under why.
+    fn create_folder(&mut self, parent: PathBuf, name: String, seen: &Session, cx: &mut Context<Self>) {
+        self.error = None;
+        self.shown = Shown::Loading;
+        let creating = self.machine.read(cx).change(seen, {
+            let parent = parent.clone();
+            move |session| async move { Ok((session.call(calls::create_folder(parent, name)).await?, session)) }
+        });
+        self.listing = Some(cx.spawn(async move |this, cx| {
+            let created = creating.await;
+            let _ = this.update(cx, |this, cx| match created {
+                Ok((listing, session)) => {
+                    this.shown = Shown::Folder(listing, session);
+                    cx.notify();
+                }
+                Err(err) => {
+                    this.error = Some(format!("{err:#}"));
+                    this.list(Some(parent), cx);
+                }
             });
         }));
         cx.notify();
@@ -171,6 +215,7 @@ impl BrowseScreen {
     fn folder(&self, listing: &Listing, name: &str, p: &Palette, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
         let here = listing.path.clone();
         let open_here = ui::action("open-folder", "Open this folder", true, p).on_click(cx.listener(move |this, _, _, cx| this.open(here.clone(), cx)));
+        let new_folder = ui::action("new-folder", "New folder…", false, p).on_click(cx.listener(|this, _, window, cx| this.ask_new_folder(window, cx)));
         let about = v_flex()
             .gap_2()
             .child(ui::code(listing.path.to_string_lossy().into_owned(), p))
@@ -191,7 +236,7 @@ impl BrowseScreen {
             };
             rows.push(row);
         }
-        let mut shown = vec![about.into_any_element(), ui::actions().child(open_here).into_any_element()];
+        let mut shown = vec![about.into_any_element(), ui::actions().child(open_here).child(new_folder).into_any_element()];
         if !rows.is_empty() {
             shown.push(ui::group(rows, p).into_any_element());
         }

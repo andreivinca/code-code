@@ -10,15 +10,15 @@ use code_code_core::fuzzy::fuzzy_match;
 use code_code_core::paths;
 use code_code_core::plugin::remote::{FlowAnswer, Opening, Pick};
 use code_code_core::runtime::Model;
-use code_code_core::workspace::{CodePlace, Command, WorkspaceState};
+use code_code_core::workspace::{CodePlace, Command, WorkspaceState, create_folder};
 use code_code_core::{Ide, plugin};
 use code_code_tui_kit::theme;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 
-use super::Flow;
-use crate::app::Action;
+use super::{Flow, Prompt};
+use crate::app::{Action, App};
 use crate::ui::{ListState, Painter, TextField, text};
 
 const MAX_WIDTH: u16 = 90;
@@ -370,8 +370,9 @@ impl File {
     }
 }
 
-/// The path typed itself, when it is one `wanted`, then the folders and files wanted of its
-/// folder whose names start as it ends.
+/// The path typed itself, when it is one `wanted`, a new folder in it, when a folder is wanted
+/// and nothing is typed after its separator, then the folders and files wanted of its folder
+/// whose names start as it ends.
 fn path_rows(ide: &Model<Ide>, wanted: &Wanted, query: &str) -> Vec<Row> {
     let typed = paths_expanded(query);
     let (folder, start) = match query.ends_with(['/', MAIN_SEPARATOR]) {
@@ -385,6 +386,10 @@ fn path_rows(ide: &Model<Ide>, wanted: &Wanted, query: &str) -> Vec<Row> {
     };
     if is_wanted {
         rows.push(Row::plain(format!("Open {}", typed.display()), kind_name(kind_of(ide, &typed)), wanted.open(typed.clone())));
+    }
+    if start.is_empty() && typed.is_dir() && wanted.takes_folder() {
+        let (ide, wanted) = (ide.clone(), wanted.clone());
+        rows.push(Row::plain("New folder...", "", Action::Do(Rc::new(move |app| ask_for_new_folder(app, &ide, &wanted, &typed)))));
     }
     let mut entries: Vec<FolderEntry> = explorer::directory_entries(&folder).filter(|entry| entry.name.to_lowercase().starts_with(&start) && (!entry.name.starts_with('.') || start.starts_with('.'))).collect();
     entries.sort_by_key(|entry| (!entry.is_dir, entry.name.to_lowercase()));
@@ -400,6 +405,15 @@ fn path_rows(ide: &Model<Ide>, wanted: &Wanted, query: &str) -> Vec<Row> {
         }
     }
     rows
+}
+
+/// Ask for the name of a new folder in `parent`, then go on from it to what is `wanted`.
+fn ask_for_new_folder(app: &mut App, ide: &Model<Ide>, wanted: &Wanted, parent: &Path) {
+    let (ide, wanted, parent) = (ide.clone(), wanted.clone(), parent.to_path_buf());
+    app.ask(Prompt::text(format!("Name of the new folder in {}", parent.display()), "", move |app, name| match create_folder(&parent, &name) {
+        Ok(created) => app.open_palette(Palette::paths_from(&ide, wanted, &created)),
+        Err(error) => app.tell("Could not create the folder", format!("{error:#}")),
+    }));
 }
 
 /// The kind of project the plugins open `path` as.
@@ -468,6 +482,19 @@ mod tests {
         assert!(folder.takes_folder() && !folder.takes_file("dotnet"));
         assert!(Wanted::Project.takes_file("rust") && !Wanted::Project.takes_file(plugin::FOLDER_KIND));
         assert!(Wanted::File.takes_file(plugin::FOLDER_KIND) && !Wanted::File.takes_folder());
+    }
+
+    #[test]
+    fn a_new_folder_is_offered_in_the_folder_shown_when_a_folder_is_wanted() {
+        let ide = Ide::in_memory(plugin::Plugins::new(Vec::new(), Vec::new()));
+        let folder = std::env::temp_dir();
+        let offers = |wanted: Wanted, typed: &str| {
+            let query = format!("{}{MAIN_SEPARATOR}{typed}", folder.display());
+            labels(&path_rows(&ide, &wanted, &query)).contains(&"New folder...")
+        };
+        assert!(offers(Wanted::Opening(Opening::Folder), "") && offers(Wanted::Project, ""));
+        assert!(!offers(Wanted::Opening(Opening::Folder), "no-such-folder"));
+        assert!(!offers(Wanted::File, ""));
     }
 
     #[test]

@@ -55,16 +55,14 @@ impl Workspace {
 
     /// Create an empty file (opened in a tab) or a folder named `name` in `dir`.
     pub fn create_path(&mut self, dir: &Path, name: &str, folder: bool) -> anyhow::Result<PathBuf> {
-        anyhow::ensure!(dir.is_dir(), "No such folder: {}", dir.display());
-        check_name(name)?;
-        let path = dir.join(name);
-        anyhow::ensure!(!path.exists(), "'{name}' already exists");
-        if folder {
-            fs::create_dir(&path).map_err(|e| anyhow::anyhow!("Could not create folder {name}: {e}"))?;
+        let path = if folder {
+            create_folder(dir, name)?
         } else {
+            let path = new_path(dir, name)?;
             fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| anyhow::anyhow!("Could not create {name}: {e}"))?;
             self.open_file(&path, true);
-        }
+            path
+        };
         self.refresh_paths(&[&path]);
         Ok(path)
     }
@@ -113,6 +111,22 @@ impl Workspace {
         self.refresh_paths(&[path]);
         Ok(())
     }
+}
+
+/// Create a folder named `name` in `dir`, of a project or not: where it is.
+pub fn create_folder(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    let path = new_path(dir, name)?;
+    fs::create_dir(&path).map_err(|e| anyhow::anyhow!("Could not create folder {name}: {e}"))?;
+    Ok(path)
+}
+
+/// Where a new file or folder named `name` in `dir` goes, when nothing is there yet.
+fn new_path(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(dir.is_dir(), "No such folder: {}", dir.display());
+    check_name(name)?;
+    let path = dir.join(name);
+    anyhow::ensure!(!path.exists(), "'{name}' already exists");
+    Ok(path)
 }
 
 /// A file or folder name: one path component.

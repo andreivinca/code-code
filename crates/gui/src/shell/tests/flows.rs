@@ -3,15 +3,25 @@
 use super::*;
 
 /// A remote plugin's flow whose first step comes when the test sends it.
-struct Steps(smol::channel::Receiver<FlowStep>);
+struct Steps {
+    coming: smol::channel::Receiver<FlowStep>,
+    answers: Rc<RefCell<Vec<FlowAnswer>>>,
+}
+
+impl Steps {
+    fn new(coming: smol::channel::Receiver<FlowStep>) -> Self {
+        Self { coming, answers: Rc::default() }
+    }
+}
 
 impl Flow for Steps {
     fn start(&self) -> LocalFuture<FlowStep> {
-        let steps = self.0.clone();
+        let steps = self.coming.clone();
         Box::pin(async move { steps.recv().await.unwrap() })
     }
 
-    fn answer(&self, _: FlowAnswer) -> LocalFuture<FlowStep> {
+    fn answer(&self, answer: FlowAnswer) -> LocalFuture<FlowStep> {
+        self.answers.borrow_mut().push(answer);
         self.start()
     }
 }
@@ -22,7 +32,7 @@ fn a_flow_goes_on_over_the_project_switched_to_and_keeps_the_keyboard(cx: &mut T
     let (steps, coming) = smol::channel::unbounded();
     let (chosen, choice) = smol::channel::bounded(1);
     cx.update_window(fixture.window, |_, window, cx| {
-        fixture.shell.update(cx, |shell, cx| shell.run_flow(Some(("remote", Box::new(Steps(coming)))), Some(chosen), window, cx));
+        fixture.shell.update(cx, |shell, cx| shell.run_flow(Some(("remote", Box::new(Steps::new(coming)))), Some(chosen), window, cx));
     })
     .unwrap();
     assert!(fixture.shows("flow-palette", cx));
@@ -47,7 +57,7 @@ fn a_folder_choice_closed_without_one_is_answered(cx: &mut TestAppContext) {
     let (steps, coming) = smol::channel::unbounded();
     let (chosen, choice) = smol::channel::bounded::<PathBuf>(1);
     cx.update_window(fixture.window, |_, window, cx| {
-        fixture.shell.update(cx, |shell, cx| shell.run_flow(Some(("remote", Box::new(Steps(coming)))), Some(chosen), window, cx));
+        fixture.shell.update(cx, |shell, cx| shell.run_flow(Some(("remote", Box::new(Steps::new(coming)))), Some(chosen), window, cx));
     })
     .unwrap();
     let pick = Pick { placeholder: "Folder".into(), items: Vec::new(), typed: None, working: String::new(), query: String::new(), title: None };
@@ -56,4 +66,25 @@ fn a_folder_choice_closed_without_one_is_answered(cx: &mut TestAppContext) {
     cx.update_window(fixture.window, |_, window, cx| window.press("escape", cx)).unwrap();
     assert!(!fixture.shows("flow-palette", cx));
     assert!(choice.is_closed(), "whoever asked for the folder hears that none was chosen");
+}
+
+#[gpui_kit::test]
+fn a_text_a_flow_asks_for_is_typed_in_a_box_without_a_list(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (steps, coming) = smol::channel::unbounded();
+    let flow = Steps::new(coming);
+    let answers = flow.answers.clone();
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.shell.update(cx, |shell, cx| shell.run_flow(Some(("remote", Box::new(flow))), None, window, cx));
+    })
+    .unwrap();
+    steps.try_send(FlowStep::Ask(TextQuestion { prompt: "Name of the new folder in /srv".into(), working: "Creating the folder...".into() })).unwrap();
+    assert!(fixture.shows("question-palette", cx));
+    cx.update_window(fixture.window, |_, window, cx| window.input("work", cx)).unwrap();
+    cx.update_window(fixture.window, |_, window, cx| window.press("enter", cx)).unwrap();
+    assert!(matches!(answers.borrow().as_slice(), [FlowAnswer::Typed(name)] if name == "work"));
+    assert!(fixture.shows("flow-palette", cx), "the flow goes on");
+    steps.try_send(FlowStep::Chosen(PathBuf::from("/srv/work"))).unwrap();
+    cx.run_until_parked();
+    assert!(!fixture.shows("flow-palette", cx));
 }

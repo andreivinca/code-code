@@ -92,6 +92,9 @@ pub enum Request {
     EditProject { path: PathBuf, values: FormValues },
     /// Answers [`Response::Directory`]: what is in the folder at `path`, else in the home folder.
     ListDirectory { path: Option<PathBuf> },
+    /// Answers [`Response::Directory`]: make a folder named `name` in the folder `parent`;
+    /// what is in the new one.
+    CreateFolder { parent: PathBuf, name: String },
     /// Answers [`Response::Attached`]: show the workspace of the project at `path` from
     /// now on (adding and loading it if need be); [`ServerMessage::Update`]s follow its changes.
     Attach { path: PathBuf },

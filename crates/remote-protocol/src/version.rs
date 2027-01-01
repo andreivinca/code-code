@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 /// Raise it whenever any of them changes shape: two code-codes that speak different ones
 /// connect all the same, and the machine shows a warning ([`Peer::mismatch`]); what one
 /// says that the other doesn't know fails.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 2;
 
 /// The first protocol where a machine says how busy it is
 /// ([`Request::WatchLoad`](crate::Request::WatchLoad)).

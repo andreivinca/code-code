@@ -10,7 +10,7 @@ use code_code_chat::closing::CLOSE_CHAT_THREAD;
 use code_code_core::events::FrontendId;
 use code_code_core::plugin::remote::{MachineLoad, RemoteCloseReview, RemoteProjectInfo, Usage};
 use code_code_core::plugin::view::{FieldKind, Form, FormField};
-use code_code_core::workspace::{Command, Reply};
+use code_code_core::workspace::{Command, Reply, create_folder};
 use code_code_remote_protocol::codec::Codec;
 use code_code_remote_protocol::{ClientMessage, Entry, Listing, Peer, Request, Response, ServerMessage, Welcome};
 use futures::{SinkExt as _, StreamExt as _};
@@ -255,6 +255,7 @@ impl ScriptedMachine {
                 Ok(Response::Projects(state.projects.clone()))
             }
             Request::ListDirectory { path } => listing(path.unwrap_or_else(|| self.inner.home.clone())).map(Response::Directory),
+            Request::CreateFolder { parent, name } => create_folder(&parent, &name).and_then(listing).map(Response::Directory),
             Request::OpenProject { path } => {
                 let opened = opened(&path)?;
                 if !state.projects.contains(&opened) {

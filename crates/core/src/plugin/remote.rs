@@ -484,6 +484,8 @@ pub trait Flow {
 pub enum FlowStep {
     /// Pick a row, or type an entry when `typed` says what typing does.
     Pick(Pick),
+    /// Type a text.
+    Ask(TextQuestion),
     /// The flow found what it looked for.
     Done(Found),
     /// The user chose this folder, for whoever started the flow ([`Opening::ChooseFolder`]).
@@ -508,6 +510,14 @@ pub struct Pick {
     pub title: Option<String>,
 }
 
+/// A text a [`Flow`] asks for, in a box without a list.
+pub struct TextQuestion {
+    /// Shown in the empty box; says what to type.
+    pub prompt: String,
+    /// Shown while the answer is worked on ("Creating the folder...").
+    pub working: String,
+}
+
 /// A row of a [`Pick`].
 #[derive(Clone)]
 pub struct PickItem {
@@ -522,7 +532,7 @@ impl PickItem {
     }
 }
 
-/// The answer to a [`Pick`].
+/// The answer to a [`Pick`], or to a [`TextQuestion`], which is always typed.
 #[derive(Clone, Debug)]
 pub enum FlowAnswer {
     /// The row at this index.

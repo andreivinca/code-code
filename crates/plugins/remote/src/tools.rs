@@ -19,11 +19,12 @@ enum Tool {
     AddMachine,
     EditMachine,
     ListDirectory,
+    CreateFolder,
     OpenProject,
 }
 
 impl Tool {
-    const ALL: [Tool; 4] = [Tool::AddMachine, Tool::EditMachine, Tool::ListDirectory, Tool::OpenProject];
+    const ALL: [Tool; 5] = [Tool::AddMachine, Tool::EditMachine, Tool::ListDirectory, Tool::CreateFolder, Tool::OpenProject];
 
     /// The name agents call it by.
     fn name(self) -> &'static str {
@@ -31,6 +32,7 @@ impl Tool {
             Tool::AddMachine => "add_machine",
             Tool::EditMachine => "edit_machine",
             Tool::ListDirectory => "list_remote_directory",
+            Tool::CreateFolder => "create_remote_folder",
             Tool::OpenProject => "open_remote_project",
         }
     }
@@ -86,6 +88,20 @@ pub(crate) fn definitions() -> Vec<Value> {
             "annotations": { "readOnlyHint": true },
         }),
         json!({
+            "name": Tool::CreateFolder.name(),
+            "title": "Create a remote folder",
+            "description": "Create a folder on a machine added with add_machine, in any of its folders, to open as a new project there with open_remote_project. Returns its path. In a project open on that machine, create_folder does it too.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "host": host,
+                    "path": { "type": "string", "description": "Absolute path on that machine of the folder to create it in, which must exist." },
+                    "name": { "type": "string", "description": "The new folder's name, without a folder." },
+                },
+                "required": ["host", "path", "name"],
+            },
+        }),
+        json!({
             "name": Tool::OpenProject.name(),
             "title": "Open remote project",
             "description": "Open a project on a machine added with add_machine, in that machine's code-code, and show it here. Both machines share its workspace: files, terminals, builds and debugging. Every tool given its returned `path` as `project` (or acting on it while it is shown) runs on that machine.",
@@ -115,7 +131,7 @@ pub(crate) fn call(name: &str, args: Value, reach: &Reach) -> LocalFuture<anyhow
                 reach.prepare_edit(&named, &to)?;
                 to
             }
-            Tool::AddMachine | Tool::ListDirectory | Tool::OpenProject => named.clone(),
+            Tool::AddMachine | Tool::ListDirectory | Tool::CreateFolder | Tool::OpenProject => named.clone(),
         };
         if let Some(program) = text(&args, "program") {
             reach.hosts.set_program(&machine, &program);
@@ -152,6 +168,12 @@ async fn run(tool: Tool, named: &str, machine: &str, args: &Value, reach: &Reach
             let listing = reach.host(machine).call(calls::list_directory(text(args, "path").map(PathBuf::from))).await?;
             let value = json!({ "host": machine, "path": listing.path, "parent": listing.parent, "entries": listing.entries });
             Ok(AgentToolReply { value, found: None })
+        }
+        Tool::CreateFolder => {
+            let parent = text(args, "path").ok_or_else(|| anyhow::anyhow!("`path` is required"))?;
+            let name = text(args, "name").ok_or_else(|| anyhow::anyhow!("`name` is required"))?;
+            let created = reach.host(machine).call(calls::create_folder(PathBuf::from(parent), name)).await?;
+            Ok(AgentToolReply { value: json!({ "host": machine, "path": created.path }), found: None })
         }
         Tool::OpenProject => {
             let path = text(args, "path").ok_or_else(|| anyhow::anyhow!("`path` is required"))?;

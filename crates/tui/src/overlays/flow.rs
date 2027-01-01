@@ -6,7 +6,7 @@ use std::rc::Rc;
 use code_code_core::plugin::remote::{self, FlowAnswer, FlowStep};
 use code_code_core::runtime::LocalFuture;
 
-use super::{Overlay, Palette};
+use super::{Overlay, Palette, Prompt};
 use crate::app::App;
 
 /// A flow the user is led through.
@@ -41,6 +41,10 @@ impl Flow {
             }
             match step {
                 FlowStep::Pick(pick) => app.open_palette(Palette::pick(self, pick)),
+                FlowStep::Ask(question) => {
+                    app.close_palette();
+                    app.ask(Prompt::text(question.prompt, "", move |app, typed| self.answer(app, FlowAnswer::Typed(typed), &question.working)));
+                }
                 FlowStep::Done(found) => {
                     app.close_palette();
                     let added = app.ide().update(|ide| ide.add_found(self.plugin, found));

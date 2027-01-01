@@ -46,6 +46,7 @@ pub use debug::control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedA
 pub use debug::view::{DebugSection, DebugView, VariableRow, VariableTree};
 pub use debug::watches::{WatchValue, WatchesReport};
 pub use documents::{Content, Document, FileView, ResultView, SaveError, SaveFailure, TextChanges, TextSource, Unsaved};
+pub use files::create_folder;
 pub use find::SearchResults;
 pub use frontends::Navigate;
 pub use git::{RepoBranches, RepoChanges};

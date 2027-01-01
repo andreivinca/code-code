@@ -23,7 +23,7 @@ use code_code_core::chat::ChatLink;
 use code_code_core::ide::ProjectRef;
 use code_code_core::paths::canonical;
 use code_code_core::plugin::Plugins;
-use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Pick};
+use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Pick, TextQuestion};
 use code_code_core::runtime::{LocalFuture, Model};
 use code_code_core::state::AppState;
 use futures::{SinkExt as _, StreamExt as _};

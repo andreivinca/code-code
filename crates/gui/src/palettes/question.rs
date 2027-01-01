@@ -1,8 +1,7 @@
-//! A plugin's question to the user (ssh's password prompt) as a palette without a
-//! list: the palette's query box, typed hidden for a secret, with the question as
+//! A plugin's question to the user (ssh's password prompt, the name of a new folder) as a
+//! palette without a list: the palette's query box, typed hidden for a secret, with the question as
 //! its placeholder. Enter answers with what is typed.
 
-use code_code_core::events::Question;
 use gpui_kit::*;
 
 use crate::ui::palette::{PaletteDelegate, PaletteRow};
@@ -15,8 +14,8 @@ pub struct QuestionPalette {
 }
 
 impl QuestionPalette {
-    pub fn new(question: &Question) -> Self {
-        Self { prompt: question.prompt.trim().to_string().into(), secret: question.secret }
+    pub fn new(prompt: &str, secret: bool) -> Self {
+        Self { prompt: prompt.trim().to_string().into(), secret }
     }
 }
 

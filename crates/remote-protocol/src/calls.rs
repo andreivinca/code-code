@@ -123,6 +123,11 @@ pub fn list_directory(path: Option<PathBuf>) -> Call<Listing> {
     Call::new(Request::ListDirectory { path }, Wait::Quick, holding!(Response::Directory))
 }
 
+/// Make a folder named `name` in the folder `parent` there: what is in the new one.
+pub fn create_folder(parent: PathBuf, name: String) -> Call<Listing> {
+    Call::new(Request::CreateFolder { parent, name }, Wait::Quick, holding!(Response::Directory))
+}
+
 /// The project at `path` there, added to that machine's list if need be.
 pub fn open_project(path: PathBuf) -> Call<RemoteProjectInfo> {
     Call::new(Request::OpenProject { path }, Wait::Slow, holding!(Response::Project))

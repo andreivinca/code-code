@@ -449,8 +449,8 @@ Projects    [● ●] +       Add remote machine      api · Work PC
   44 header buttons, grouped rows, the floating bottom bar) and the existing
   Git colors. Pair status colors with labels, support text scaling and screen readers,
   and replace hover actions with visible buttons.
-- “Open on Work PC” browses only that computer using `ListDirectory` and
-  `OpenProject`. Explain that opening changes the computer's project list.
+- “Open on Work PC” browses only that computer using `ListDirectory`,
+  `CreateFolder` and `OpenProject`. Explain that opening changes the computer's project list.
   No local folder picker, even when offline.
 
 ## Client boundary
