@@ -2,9 +2,11 @@
 
 use std::cell::{Cell, RefCell};
 
+use code_code_core::events::Event;
 use code_code_core::ide::ProjectsView;
-use code_code_core::plugin::remote::{Connection, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, ReviewedClose};
+use code_code_core::plugin::remote::{Connection, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, ReviewedClose, Usage};
 use code_code_core::plugin::view::{Form, FormValues};
+use gpui_kit::SharedString;
 use serde_json::Value;
 use smol::channel::{Receiver, bounded};
 
@@ -16,12 +18,15 @@ struct Stub {
     name: &'static str,
     connection: RefCell<Connection>,
     connects: Cell<usize>,
+    load: Cell<Option<MachineLoad>>,
+    /// How often it was asked to measure itself again.
+    refreshes: Cell<usize>,
     changes: RefCell<Vec<MachineChange>>,
 }
 
 impl Stub {
     fn new(name: &'static str, connection: Connection) -> Rc<Self> {
-        Rc::new(Self { name, connection: RefCell::new(connection), connects: Cell::default(), changes: RefCell::default() })
+        Rc::new(Self { name, connection: RefCell::new(connection), connects: Cell::default(), load: Cell::default(), refreshes: Cell::default(), changes: RefCell::default() })
     }
 
     fn refused<T>() -> LocalFuture<anyhow::Result<T>> {
@@ -47,10 +52,12 @@ impl RemoteMachine for Stub {
     }
 
     fn load(&self) -> Option<MachineLoad> {
-        None
+        self.load.get()
     }
 
-    fn refresh_load(&self) {}
+    fn refresh_load(&self) {
+        self.refreshes.set(self.refreshes.get() + 1);
+    }
 
     fn is_refreshing_load(&self) -> bool {
         false
@@ -159,6 +166,41 @@ fn the_row_of_a_machine_says_while_it_is_being_connected_to(cx: &mut TestAppCont
     cx.run_until_parked();
     cx.update_window(fixture.window, |_, window, cx| window.render_frame(cx)).unwrap();
     assert_ne!(says(cx).as_deref(), Some("Connecting…"));
+}
+
+/// Hovered, the bars of a machine say in full how busy it is, and go on to while the pointer is
+/// on that, where a button has the machine measured again.
+#[gpui_kit::test]
+fn the_bars_of_a_machine_say_how_busy_it_is_in_full(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let machine = Stub::new("buildbox", Connection::Online);
+    let gigabytes = |used: u64, total: u64| Usage { used_bytes: used << 30, total_bytes: total << 30 };
+    machine.load.set(Some(MachineLoad { cpu_percent: 13, memory: gigabytes(8, 32), disk: Some(gigabytes(430, 500)) }));
+    fixture.ide.update(|ide| {
+        ide.add_machine("ssh", machine.clone());
+        ide.show_lead(None).unwrap();
+    });
+    fixture.wait("load-of-buildbox", false, cx);
+    cx.update_window(fixture.window, |_, window, cx| window.hover("load-of-buildbox", cx)).unwrap();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let says = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            ["CPU", "RAM", "Disk"].map(|part| window.find(SharedString::from(format!("load-part-{part}"))).label().unwrap_or_default().to_owned())
+        })
+        .unwrap()
+    };
+    assert_eq!(says(cx), ["CPU 13%", "RAM 25%", "Disk 86%"]);
+
+    fixture.click("load-of-buildbox", cx);
+    machine.load.set(Some(MachineLoad { cpu_percent: 50, ..machine.load.get().unwrap() }));
+    fixture.ide.read().events().emit(Event::MachineLoadChanged);
+    assert_eq!(says(cx)[0], "CPU 50%", "a click closed what the bars say, or it does not follow the machine");
+
+    fixture.click("refresh-load", cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!((machine.refreshes.get(), says(cx)[1].as_str()), (2, "RAM 25%"));
 }
 
 /// Right click the row of the machine added as `name` and choose the item `ix` of its menu.

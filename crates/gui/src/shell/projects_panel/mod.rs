@@ -164,7 +164,7 @@ impl ProjectsPanel {
 
     /// The bars of how busy the machine whose projects show first is, the one `root` (this
     /// one for `None`), once it said.
-    fn root_load(&self, root: Option<&str>, cx: &App) -> Option<Stateful<Div>> {
+    fn root_load(&self, root: Option<&str>, cx: &App) -> Option<AnyElement> {
         let name = root.unwrap_or(HERE);
         let ide = self.ide.read();
         let machine = ide.machine(name)?;

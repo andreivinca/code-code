@@ -120,7 +120,7 @@ Open a nested folder separately to use its own Makefile.
   computer icon, its name, whether it is online and the address it is reached at (and
   through which machine). Once it is connected, three bars take the icon's place: how much of its
   CPU, memory and disk (the one its home folder is on) is used, in that order, red above 85%; hover
-  them for the percents. The machine
+  them for how much of each is used and a button to measure again, as on the phone. The machine
   measures itself every 30 seconds, and at once when you click them: they rise and
   fall until it is done. The panel's heading has the same bars for the machine whose projects
   come first: before **Projects** for this one, between **Back** and its name for another.

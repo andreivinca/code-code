@@ -13,7 +13,7 @@ pub mod tabs;
 mod view;
 
 pub use export::exported;
-pub use load::{load_bars, load_color};
+pub use load::{load_bars, load_part};
 pub use pointer::Pointer;
 pub use results::{ResultTab, ResultsPanel};
 pub use view::{PluginView, PluginViewEvent, ViewSource};

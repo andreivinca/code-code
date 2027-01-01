@@ -5,12 +5,12 @@
 use agent_chat_ui::spinner::Spinner;
 use code_code_core::plugin::remote::LoadBar;
 use code_code_touch_kit::{SheetHeader, bottom_sheet, sheet_body, sheet_group, sheet_row};
-use code_code_view_ui::load_color;
+use code_code_view_ui::load_part;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TestSupportExt as _, Window, div, px, relative,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TestSupportExt as _, Window, px,
 };
 
 use crate::machine::Machine;
@@ -19,9 +19,6 @@ use crate::phone::ui;
 
 /// The height of the row of a machine's part.
 const PART_HEIGHT: Pixels = px(64.);
-
-/// The height of the bar under a part's name.
-const BAR_HEIGHT: Pixels = px(6.);
 
 /// The space under the parts.
 const FOOT: Pixels = px(16.);
@@ -68,21 +65,13 @@ fn refresh_button(machine: &Entity<Machine>, cx: &App) -> AnyElement {
 
 /// The row of the part `bar` is of: its name, how much of it is used, and that as a bar.
 fn part(bar: LoadBar, p: &Palette) -> AnyElement {
-    let used = bar.usage.map(|usage| usage.describe());
     let label = format!("{} {}%", bar.name, bar.percent);
-    let filled = div().h_full().w(relative(f32::from(bar.percent) / 100.)).rounded_full().bg(load_color(bar, p.foreground));
-    let words = h_flex()
-        .w_full()
-        .gap_2()
-        .child(div().font_weight(FontWeight::MEDIUM).child(bar.name))
-        .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.muted_foreground).children(used))
-        .child(div().font_weight(FontWeight::MEDIUM).child(format!("{}%", bar.percent)));
     sheet_row()
         .id(SharedString::from(format!("load-part-{}", bar.name)))
         .aria_label(label)
         .test_support()
         .h(PART_HEIGHT)
-        .child(v_flex().w_full().gap_2().child(words).child(div().w_full().h(BAR_HEIGHT).rounded_full().bg(p.foreground.opacity(0.15)).child(filled)))
+        .child(load_part(bar, p.foreground, p.muted_foreground))
         .into_any_element()
 }
 
