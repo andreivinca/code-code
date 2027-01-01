@@ -162,6 +162,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::GetBuildErrors => run::get_build_errors(here()?, args),
         Tool::Build => run::build(here()?, args).await,
         Tool::RunTests => test_runs::run_tests(ide, here()?, args).await,
+        Tool::FindTests => test_runs::find_tests(here()?, args).await,
         Tool::ListTestRuns => test_runs::list_test_runs(here()?),
         Tool::GetTestRun => test_runs::get_test_run(here()?, args).await,
         Tool::StopTestRun => test_runs::stop_test_run(here()?, args),

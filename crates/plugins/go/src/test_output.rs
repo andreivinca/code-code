@@ -10,11 +10,18 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader, TestReading, is_one_program, without_option};
+use code_code_core::plugin::{TestGroup, TestGroups, TestListReader, TestName, TestOutcome, TestPlace, TestReader, TestReading, is_one_program, without_option};
 use serde_json::Value;
 
 /// The command that tests a whole module.
 pub const TEST_ALL: &str = "go test -json ./...";
+
+/// The part of [`TEST_ALL`] that says it is of all packages.
+const ALL_PACKAGES: &str = " ./...";
+
+/// The command that builds the same tests and lists them, but for the subtests, which only
+/// running a test tells.
+pub const LIST_ALL: &str = r#"go test -list "^(Test|Example|Fuzz)" ./..."#;
 
 /// What starts the lines that say that a test started, paused, went on or ended.
 const PROGRESS: [&str; 2] = ["=== ", "--- "];
@@ -40,12 +47,7 @@ impl GoTestReader {
     /// The test `event` is of, in its package as it is in the module.
     fn test(&self, event: &Value) -> Option<TestName> {
         let (package, name) = (event["Package"].as_str()?, event["Test"].as_str()?);
-        Some(TestName { group: self.in_module(package).unwrap_or(package).to_string(), name: name.to_string() })
-    }
-
-    /// The folder of `package` in the module; `None` for the module's own, and one of another.
-    fn in_module<'a>(&self, package: &'a str) -> Option<&'a str> {
-        package.strip_prefix(self.module.as_deref()?)?.strip_prefix('/')
+        Some(TestName { group: in_module(package, self.module.as_deref()).to_string(), name: name.to_string() })
     }
 
     /// Where the test that printed `text` failed, in `group`.
@@ -104,6 +106,49 @@ impl TestReader for GoTestReader {
     }
 }
 
+/// The folder of `package` in `module`; its whole path for the module's own, and for one of
+/// another.
+fn in_module<'a>(package: &'a str, module: Option<&str>) -> &'a str {
+    module.and_then(|module| package.strip_prefix(module)?.strip_prefix('/')).unwrap_or(package)
+}
+
+/// Reads what [`LIST_ALL`] prints: a package's tests, a line each, then the package.
+///
+/// ```text
+/// TestAdds
+/// ok      example.com/shop/cart   0.002s
+/// ```
+pub struct GoListReader {
+    module: Option<String>,
+    /// The tests of the package that is named next.
+    tests: Vec<String>,
+    found: TestGroups,
+}
+
+impl GoListReader {
+    pub fn new(module: Option<String>) -> Self {
+        Self { module, tests: Vec::new(), found: TestGroups::default() }
+    }
+}
+
+impl TestListReader for GoListReader {
+    fn read(&mut self, line: &str) {
+        let is_test = ["Test", "Example", "Fuzz"].iter().any(|start| line.starts_with(start)) && line.chars().all(|c| c.is_alphanumeric() || c == '_');
+        if is_test {
+            self.tests.push(line.to_string());
+        } else if let Some(package) = line.strip_prefix("ok  \t").and_then(|rest| rest.split('\t').next()) {
+            let group = in_module(package, self.module.as_deref());
+            for test in self.tests.drain(..) {
+                self.found.add(group, &test);
+            }
+        }
+    }
+
+    fn found(self: Box<Self>) -> Vec<TestGroup> {
+        self.found.into_groups()
+    }
+}
+
 /// The event `line` is; `None` for what is printed between them, as by the compiler.
 fn event(line: &str) -> Option<Value> {
     let event: Value = line.starts_with('{').then(|| serde_json::from_str(line).ok())??;
@@ -136,6 +181,17 @@ pub fn command_for(command: &str, tests: &[TestName]) -> Option<String> {
     Some(format!("{} -run \"{pattern}\"", without_option(command, "-run")))
 }
 
+/// The `go test` command line that runs what `command`, of all packages, does of the package
+/// `group` only, as it is named in `module`.
+pub fn command_for_group(command: &str, group: &str, module: Option<&str>) -> Option<String> {
+    let all_packages = command.starts_with("go test") && is_one_program(command) && command.ends_with(ALL_PACKAGES);
+    let package = match module == Some(group) {
+        true => ".".to_string(),
+        false => format!("./{group}"),
+    };
+    all_packages.then(|| format!("{} \"{package}\"", command.trim_end_matches(ALL_PACKAGES)))
+}
+
 /// A pattern `name` matches, of nothing a shell or a pattern has a use for: another character
 /// stands for any.
 fn pattern_of(name: &str) -> String {
@@ -144,9 +200,9 @@ fn pattern_of(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader as _, TestReading};
+    use code_code_core::plugin::{TestListReader, TestName, TestOutcome, TestPlace, TestReader as _, TestReading};
 
-    use super::{GoTestReader, TEST_ALL, command_for};
+    use super::{GoListReader, GoTestReader, TEST_ALL, command_for, command_for_group};
 
     /// What Go 1.26 printed, its times and most of a panic's stack left out.
     const OUTPUT: &str = r#"{"ImportPath":"example.com/shop/broken [example.com/shop/broken.test]","Action":"build-output","Output":"broken/broken_test.go:5:28: declared and not used: y\n"}
@@ -229,5 +285,27 @@ mod tests {
         assert_eq!(several, r#"go test -json ./... -run "^(TestAdds|TestTable)$""#);
         assert_eq!(again(&several, &[adds]).as_deref(), Some(r#"go test -json ./... -run "^TestAdds$""#), "in place of those named before");
         assert_eq!(again("go vet ./... && go test ./...", &[]), None);
+    }
+
+    /// The groups `reader` finds in `output`, each with its tests.
+    fn listed(mut reader: impl TestListReader, output: &str) -> Vec<(String, Vec<String>)> {
+        output.lines().for_each(|line| reader.read(line));
+        Box::new(reader).found().into_iter().map(|group| (group.name, group.tests)).collect()
+    }
+
+    #[test]
+    fn a_list_has_each_packages_tests_also_when_one_does_not_build() {
+        let output = "# example.com/shop/bad [example.com/shop/bad.test]\nbad/b_test.go:3:28: undefined: y\nTestRoot\nok  \texample.com/shop\t0.002s\nFAIL\texample.com/shop/bad [build failed]\n\
+            TestAdds\nExampleCart_second\nok  \texample.com/shop/cart\t0.002s\n?   \texample.com/shop/none\t[no test files]\nFAIL";
+        let wanted = vec![("example.com/shop".to_string(), vec!["TestRoot".to_string()]), ("cart".to_string(), vec!["TestAdds".to_string(), "ExampleCart_second".to_string()])];
+        assert_eq!(listed(GoListReader::new(Some("example.com/shop".into())), output), wanted);
+    }
+
+    #[test]
+    fn a_package_runs_by_its_folder() {
+        let module = Some("example.com/shop");
+        assert_eq!(command_for_group(TEST_ALL, "cart", module).unwrap(), r#"go test -json "./cart""#);
+        assert_eq!(command_for_group(TEST_ALL, "example.com/shop", module).unwrap(), r#"go test -json ".""#);
+        assert_eq!(command_for_group("go test -json ./cart", "cart", module), None);
     }
 }

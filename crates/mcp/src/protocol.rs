@@ -41,7 +41,7 @@ output with `get_terminal_output` and end them with `stop`.";
 
 /// What the agent of a chat's thread, whose project has files, is told of testing it.
 const TESTING: &str = "Run the project's tests with `run_tests` rather than in a shell of your own: runs take turns on the machine, \
-and the user sees them in the thread named Tests under yours. Give a `command` that runs only the tests your change touches, \
+and the user sees them in the Tests tab. Give a `command` that runs only the tests your change touches, \
 when you know them. Once you have nothing else to do, end your turn: a message starting with \"[code-code, not the user]\" \
 wakes you with the report.";
 

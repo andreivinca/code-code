@@ -10,14 +10,14 @@ use code_code_core::explorer::dir_id;
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProgramChoice, ProjectFolder, ProjectModel, RowAction, RowCommand,
-    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, TestName, TestReader,
+    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, TestGroup, TestName, TestReader, TestSearch, TestSearchBy, TestSearchNeeds,
 };
 use code_code_core::{explorer, paths};
 use serde_json::{Value, json};
 
 use crate::diagnostics::parse_diagnostic;
 use crate::packages::{MainPackage, MainPackages, packages_under, slash_rel};
-use crate::test_output::{self, GoTestReader};
+use crate::test_output::{self, GoListReader, GoTestReader};
 use crate::{delve, gopls, toolchain};
 
 /// Built for the debugger: no optimizations, nothing inlined.
@@ -221,6 +221,15 @@ impl ProjectModel for GoProject {
 
     fn command_for_tests(&self, command: &str, tests: &[TestName]) -> Option<String> {
         test_output::command_for(command, tests)
+    }
+
+    fn test_search(&self) -> Option<TestSearch> {
+        let by = TestSearchBy::Command { line: test_output::LIST_ALL.to_string(), reader: Box::new(GoListReader::new(self.module.clone())) };
+        Some(TestSearch { needs: TestSearchNeeds::Build, by })
+    }
+
+    fn command_for_group(&self, command: &str, group: &TestGroup) -> Option<String> {
+        test_output::command_for_group(command, &group.name, self.module.as_deref())
     }
 
     fn tool_dirs(&self) -> Vec<PathBuf> {

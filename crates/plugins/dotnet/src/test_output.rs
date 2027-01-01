@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
-use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader, TestReading, is_one_program, without_option};
+use code_code_core::plugin::{TestGroup, TestGroups, TestListReader, TestName, TestOutcome, TestPlace, TestReader, TestReading, is_one_program, without_option};
 use serde_json::Value;
 
 /// What the tests are in that say no class, while several test projects run: MSTest's.
@@ -62,6 +62,18 @@ impl TestPlatform {
     /// The command line that runs all the tests of `solution`, a solution or project file of
     /// the folder it runs in, naming each.
     pub fn command(self, solution: &str, configuration: &str) -> String {
+        match self {
+            Self::VsTest => self.command_with(solution, configuration, "--logger \"console;verbosity=normal\""),
+            Self::Testing => self.command_with(solution, configuration, "--output Detailed"),
+        }
+    }
+
+    /// The command line that builds the same tests and lists them.
+    pub fn list_command(self, solution: &str, configuration: &str) -> String {
+        self.command_with(solution, configuration, "--list-tests")
+    }
+
+    fn command_with(self, solution: &str, configuration: &str, options: &str) -> String {
         let kind = if solution.ends_with("proj") {
             "--project"
         } else {
@@ -69,8 +81,8 @@ impl TestPlatform {
         };
         match self {
             // NUnit names its tests without their class unless asked.
-            Self::VsTest => format!("dotnet test \"{solution}\" -c \"{configuration}\" --logger \"console;verbosity=normal\" -- NUnit.DisplayName=FullName"),
-            Self::Testing => format!("dotnet test {kind} \"{solution}\" -c \"{configuration}\" --output Detailed"),
+            Self::VsTest => format!("dotnet test \"{solution}\" -c \"{configuration}\" {options} -- NUnit.DisplayName=FullName"),
+            Self::Testing => format!("dotnet test {kind} \"{solution}\" -c \"{configuration}\" {options}"),
         }
     }
 }
@@ -153,17 +165,70 @@ impl DotNetTestReader {
         readings
     }
 
-    /// The test a result names: in its class, when it says it, else in the assembly `from`.
     fn test(&self, name: &str, from: Option<String>) -> TestName {
-        if let Some((class, method)) = in_class(name) {
-            return TestName { group: class.to_string(), name: method.to_string() };
-        }
-        let only = match self.assemblies.as_slice() {
-            [assembly] => Some(assembly.clone()),
-            _ => None,
-        };
-        TestName { group: from.or(only).unwrap_or_else(|| NO_CLASS.to_string()), name: name.to_string() }
+        test(name, from, &self.assemblies)
     }
+}
+
+/// Reads what [`TestPlatform::list_command`] prints: the tests, indented, for
+/// Microsoft.Testing.Platform after their assembly.
+///
+/// ```text
+/// Test run for /w/Shop.Tests/bin/Debug/net10.0/Shop.Tests.dll (.NETCoreApp,Version=v10.0)
+/// The following Tests are available:
+///     Shop.Tests.CartTests.Adds
+/// ```
+///
+/// ```text
+/// Discovered 1 tests in assembly - /w/Shop.Tests/bin/Debug/net10.0/Shop.Tests.dll (net10.0|x64)
+///   Shop.Tests.CartTests.Adds
+/// ```
+#[derive(Default)]
+pub struct DotNetListReader {
+    assemblies: Vec<String>,
+    /// Whether the lines that are indented are tests, as they are not while it builds.
+    lists: bool,
+    /// The assembly the next tests are in, when that is told.
+    from: Option<String>,
+    /// Each test, and the assembly it is in.
+    tests: Vec<(String, Option<String>)>,
+}
+
+impl TestListReader for DotNetListReader {
+    fn read(&mut self, line: &str) {
+        if let Some(assembly) = line.strip_prefix("Test run for ").and_then(assembly) {
+            self.assemblies.push(assembly);
+        } else if line.starts_with("The following Tests are available:") {
+            self.lists = true;
+        } else if let Some((_, path)) = line.strip_prefix("Discovered ").and_then(|rest| rest.split_once(" in assembly - ")) {
+            self.from = assembly(path);
+            self.lists = true;
+        } else if self.lists && line.starts_with("  ") && !line.contains(" -> ") {
+            self.tests.push((line.trim().to_string(), self.from.clone()));
+        }
+    }
+
+    fn found(self: Box<Self>) -> Vec<TestGroup> {
+        let mut found = TestGroups::default();
+        for (name, from) in self.tests {
+            let test = test(&name, from, &self.assemblies);
+            found.add(&test.group, &test.name);
+        }
+        found.into_groups()
+    }
+}
+
+/// The test called `name`: in its class, when it says it, else in the assembly `from`, or the
+/// only one of `assemblies`.
+fn test(name: &str, from: Option<String>, assemblies: &[String]) -> TestName {
+    if let Some((class, method)) = in_class(name) {
+        return TestName { group: class.to_string(), name: method.to_string() };
+    }
+    let only = match assemblies {
+        [assembly] => Some(assembly.clone()),
+        _ => None,
+    };
+    TestName { group: from.or(only).unwrap_or_else(|| NO_CLASS.to_string()), name: name.to_string() }
 }
 
 /// The name and the outcome `line` tells with one of `results`, without the time at its end,
@@ -239,9 +304,9 @@ fn filter(test: &TestName) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader as _, TestReading};
+    use code_code_core::plugin::{TestListReader, TestName, TestOutcome, TestPlace, TestReader as _, TestReading};
 
-    use super::{DotNetTestReader, TestPlatform, command_for};
+    use super::{DotNetListReader, DotNetTestReader, TestPlatform, command_for};
 
     /// What .NET 10 printed of an xUnit and an MSTest project, most of the stack traces left out.
     const VSTEST: &str = r#"  Determining projects to restore...
@@ -376,5 +441,34 @@ Test run summary: Failed!
         std::fs::write(dir.join("src").join("global.json"), "{}").unwrap();
         assert_eq!(TestPlatform::of(&dir.join("src")), TestPlatform::VsTest);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The groups `reader` finds in `output`, each with its tests.
+    fn listed(mut reader: impl TestListReader, output: &str) -> Vec<(String, Vec<String>)> {
+        output.lines().for_each(|line| reader.read(line));
+        Box::new(reader).found().into_iter().map(|group| (group.name, group.tests)).collect()
+    }
+
+    #[test]
+    fn a_list_has_the_tests_of_each_class_and_of_each_assembly_that_says_none() {
+        let vstest = r"  Determining projects to restore...
+  Shop.xunit -> /w/xunit/bin/Debug/net10.0/Shop.xunit.dll
+Test run for /w/xunit/bin/Debug/net10.0/Shop.xunit.dll (.NETCoreApp,Version=v10.0)
+The following Tests are available:
+  Shop.mstest -> /w/mstest/bin/Debug/net10.0/Shop.mstest.dll
+    Shop.X.PriceTests.Adds
+    Shop.X.PriceTests.Table(n: 1)
+Test run for /w/mstest/bin/Debug/net10.0/Shop.mstest.dll (.NETCoreApp,Version=v10.0)
+The following Tests are available:
+    Rows (1)";
+        let wanted = vec![("Shop.X.PriceTests".to_string(), vec!["Adds".to_string(), "Table(n: 1)".to_string()]), ("Other tests".to_string(), vec!["Rows (1)".to_string()])];
+        assert_eq!(listed(DotNetListReader::default(), vstest), wanted);
+        let platform = r"  Newer.Tests succeeded
+Discovering tests from /w/t/bin/Debug/net10.0/Newer.Tests.dll (net10.0|x64)
+Discovered 2 tests in assembly - /w/t/bin/Debug/net10.0/Newer.Tests.dll (net10.0|x64)
+  Adds
+  Rows (1)
+Discovered 2 tests.";
+        assert_eq!(listed(DotNetListReader::default(), platform), vec![("Newer.Tests.dll".to_string(), vec!["Adds".to_string(), "Rows (1)".to_string()])]);
     }
 }

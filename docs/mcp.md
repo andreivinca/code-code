@@ -129,7 +129,8 @@ work on workpc. Every tool that acts on a project takes it.
 | `get_status` | `project` | Project path and kind, status text, `language_server` while the project's language server starts, loads or indexes (`language`, `work`, `message`, `percentage`), open files, terminal tabs (including stable IDs and input capabilities), `bottom_panel` (all tabs and Debug sections), `navigation` (current location and available history directions), and `run`: its `state`, what it `starts`, `how`, the run menu's `options` (each section with its choices, `id`, `label`, `selected`), the plugin's `details` (for .NET: solution, startup projects, `project_details`, `launch_profile_details`; for Node.js: `package`, `package_manager`, `script`, `scripts`, `dependencies_installed`; for Go: `module`, `main_packages`, `startup`, `configuration`, `go`; for Rust: `workspace_root`, `target_dir`, `packages` with their `programs` (binaries and examples, each with its `choice` id), `startup`, `configuration`, `cargo`) and the last build's counts. |
 | `build` | `project`, `target` (`all` or `startup`), `rebuild`, `severity` (`all`, `error` or `warning`; default all), `max_diagnostics` (default 200), `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project`, `severity`, `max_diagnostics` | Build report of the last build. |
-| `run_tests` | `project`, `command` (default the usual one of the project's kind, see [Testing](#testing)), or `again` (a `run_id`) with `failed` or `test` for only some of its tests | Saves the documents and runs the command in the project's folder, once the runs asked for before it on the machine ended. Returns at once: `run_id`, `state`, `wakes_you` and `kept_in`. Only some of a run's tests run again when its command is a plain one of those. |
+| `find_tests` | `project`, `group` and `match` (only the tests of that group, or whose names have that text), `refresh` (default false: those found before), `wait` (default true), `timeout_seconds` (default 600) | The project's tests without running them: `state` (`found`, `queued`, `searching`, `failed`), `count`, `groups` (each a package, class or file, with its `count` and `tests`), `found_at_ms` and `failure`, why not all were found. A file whose tests are not known has the `count` null. More than 200 tests are only counted, unless a `group` or a `match` is given. See [Testing](#testing) for what finding them takes. |
+| `run_tests` | `project`, `command` (default the usual one of the project's kind, see [Testing](#testing)), `group` and `test` for only those of the tests `find_tests` found; or `again` (a `run_id`) with `failed` or `test` for only some of its tests | Saves the documents and runs the command in the project's folder, once the runs asked for before it on the machine ended. Returns at once: `run_id`, `state` and `wakes_you`. Only some of a run's tests run again when its command is a plain one of those. |
 | `list_test_runs` | `project` | `runs`, those that wait or run and the last 20 that ended, each with `run_id`, `state` (`queued`, `running`, `passed`, `failed`, `stopped`, `not_started`), `command`, `passed`, `failed`, `ignored` and `expected`; and `commands`, those known to test the project. |
 | `get_test_run` | `project`, `run_id` (default the last asked for), `lines` (default 0), `wait` (default false), `timeout_seconds` (default 600) | As `list_test_runs`, with `exit_code`, `took_ms`, `failures` (at most 50: `group`, `name`, `details`, each cut to its start) and `reason`, the end of the output when it failed and no test did. `lines` adds `output`, the last lines printed. |
 | `stop_test_run` | `project`, `run_id` (default the last asked for) | Ends the run with all it started, or takes it out of the queue. |
@@ -157,7 +158,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `open_file` | `path` (required), `line`, `column`, `project` | Shows the file at the requested one-based line and column in the calling client. Without an associated client, the last active editor or viewer for the workspace receives the jump. The host editor handles it when there is no active remote target. |
 | `navigate_back` / `navigate_forward` | `project` | Alt+Left / Alt+Right within that project's editor history. Defaults to the selected project; specifying a project selects it first. Returns `moved`, `location` (`path`, 1-based `line` and character `column`, or null), `can_go_back`, and `can_go_forward`. Empty history returns `moved: false`. Histories are separate for every project. |
 | `reveal_in_explorer` | `path` (default: the active file), `project` | Selects the file in the explorer, its folders opened and its row scrolled into view, as Sync with Active Document (Ctrl+[) does, and switches the UI to its project. Returns `revealed` (the file) and `project`. |
-| `open_test` | `test` (required, a test's name), `run_id` (default the last asked for), `project` | Shows the details of that test of the run in an editor tab, as clicking it in the Tests panel does: how it ended, where it failed and what it printed. Returns `run_id`, `group` and `test`. |
+| `open_test` | `test` (required, a test's name), `run_id` (default the last asked for), `project` | Shows the details of that test in an editor tab, as clicking it in the Tests panel does: how it ended in the run, where it failed and what it printed, and then how it ends in the runs to come. One that is not in the last run but was found shows too. Returns `run_id`, `group` and `test`. |
 | `set_breakpoints` | `project`, `path` (required), `lines` (required, 1-based; empty removes) | Replaces the file's breakpoints; running debuggers get them at once. Returns all breakpoints. |
 | `list_breakpoints` | `project` | Each file with breakpoints and its lines. |
 | `get_debug_state` | `project`, `frame` (default 0), `depth` (default 1), `wait` (default false), `timeout_seconds` (default 30) | Debug state (below). With `wait`, returns once an app pauses or debugging ends, or at the timeout. |
@@ -307,12 +308,11 @@ by the person in the Chat panel, or by an agent they gave that authority to (`an
 
 `run_tests` is for agents and people alike: one run at a time goes on a machine, whoever asks, the
 others wait for their turn. When the agent of a chat's thread calls it, `wakes_you` is true: it ends
-its turn, and a message in its thread wakes it with the report. The run shows in the thread
-`kept_in`, named **Tests**, under its own, where no agent works meanwhile. Any other caller, one on
-another machine too, waits with `get_test_run` and `wait: true`. A run asked for `again` by someone who is no
-thread's agent is kept in the thread of the first one, and wakes nobody.
+its turn, and a message in its thread wakes it with the report. Any other caller, one on
+another machine too, waits with `get_test_run` and `wait: true`. The user sees every run in the **Tests** tab
+of the right panel; those they start there wake nobody.
 
-Stopping or closing the thread that asked, or closing its **Tests** thread, stops its runs. An agent
+Stopping or closing the thread that asked stops its runs. An agent
 whose run ended because code-code did is told so when code-code starts again. The tests
 themselves are read from the output of the commands below; of any other command, only how it
 ended and what it printed.
@@ -323,6 +323,10 @@ ended and what it printed.
 | .NET | `dotnet test` on the solution, in the chosen configuration | `dotnet test` with `--logger "console;verbosity=normal"`; with Microsoft.Testing.Platform (`global.json`), `--output Detailed`, which cannot run only some tests again |
 | Go | `go test -json ./...` | `go test` with `-json` |
 | Node.js | the package's `test` script, after installing missing dependencies | a script that starts Jest, Vitest, Mocha or `node --test` |
+
+`find_tests` asks the project's kind for its tests, whatever command runs them. For Rust, .NET and Go it builds
+them, so it waits for its turn among the runs. For Node.js it only installs the dependencies, when they are
+missing. Jest and `node --test` name only the test files, and Go no subtests: those are known once they run.
 
 #### Working together
 

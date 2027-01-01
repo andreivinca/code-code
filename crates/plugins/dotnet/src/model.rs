@@ -10,7 +10,7 @@ use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::paths::same_path;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, Configuration, DebugSetup, Diagnostic, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu, RunSection, STARTUP_TITLE, Scan,
-    Settings, StartPlan, TestName, TestReader, saved_text, unknown_section,
+    Settings, StartPlan, TestName, TestReader, TestSearch, TestSearchBy, TestSearchNeeds, saved_text, unknown_section,
 };
 use code_code_core::state::{legacy_path_key, path_key};
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ use crate::diagnostics::parse_diagnostic;
 use crate::explorer::{project_of, scan};
 use crate::solution::{self, RunProfile, RunTarget, Solution, SolutionFile};
 use crate::startup::Startup;
-use crate::test_output::{self, DotNetTestReader, TestPlatform};
+use crate::test_output::{self, DotNetListReader, DotNetTestReader, TestPlatform};
 use crate::toolchain::{TELEMETRY_OPTOUT, TEST_ENV};
 use crate::{netcoredbg, roslyn};
 
@@ -65,6 +65,11 @@ impl DotNetProject {
             Some(Startup::Project(ix)) => self.solution.projects[*ix].name.clone(),
             None => "<No startup project>".into(),
         }
+    }
+
+    /// The name of the solution's file, in the folder commands run in.
+    fn file_name(&self) -> String {
+        self.solution.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
     }
 
     /// The launchSettings profile the solution's project `ix` starts with: the one
@@ -281,8 +286,7 @@ impl ProjectModel for DotNetProject {
 
     /// All the tests of the solution, in the configuration F5 builds.
     fn test_commands(&self) -> Vec<String> {
-        let file = self.solution.path.file_name().unwrap_or_default().to_string_lossy();
-        vec![self.test_platform.command(&file, &self.configuration)]
+        vec![self.test_platform.command(&self.file_name(), &self.configuration)]
     }
 
     fn test_reader(&self, command: &str) -> Option<Box<dyn TestReader>> {
@@ -295,6 +299,11 @@ impl ProjectModel for DotNetProject {
 
     fn command_for_tests(&self, command: &str, tests: &[TestName]) -> Option<String> {
         test_output::command_for(command, tests)
+    }
+
+    fn test_search(&self) -> Option<TestSearch> {
+        let line = self.test_platform.list_command(&self.file_name(), &self.configuration);
+        Some(TestSearch { needs: TestSearchNeeds::Build, by: TestSearchBy::Command { line, reader: Box::new(DotNetListReader::default()) } })
     }
 
     fn parse_diagnostic(&self, line: &str) -> Option<Diagnostic> {

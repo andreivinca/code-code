@@ -2,7 +2,6 @@
 //! Domain model shared over the wire (PLAN §1.4).
 
 use crate::ids::*;
-use crate::test_runs::{TestRun, ThreadTests};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -229,9 +228,6 @@ pub struct Thread {
     /// them: one sent again is not taken for a new one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped_messages: Vec<MessageId>,
-    /// Set on a thread for the test runs of another (`Request::OpenTests`): how they stand.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tests: Option<ThreadTests>,
 }
 
 /// Who started a thread, which decides what its agent is told.
@@ -465,11 +461,6 @@ impl Thread {
         self.parent.as_ref().filter(|parent| parent.aside).map(|parent| &parent.thread_id)
     }
 
-    /// The thread whose test runs go to this one, if it is for those.
-    pub fn tests_of(&self) -> Option<&ThreadId> {
-        self.parent.as_ref().filter(|_| self.tests.is_some()).map(|parent| &parent.thread_id)
-    }
-
     /// Lead conversations and legacy conversations without a project binding.
     pub fn belongs_to_lead(&self) -> bool {
         self.ide_binding.is_none() && self.role != Some(ChatRole::Project)
@@ -556,7 +547,6 @@ impl Thread {
             private_created,
             seen_branch,
             dropped_messages,
-            tests,
         } = self;
         Thread {
             id: id.clone(),
@@ -596,7 +586,6 @@ impl Thread {
             private_created: *private_created,
             seen_branch: seen_branch.clone(),
             dropped_messages: dropped_messages.clone(),
-            tests: tests.clone(),
         }
     }
 }
@@ -1169,10 +1158,6 @@ pub enum ItemBody {
     },
     Error {
         text: String,
-    },
-    /// A test run code-code made of the thread's project, in no turn.
-    TestRun {
-        run: TestRun,
     },
 }
 

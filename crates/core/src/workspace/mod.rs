@@ -57,7 +57,10 @@ pub use run::{BuildReport, BuildState, RunState};
 pub use state::{ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
 pub use tab_list::TabList;
 pub use terminals::TerminalAction;
-pub use test_runs::{TestCase, TestCounts, TestReport, TestRow, TestRun, TestRunEnd, TestRunState, TestRunSummary, TestsAgain};
+pub use test_runs::{
+    CommandProgress, FoundSummary, TestCase, TestCounts, TestEnding, TestReport, TestRow, TestRun, TestRunEnd, TestRunState, TestRunSummary, TestSearchStage, TestSearchStatus, TestsAgain,
+    TestsAsked,
+};
 
 use crate::debugger::Breakpoints;
 use crate::events::{Event, Events, WorkspaceId};

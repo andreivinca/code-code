@@ -131,6 +131,24 @@ impl PackageManager {
         self.with_args(&command, args)
     }
 
+    /// The command line that runs `program`, one of a dependency, with its arguments; a
+    /// variable set before it stays before it.
+    pub fn program_command(self, program: &str) -> String {
+        let start = match self {
+            // Never one that is not installed.
+            Self::Npm => "npx --no-install",
+            Self::Pnpm => "pnpm exec",
+            Self::Yarn => "yarn run",
+            Self::Bun => "bun run",
+        };
+        let words: Vec<&str> = program.split_whitespace().collect();
+        let variables = words.iter().take_while(|word| word.contains('=')).count();
+        let (variables, words) = words.split_at(variables);
+        // Node.js itself is no dependency.
+        let start = (words.first() != Some(&"node")).then_some(start);
+        variables.iter().copied().chain(start).chain(words.iter().copied()).collect::<Vec<_>>().join(" ")
+    }
+
     /// `command`, which runs a script with this tool, with more `args` for the script.
     pub fn with_args(self, command: &str, args: &str) -> String {
         let start = match self {
@@ -218,5 +236,12 @@ mod tests {
         let (dir, package) = read_package(&[("package.json", "{ \"scripts\": ")]);
         assert!(package.is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_program_of_a_dependency_runs_after_the_variables_set_for_it() {
+        assert_eq!(PackageManager::Npm.program_command("vitest list"), "npx --no-install vitest list");
+        assert_eq!(PackageManager::Pnpm.program_command("TZ=UTC jest --listTests"), "TZ=UTC pnpm exec jest --listTests");
+        assert_eq!(PackageManager::Npm.program_command("node node_modules/jest/bin/jest.js --listTests"), "node node_modules/jest/bin/jest.js --listTests");
     }
 }

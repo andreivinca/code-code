@@ -326,17 +326,21 @@ impl Documents {
     }
 }
 
-/// The details of a test as Markdown: how it ended, where it failed and what it printed.
+/// The details of a test as Markdown: how it ended, where it failed and what it printed, or that
+/// it did not run.
 fn test_details(test: &TestReport) -> String {
-    let outcome = match test.outcome {
+    let Some(ending) = &test.ending else {
+        return format!("**{}**\n\n{} · not run yet\n", test.test.name, test.test.group);
+    };
+    let outcome = match ending.outcome {
         TestOutcome::Passed => "passed",
         TestOutcome::Failed => "failed",
         TestOutcome::Ignored => "ignored",
     };
-    let place = test.place.as_ref().map(|place| format!(" · {}:{}", place.path.display(), place.line)).unwrap_or_default();
+    let place = ending.place.as_ref().map(|place| format!(" · {}:{}", place.path.display(), place.line)).unwrap_or_default();
     let mut text = format!("**{}**\n\n{} · {outcome}{place}\n", test.test.name, test.test.group);
-    if !test.details.is_empty() {
-        text.push_str(&format!("\n```\n{}\n```\n", test.details));
+    if !ending.details.is_empty() {
+        text.push_str(&format!("\n```\n{}\n```\n", ending.details));
     }
     text
 }

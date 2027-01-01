@@ -337,9 +337,6 @@ const CROWN: &str = "icons/crown.svg";
 /// What is inside the line of [`CROWN`].
 pub(crate) const CROWN_FILLING: &str = "icons/crown-fill.svg";
 
-/// Lucide's flask without its bottom right corner, where a small computer stands.
-pub(crate) const FLASK_BESIDE_COMPUTER: &str = "icons/flask-beside-computer.svg";
-
 /// Drawings of our own that aren't Lucide's.
 fn own_svg(path: &str) -> Option<&'static [u8]> {
     Some(match path {
@@ -347,7 +344,6 @@ fn own_svg(path: &str) -> Option<&'static [u8]> {
         crate::spinner::DOTTED_RING => include_bytes!("../assets/spinner/dotted-ring.svg"),
         CROWN => include_bytes!("../assets/icons/crown.svg"),
         CROWN_FILLING => include_bytes!("../assets/icons/crown-fill.svg"),
-        FLASK_BESIDE_COMPUTER => include_bytes!("../assets/icons/flask-beside-computer.svg"),
         _ => return None,
     })
 }
@@ -370,11 +366,6 @@ mod tests {
         assert_eq!(IconName::Crown.path().as_ref(), CROWN);
         assert_eq!(Assets.load(CROWN).unwrap().as_deref(), Some(include_bytes!("../assets/icons/crown.svg").as_slice()));
         assert!(Assets.load(CROWN_FILLING).unwrap().is_some());
-    }
-
-    #[test]
-    fn the_flask_beside_a_computer_is_bundled() {
-        assert!(Assets.load(FLASK_BESIDE_COMPUTER).unwrap().is_some());
     }
 
     #[test]

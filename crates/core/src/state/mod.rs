@@ -328,7 +328,7 @@ mod tests {
             "chat_agent_choices": [{ "dir": "/src/api", "agent": "claude", "model": "opus", "effort": "high", "permission_mode": "auto" }],
             "chat_threads_elsewhere": [{ "dir": "/home/me", "thread": "mockups" }],
             "followed_threads": [{ "by": "lead", "machine": "workpc", "thread": "t2", "started": true, "after_turn": "turn-1", "told": ["r1"] }],
-            "awaited_tests": [{ "by": "lead", "kept_in": "t3", "run": "7" }],
+            "awaited_tests": [{ "by": "lead", "run": "7" }],
             "thread_selections": [{ "project": "/src/api", "thread": "t1" }],
             "bottom_panel_height": 240.0,
             "results_height": 180.0,

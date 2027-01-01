@@ -8,13 +8,14 @@ use code_code_core::explorer::dir_id;
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, CommandLine, DebugSetup, Diagnostic, ProjectFolder, ProjectModel, Refresh, RowAction, RowCommand, RunChoice, RunMenu, RunSection,
-    Scan, Settings, StartPlan, TestName, TestReader, is_one_program, save_text, saved_text, unknown_section,
+    Scan, Settings, StartPlan, TestGroup, TestName, TestReader, TestSearch, TestSearchBy, TestSearchNeeds, is_one_program, save_text, saved_text, unknown_section,
 };
 use serde_json::{Value, json};
 
 use crate::diagnostics::parse_diagnostic;
 use crate::js_debug;
 use crate::package::Package;
+use crate::test_files;
 use crate::test_runner::TestRunner;
 use crate::typescript;
 
@@ -73,6 +74,22 @@ impl NodeProject {
     /// What `command` runs its tests with: a runner it names itself, or its `test` script does.
     fn test_runner(&self, command: &str) -> Option<TestRunner> {
         TestRunner::of(command).or_else(|| TestRunner::of(self.package.test_script()?))
+    }
+
+    /// `command` without installing first, and the runner it starts, when it is the `test`
+    /// script alone, whose runner its arguments reach.
+    fn plain_test_command<'a>(&self, command: &'a str) -> Option<(&'a str, TestRunner)> {
+        let command = command.strip_prefix(&self.install_first()).unwrap_or(command);
+        let script = self.package.test_script().filter(|script| is_one_program(script))?;
+        let runner = TestRunner::of(script)?;
+        let is_plain = command.starts_with(&self.package.manager.test_command("")) && is_one_program(command) && runner.takes_args_after(script);
+        is_plain.then_some((command, runner))
+    }
+
+    /// A look for the files of Node.js's own runner, which lists no tests.
+    fn file_search(&self) -> TestSearch {
+        let (dir, installed) = (self.folder.dir.clone(), self.folder.dir.join(NODE_MODULES));
+        TestSearch { needs: TestSearchNeeds::Nothing, by: TestSearchBy::Look(Box::new(move || test_files::find(&dir, installed))) }
     }
 
     /// What the tests in no suite are in, where the files are not named.
@@ -207,17 +224,34 @@ impl ProjectModel for NodeProject {
         Some(self.test_runner(command)?.reader(command, self.tests_root()))
     }
 
-    /// For the `test` script alone, whose runner its arguments reach.
     fn command_for_tests(&self, command: &str, tests: &[TestName]) -> Option<String> {
-        let manager = self.package.manager;
-        let command = command.strip_prefix(&self.install_first()).unwrap_or(command);
+        let (command, runner) = self.plain_test_command(command)?;
+        let (command, chosen) = runner.choosing(command, tests, self.tests_root());
+        Some(self.package.manager.with_args(&command, &chosen))
+    }
+
+    /// The runner of the `test` script lists its tests, when it can and is all the script starts.
+    fn test_search(&self) -> Option<TestSearch> {
         let script = self.package.test_script().filter(|script| is_one_program(script))?;
         let runner = TestRunner::of(script)?;
-        if !command.starts_with(&manager.test_command("")) || !is_one_program(command) || !runner.takes_args_after(script) {
-            return None;
+        let Some(list) = runner.list_command(script) else {
+            return test_files::are_all_run_by(script).then(|| self.file_search());
+        };
+        let (needs, first) = match self.needs_install() {
+            true => (TestSearchNeeds::Install, self.install_first()),
+            false => (TestSearchNeeds::Nothing, String::new()),
+        };
+        let line = format!("{first}{}", self.package.manager.program_command(&list));
+        Some(TestSearch { needs, by: TestSearchBy::Command { line, reader: runner.list_reader(self.tests_root(), &self.folder.dir) } })
+    }
+
+    fn command_for_group(&self, command: &str, group: &TestGroup) -> Option<String> {
+        let (plain, runner) = self.plain_test_command(command)?;
+        if runner.groups_are_files() || group.tests.is_empty() {
+            return Some(self.package.manager.with_args(plain, &runner.choosing_file(&group.name)));
         }
-        let (command, chosen) = runner.choosing(command, tests, self.tests_root());
-        Some(manager.with_args(&command, &chosen))
+        let tests: Vec<TestName> = group.tests.iter().map(|test| TestName { group: group.name.clone(), name: test.clone() }).collect();
+        self.command_for_tests(command, &tests)
     }
 
     fn parse_diagnostic(&self, line: &str) -> Option<Diagnostic> {

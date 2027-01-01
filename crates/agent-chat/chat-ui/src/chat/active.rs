@@ -19,7 +19,7 @@ use code_code_touch_kit::{BRANCH_LINE, Branch, tree};
 use loft_protocol::{ThreadId, ThreadStatus};
 
 use super::{ChatView, Family, families, in_family_order};
-use crate::active::{ActiveDot, DOT_SIZE, DotState, ThreadSet, dot, mark, shown_dots, tests_progress};
+use crate::active::{ActiveDot, DOT_SIZE, DotState, ThreadSet, dot, shown_dots};
 use crate::brand::agent_logo;
 use crate::closing::{ThreadClose, close_idle};
 use crate::press::ClaimsPress as _;
@@ -572,7 +572,6 @@ pub trait ThreadSwitch: Sized + 'static {
             }
         });
         let waits_for = dot_of.says().filter(|_| dot_of.state.waits).map(SharedString::from);
-        let tests = tests_progress(&dot_of, p);
         let close = (!closed).then(|| div()
             .id(SharedString::from(format!("close-active-{key}"))).test_support()
             .flex_none()
@@ -604,7 +603,7 @@ pub trait ThreadSwitch: Sized + 'static {
             .when(!palette, |row| row.rounded(px(7.)).when(selected, |row| row.bg(p.selected)))
             .when(!selected, |row| row.hover(|d| d.bg(p.hover)))
             .when_some(waits_for, |row, says| row.tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx)))
-            .when(!closed, |row| row.child(mark(&dot_of, p)))
+            .when(!closed, |row| row.child(dot(dot_of.state, p)))
             .children(agent_logo(&dot_of.harness, px(16.), p))
             .child(v_flex().flex_1().min_w_0()
                 .child(div().truncate()
@@ -613,7 +612,6 @@ pub trait ThreadSwitch: Sized + 'static {
                     .when(dot_of.state.lead, |d| d.text_color(p.lead))
                     .child(dot_of.title))
                 .children(project.map(|name| div().truncate().text_xs().text_color(p.muted_foreground).child(name))))
-            .children(tests)
             .children(word)
             .children(close);
         content.claims_press().on_click(cx.listener(move |this, _, _, cx| {

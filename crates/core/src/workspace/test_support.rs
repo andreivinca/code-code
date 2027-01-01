@@ -11,7 +11,7 @@ use std::time::Duration;
 use super::{Session, Workspace};
 use crate::events::Events;
 use crate::explorer::Node;
-use crate::plugin::{BuildPlan, BuildScope, CommandLine, Diagnostic, ProjectModel, RunMenu, Scan, TestName, TestOutcome, TestReader, TestReading};
+use crate::plugin::{BuildPlan, BuildScope, CommandLine, Diagnostic, ProjectModel, RunMenu, Scan, TestGroup, TestGroups, TestListReader, TestName, TestOutcome, TestReader, TestReading, TestSearch, TestSearchBy, TestSearchNeeds};
 use crate::runtime::Model;
 use crate::state::AppState;
 use crate::test_queue::TestQueue;
@@ -36,11 +36,18 @@ pub(super) fn scratch_dir(name: &str) -> PathBuf {
 pub(super) struct SampleProject {
     dir: PathBuf,
     held: RefCell<Option<Receiver<()>>>,
+    /// The command that lists its tests, each a line of its group and its name, and what it needs.
+    list_tests: Option<(String, TestSearchNeeds)>,
 }
 
 impl SampleProject {
     pub(super) fn new(dir: &Path, held: Option<Receiver<()>>) -> Self {
-        Self { dir: dir.to_path_buf(), held: RefCell::new(held) }
+        Self { dir: dir.to_path_buf(), held: RefCell::new(held), list_tests: None }
+    }
+
+    /// It, with its tests listed by `command`.
+    pub(super) fn listing_tests(self, command: &str, needs: TestSearchNeeds) -> Self {
+        Self { list_tests: Some((command.to_string(), needs)), ..self }
     }
 }
 
@@ -95,6 +102,17 @@ impl ProjectModel for SampleProject {
         Some(Box::new(SampleReader))
     }
 
+    /// Only for a project that lists its tests.
+    fn command_for_tests(&self, command: &str, tests: &[TestName]) -> Option<String> {
+        self.list_tests.as_ref()?;
+        Some(tests.iter().fold(command.to_string(), |command, test| format!("{command}; echo ok {}", test.name)))
+    }
+
+    fn test_search(&self) -> Option<TestSearch> {
+        let (line, needs) = self.list_tests.clone()?;
+        Some(TestSearch { needs, by: TestSearchBy::Command { line, reader: Box::new(SampleListReader::default()) } })
+    }
+
     fn parse_diagnostic(&self, line: &str) -> Option<Diagnostic> {
         let file = line.strip_prefix("error: ")?;
         Some(Diagnostic { file: self.dir.join(file), line: 1, column: 1, is_error: true, code: String::new(), message: String::new() })
@@ -113,5 +131,21 @@ impl TestReader for SampleReader {
         };
         let ended = line.split_once(' ').and_then(|(said, name)| Some(TestReading::Ended { test: TestName { group: "sample".into(), name: name.into() }, outcome: outcome(said)? }));
         ended.into_iter().collect()
+    }
+}
+
+/// Reads the tests a [`SampleProject`] lists: a group and a name a line.
+#[derive(Default)]
+struct SampleListReader(TestGroups);
+
+impl TestListReader for SampleListReader {
+    fn read(&mut self, line: &str) {
+        if let Some((group, test)) = line.split_once(' ') {
+            self.0.add(group, test);
+        }
+    }
+
+    fn found(self: Box<Self>) -> Vec<TestGroup> {
+        self.0.into_groups()
     }
 }

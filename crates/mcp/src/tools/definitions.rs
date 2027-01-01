@@ -43,16 +43,30 @@ impl Tool {
                     "timeout_seconds": timeout(defaults::BUILD_TIMEOUT),
                 }), &[]),
             }),
+            Tool::FindTests => json!({
+                "name": name,
+                "title": "Find tests",
+                "description": "The project's tests, by package, class or file (group), without running them. They are found once, and again with refresh=true, e.g. after you added one. Finding them builds a Rust, .NET or Go project, once the test runs before it on this machine ended, and installs missing dependencies of a Node.js package. state is found, queued, searching or failed; failure says why not all were found. Jest and node --test name only the files, whose count is null; Go not the subtests. More than 200 tests are only counted by group: name a group or a match to read their names.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "group": { "type": "string", "description": "Only the tests of this group." },
+                    "match": { "type": "string", "description": "Only the tests whose names have this text." },
+                    "refresh": { "type": "boolean", "description": "Find them again (default false).", "default": false },
+                    "wait": wait("they are found", true),
+                    "timeout_seconds": timeout(defaults::TESTS_TIMEOUT),
+                }), &[]),
+            }),
             Tool::RunTests => json!({
                 "name": name,
                 "title": "Run tests",
-                "description": "Run the project's tests, in place of running them in a shell: in its folder, with the files as they are (unsaved documents are saved first), once the runs before it on this machine ended, since they take turns. Answers at once with run_id and state. When you are the agent of a thread, wakes_you says that a message starting with [code-code, not the user] tells you how it went: end your turn meanwhile, and do not poll. The run shows in the thread named Tests under yours (kept_in). Otherwise wait with get_test_run.",
+                "description": "Run the project's tests, in place of running them in a shell: in its folder, with the files as they are (unsaved documents are saved first), once the runs before it on this machine ended, since they take turns. Answers at once with run_id and state. When you are the agent of a thread, wakes_you says that a message starting with [code-code, not the user] tells you how it went: end your turn meanwhile, and do not poll. The user sees the run in the Tests tab. Otherwise wait with get_test_run.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "command": { "type": "string", "description": "The command line, run in the system's shell, e.g. to run only some tests. Default: the usual one of the project's kind (cargo test, dotnet test, go test -json, or the package's test script); a kind without one needs it." },
                     "again": { "type": "string", "description": "A run (run_id) to run again with its own command, in place of command." },
                     "failed": { "type": "boolean", "description": "With again: only its tests that failed (default false).", "default": false },
-                    "test": { "type": "string", "description": "With again: only its test of this name, as failures names it." },
+                    "test": { "type": "string", "description": "Only the test of this name: of the run again names, as its failures name it; else one find_tests found, or of group." },
+                    "group": { "type": "string", "description": "Without again: only the tests of this group, as find_tests names it, or only test of it." },
                 }), &[]),
             }),
             Tool::ListTestRuns => json!({

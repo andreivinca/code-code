@@ -99,7 +99,7 @@ pub enum Content {
     View(View),
     /// An image file, shown as a picture; frontends read its bytes ([`Workspace::image_bytes`](crate::workspace::Workspace::image_bytes)).
     Image,
-    /// A test of a run that ended, with what it printed.
+    /// A test, with how it ended last and what it printed.
     Test(TestReport),
 }
 

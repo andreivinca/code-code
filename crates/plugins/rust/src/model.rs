@@ -9,14 +9,14 @@ use code_code_core::explorer::{dir_id, file_id};
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProgramChoice, ProjectFolder, ProjectModel, RowAction, RowCommand,
-    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, TestName, TestReader,
+    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, TestGroup, TestName, TestReader, TestSearch, TestSearchBy, TestSearchNeeds,
 };
 use code_code_core::{explorer, paths};
 use serde_json::{Value, json};
 
 use crate::cargo::{Fingerprint, Package, Program, ProgramKind, Workspace};
 use crate::diagnostics::parse_diagnostic;
-use crate::test_output::{self, CargoTestReader};
+use crate::test_output::{self, CargoListReader, CargoTestReader};
 use crate::{codelldb, rust_analyzer, toolchain};
 
 /// Cargo's `release` profile (`--release`).
@@ -263,9 +263,8 @@ impl ProjectModel for RustProject {
         self.cargo_build(&rest)
     }
 
-    /// All the tests of the workspace, going on after a package whose tests fail.
     fn test_commands(&self) -> Vec<String> {
-        vec!["cargo test --workspace --no-fail-fast".to_string()]
+        vec![test_output::TEST_ALL.to_string()]
     }
 
     fn test_reader(&self, _command: &str) -> Option<Box<dyn TestReader>> {
@@ -274,6 +273,22 @@ impl ProjectModel for RustProject {
 
     fn command_for_tests(&self, command: &str, tests: &[TestName]) -> Option<String> {
         test_output::command_for(command, tests)
+    }
+
+    fn test_search(&self) -> Option<TestSearch> {
+        let by = TestSearchBy::Command { line: test_output::LIST_ALL.to_string(), reader: Box::new(CargoListReader::default()) };
+        Some(TestSearch { needs: TestSearchNeeds::Build, by })
+    }
+
+    /// A package's library by the package, which builds only that; another test program by its
+    /// tests.
+    fn command_for_group(&self, command: &str, group: &TestGroup) -> Option<String> {
+        let packages = self.workspace.packages.iter().map(|package| {
+            let is_program = package.programs.iter().any(|program| program.name.replace('-', "_") == package.name.replace('-', "_"));
+            (package.name.clone(), is_program)
+        });
+        let tests = || group.tests.iter().map(|test| TestName { group: group.name.clone(), name: test.clone() }).collect::<Vec<_>>();
+        test_output::command_for_group(command, &group.name, packages).or_else(|| test_output::command_for(command, &tests()))
     }
 
     fn tool_dirs(&self) -> Vec<PathBuf> {

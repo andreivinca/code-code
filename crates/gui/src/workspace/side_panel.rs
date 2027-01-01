@@ -176,9 +176,17 @@ impl WorkspaceView {
             RightPanelTab::Changes => {
                 self.changes.update(cx, |c, cx| c.refresh(cx));
             }
-            RightPanelTab::Explorer | RightPanelTab::Tests => {}
+            RightPanelTab::Explorer => {}
+            RightPanelTab::Tests => self.find_tests_shown(cx),
         }
         cx.notify();
+    }
+
+    /// Have the project's tests found while the Tests tab shows, when that is done unasked.
+    pub(super) fn find_tests_shown(&mut self, cx: &mut Context<Self>) {
+        if self.shown && self.right_panel_visible() && self.right_tab_shown(cx) == RightPanelTab::Tests {
+            self.tests.update(cx, |tests, cx| tests.find_unasked(cx));
+        }
     }
 
     /// Show the Changes tab, with the file at `path` selected and its diff open; the
@@ -257,6 +265,7 @@ impl WorkspaceView {
     /// Show the right panel, or hide it; saved with the next state write.
     pub(super) fn toggle_right_panel(&mut self, cx: &mut Context<Self>) {
         self.state.borrow_mut().window.toggle_right_panel();
+        self.find_tests_shown(cx);
         cx.notify();
     }
 

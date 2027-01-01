@@ -1,7 +1,7 @@
 //! What Mocha prints by itself: the tests in their suites as they end, those that failed with
 //! a number, then why each did. It does not name the files.
 
-use code_code_core::plugin::{TestOutcome, TestReader, TestReading};
+use code_code_core::plugin::{TestGroup, TestGroups, TestListReader, TestOutcome, TestReader, TestReading};
 
 use super::{Suites, in_first_suite, indent, outdented, place, untimed};
 
@@ -99,10 +99,36 @@ fn is_count(line: &str) -> bool {
     count.is_some_and(|count| count.parse::<usize>().is_ok())
 }
 
+/// Reads what Mocha prints with `--dry-run`: what it does of a run, where each test passes.
+pub struct MochaListReader {
+    run: MochaReader,
+    found: TestGroups,
+}
+
+impl MochaListReader {
+    pub fn new(root: &str) -> Self {
+        Self { run: MochaReader::new(root), found: TestGroups::default() }
+    }
+}
+
+impl TestListReader for MochaListReader {
+    fn read(&mut self, line: &str) {
+        for reading in self.run.read(line) {
+            if let TestReading::Ended { test, .. } = reading {
+                self.found.add(&test.group, &test.name);
+            }
+        }
+    }
+
+    fn found(self: Box<Self>) -> Vec<TestGroup> {
+        self.found.into_groups()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::MochaReader;
-    use super::super::tests::{details, failed, ignored, passed, read};
+    use super::{MochaListReader, MochaReader};
+    use super::super::tests::{details, failed, ignored, listed, passed, read};
 
     /// What Mocha 12 printed.
     const OUTPUT: &str = r"
@@ -158,5 +184,12 @@ printed by the test
             details("cart", "removing > takes one > out", text, "test/cart.test.js", 5),
             details("orders", "ships", "Error: no\n at Context.<anonymous> (test/orders.test.js:3:9)", "test/orders.test.js", 3),
         ]);
+    }
+
+    #[test]
+    fn a_list_has_each_test_in_its_suite() {
+        let output = "\n\n  sum\n    ✔ adds\n    of (many)\n      ✔ is $5\n      - later\n\n  ✔ stands alone\n\n\n  3 passing (4ms)\n  1 pending\n";
+        let wanted = [("sum".to_string(), vec!["adds".to_string(), "of (many) > is $5".to_string(), "of (many) > later".to_string()]), ("shop".to_string(), vec!["stands alone".to_string()])];
+        assert_eq!(listed(MochaListReader::new("shop"), output), wanted);
     }
 }

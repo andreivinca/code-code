@@ -20,7 +20,7 @@ use gpui_kit::*;
 use super::documents::{DocView, Picture};
 use super::{TabKind, TabStrip, WorkspaceView, query_bar};
 use crate::panels::find_bar::FindBar;
-use crate::panels::tests::outcome_icon;
+use crate::panels::tests::test_icon;
 use crate::theme;
 use crate::ui::prompts::{self, DiskChoice, SaveChoice};
 use crate::ui::tabs::{self, TabColors};
@@ -183,7 +183,7 @@ impl WorkspaceView {
                 .occlude()
                 .child({
                     let (icon, color) = match doc.test() {
-                        Some(test) => outcome_icon(test.outcome, &Palette::of(cx)),
+                        Some(test) => test_icon(test.ending.as_ref().map(|ending| ending.outcome), &Palette::of(cx)),
                         None => icons::file_icon(&doc.title),
                     };
                     Icon::new(icon).xsmall().text_color(color)
