@@ -78,8 +78,23 @@ impl Shell {
 
     /// Remove the machine added as `machine`, and its projects from the list.
     pub fn remove_machine(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.ide.update(|ide| ide.remove_machine(machine)) {
-            self.show_error(&format!("Could not remove {machine}"), &format!("{error:#}"), cx);
+        let (removing, machine) = (self.ide.update(|ide| ide.remove_machine(machine)), machine.to_string());
+        cx.spawn_in(window, async move |this, cx| {
+            let removed = removing.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(error) = removed {
+                    this.show_error(&format!("Could not remove {machine}"), &format!("{error:#}"), cx);
+                }
+                this.sync(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Disconnect from the machine added as `machine` until the user turns to it again.
+    pub fn disconnect_machine(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.ide.update(|ide| ide.disconnect_machine(machine)) {
+            self.show_error(&format!("Could not disconnect from {machine}"), &format!("{error:#}"), cx);
         }
         self.sync(window, cx);
     }

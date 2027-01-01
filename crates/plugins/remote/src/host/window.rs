@@ -59,18 +59,22 @@ mod tests {
 
     use code_code_core::Ide;
     use code_code_core::events::{Event, Question};
-    use code_code_core::ide::{ProjectRef, WorkspaceRequest};
+    use code_code_core::ide::{ProjectRef, ProjectsView, WorkspaceRequest};
     use code_code_core::machine_name::HERE;
     use code_code_core::plugin::Plugins;
-    use code_code_core::plugin::remote::{AgentTools, Connection, MachineChange, Window};
+    use code_code_core::plugin::remote::{AgentTools, Connection, Flow as _, FlowAnswer, FlowStep, Found, MachineChange, Window};
     use code_code_core::runtime::{self, LocalFuture, Model};
     use code_code_core::state::AppState;
     use code_code_core::testing::Scratch;
+    use code_code_remote_protocol::machines::{PLUGIN, edited};
     use code_code_remote_protocol::{self as protocol, ClientMessage, calls};
     use serde_json::{Value, json};
 
     use super::super::tests::There;
     use crate::RemoteCodeCodePlugin;
+    use crate::flow::ReachMachine;
+    use crate::hosts::{Hosts, Reach};
+    use crate::machine::CodeCodeMachine;
     use crate::server::{Threads, own_notebook, session_in_process};
 
     /// A window with one tool, which answers its arguments, and that shows nothing.
@@ -199,7 +203,6 @@ mod tests {
     fn machines_added_in_a_ui_or_in_its_engine_are_the_same_ones() {
         let there = There::new("ui-machines");
         let ui = ui_of(&there);
-        let names = |ide: &Model<Ide>| ide.read().machines().iter().map(|entry| entry.name()).collect::<Vec<_>>();
         let add = |name: &str| MachineChange::Add { plugin: "code-code".into(), saved: json!({ "host": name }) };
         runtime::block_on(async {
             ui.update(|ide| ide.restore(None)).unwrap();
@@ -207,8 +210,88 @@ mod tests {
             until("the machine added here is added there", || names(&there.ide) == ["workpc"]).await;
             there.ide.update(|ide| ide.change_machines(add("buildbox"))).unwrap();
             until("the machine added there is listed here", || names(&ui) == ["workpc", "buildbox"]).await;
-            ui.update(|ide| ide.remove_machine("workpc")).unwrap();
+            let removing = ui.update(|ide| ide.remove_machine("workpc"));
+            removing.await.unwrap();
             until("the machine removed here is removed there", || names(&there.ide) == ["buildbox"] && names(&ui) == ["buildbox"]).await;
+        });
+    }
+
+    /// An engine with the machine there added as `workpc`, which added `buildbox`, once it
+    /// knows both; with its connections.
+    async fn with_a_machine_of_a_machine(there: &There) -> (Model<Ide>, Hosts) {
+        let add = |name: &str| MachineChange::Add { plugin: PLUGIN.into(), saved: json!({ "host": name }) };
+        there.ide.update(|ide| ide.change_machines(add("buildbox"))).unwrap();
+        let plugin = RemoteCodeCodePlugin::default();
+        let hosts = plugin.hosts.clone();
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), vec![Box::new(plugin)]));
+        ide.update(|ide| ide.change_machines(add("workpc"))).unwrap();
+        reach_workpc(there, &ide, &hosts);
+        until("the machine added there is listed here", || names(&ide) == ["workpc", "workpc/buildbox"]).await;
+        (ide, hosts)
+    }
+
+    /// Have `ide` reach the machine there as `workpc`, over a new connection in this process.
+    fn reach_workpc(there: &There, ide: &Model<Ide>, hosts: &Hosts) {
+        let events = ide.read().events().clone();
+        hosts.reach_by("workpc", there.connected_as("workpc", there.tools(), events));
+        ide.read().machine("workpc").unwrap().connect();
+    }
+
+    fn names(ide: &Model<Ide>) -> Vec<String> {
+        ide.read().machines().iter().map(|entry| entry.name()).collect()
+    }
+
+    #[test]
+    fn a_machine_another_one_added_is_edited_and_removed_there() {
+        let there = There::new("nested-edit");
+        runtime::block_on(async {
+            let (ide, hosts) = with_a_machine_of_a_machine(&there).await;
+            let reach = Reach::new(&hosts, ide.read().events());
+            let flow = ReachMachine::edit("workpc/buildbox", &reach);
+            let FlowStep::Pick(first) = flow.start().await else {
+                panic!("the address isn't asked");
+            };
+            assert_eq!((first.query.as_str(), first.title.as_deref()), ("buildbox", Some("Edit workpc/buildbox")));
+            let FlowStep::Pick(again) = flow.answer(FlowAnswer::Typed("me@away.invalid".into())).await else {
+                panic!("an address that does not answer was taken");
+            };
+            assert_eq!(again.query, "me@away.invalid");
+            until("the machine is reached where it was", || names(&there.ide) == ["buildbox"] && names(&ide) == ["workpc", "workpc/buildbox"]).await;
+
+            ide.update(|ide| ide.set_projects_view(ProjectsView { expanded: vec!["workpc/buildbox".into()], ..ProjectsView::default() }));
+            let adding = ide.read().machine("workpc").unwrap().clone();
+            adding.change_machines(edited("buildbox", "me@new.invalid", None)).await.unwrap();
+            let machine = CodeCodeMachine::added("workpc/me@new.invalid", &reach);
+            ide.update(|ide| ide.add_found(PLUGIN, Found::Edited { was: "workpc/buildbox".into(), machine })).unwrap();
+            until("the machine is reached at its new address", || names(&there.ide) == ["me@new.invalid"] && names(&ide) == ["workpc", "workpc/me@new.invalid"]).await;
+            assert_eq!(ide.read().projects_view().expanded, ["workpc/me@new.invalid"]);
+
+            let removing = ide.update(|ide| ide.remove_machine("workpc/me@new.invalid"));
+            removing.await.unwrap();
+            assert_eq!((names(&ide), names(&there.ide)), (vec!["workpc".to_string()], Vec::new()));
+        });
+    }
+
+    #[test]
+    fn a_machine_disconnected_from_stays_so_until_the_user_turns_to_it() {
+        let there = There::new("disconnect");
+        runtime::block_on(async {
+            let (ide, hosts) = with_a_machine_of_a_machine(&there).await;
+            let connection = || ide.read().machine("workpc").unwrap().connection();
+            until("the project there is listed", || !paths(&ide).is_empty()).await;
+            ide.update(|ide| ide.show_lead(Some("workpc"))).unwrap();
+            until("the project there is connected", || ide.read().current().is_some_and(|workspace| workspace.connection() == Connection::Online)).await;
+
+            ide.update(|ide| ide.disconnect_machine("workpc")).unwrap();
+            assert_eq!(connection(), Connection::Idle);
+            assert!(ide.read().lead_machine().is_none());
+            runtime::sleep(Duration::from_millis(800)).await;
+            let refused = ide.read().machine("workpc").unwrap().open_chat();
+            assert!(refused.await.is_err_and(|error| format!("{error:#}").contains("Disconnected")));
+            assert_eq!((connection(), names(&ide)), (Connection::Idle, vec!["workpc".to_string(), "workpc/buildbox".to_string()]));
+
+            reach_workpc(&there, &ide, &hosts);
+            until("the machine is connected again", || connection() == Connection::Online).await;
         });
     }
 

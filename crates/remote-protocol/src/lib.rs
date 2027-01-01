@@ -12,6 +12,7 @@ pub mod calls;
 pub mod codec;
 pub mod endpoint;
 pub mod files;
+pub mod machines;
 mod messages;
 pub mod screen;
 pub mod shell;

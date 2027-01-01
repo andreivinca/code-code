@@ -8,12 +8,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use agent_chat_ui::host::Runtime;
-use anyhow::Result;
-use code_code_core::machine_name::{added_here, is_within, joined, own_name, reached_through};
-use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
+use anyhow::{Result, anyhow};
+use code_code_core::machine_name::{added_by, added_here, is_within, joined, own_name, reached_through};
+use code_code_core::plugin::remote::MachineChange;
+use code_code_remote_client::calls;
+use code_code_remote_protocol::machines::edited;
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task};
 
 use crate::chats::{Chats, SharedChats};
-use crate::machine::{Dial, Machine, Pinned};
+use crate::machine::{Connection, Dial, Machine, Pinned};
 use crate::profiles::{Place, Profile, Profiles};
 
 /// The machines the phone knows. It changes when one of them does: its
@@ -26,6 +29,9 @@ pub struct Fleet {
     runtime: Runtime,
     /// The machines connected to since the app started, by id ([`Machine::id`]).
     machines: HashMap<String, Joined>,
+    /// The machines reached elsewhere now ([`Self::move_added`]), by id, to connect to once
+    /// the ones that added them list them so.
+    moved: Vec<String>,
 }
 
 /// A machine connected to, and what follows it: the host key it trusts, and
@@ -43,7 +49,7 @@ impl Fleet {
         if let Err(err) = chats.forget_unknown(|machine| profiles.machine(added_here(machine)).is_some()) {
             tracing::warn!("couldn't forget the chats of the machines forgotten: {err:#}");
         }
-        Self { profiles, chats: Rc::new(RefCell::new(chats)), dial, runtime, machines: HashMap::new() }
+        Self { profiles, chats: Rc::new(RefCell::new(chats)), dial, runtime, machines: HashMap::new(), moved: Vec::new() }
     }
 
     pub fn profiles(&self) -> &Profiles {
@@ -139,10 +145,33 @@ impl Fleet {
         let pinned = cx.subscribe(&machine, |fleet, machine, Pinned(fingerprint), cx| fleet.pin(&machine, fingerprint, cx));
         let changed = cx.observe(&machine, |fleet, machine, cx| {
             fleet.drop_removed(&machine, cx);
+            fleet.connect_moved(cx);
             cx.notify();
         });
         self.machines.insert(id.to_owned(), Joined { machine: machine.clone(), _pinned: pinned, _changed: changed });
         Some(machine)
+    }
+
+    /// The user turns to machine `id`: connect to it, unless it is connected or being so
+    /// already; `None` as [`Self::machine`] gives it.
+    pub fn connect(&mut self, id: &str, cx: &mut Context<Self>) -> Option<Entity<Machine>> {
+        let machine = self.machine(id, cx)?;
+        machine.update(cx, |machine, cx| {
+            if matches!(machine.connection(), Connection::Disconnected) {
+                machine.connect(cx);
+            }
+        });
+        Some(machine)
+    }
+
+    /// Disconnect from machine `id`, and from those reached through it, until the user
+    /// connects to it again.
+    pub fn disconnect(&mut self, id: &str, cx: &mut Context<Self>) {
+        for (reached, joined) in &self.machines {
+            if is_within(reached, id) {
+                joined.machine.update(cx, |machine, cx| machine.disconnect(cx));
+            }
+        }
     }
 
     /// Let go of the machines that were reached through `machine` and that it
@@ -218,11 +247,72 @@ impl Fleet {
     pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) -> Result<()> {
         self.profiles.remove(id)?;
         self.let_go(id, "the machine was forgotten", cx);
+        self.forget_chats(id);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Remove machine `id`: one added on the phone is forgotten ([`Self::forget`]); one
+    /// another machine added is removed from that machine, then from the phone.
+    pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) -> Task<Result<()>> {
+        let Some(through) = reached_through(id) else {
+            return Task::ready(self.forget(id, cx));
+        };
+        let removing = self.change_machines(through, MachineChange::Remove { name: own_name(id).to_owned() }, cx);
+        let id = id.to_owned();
+        cx.spawn(async move |fleet, cx| {
+            removing.await?;
+            fleet.update(cx, |fleet, cx| {
+                fleet.let_go(&id, "it was removed", cx);
+                fleet.forget_chats(&id);
+                cx.notify();
+            })
+        })
+    }
+
+    /// Have the machine that added machine `id` reach it at `address` from now on, and
+    /// connect to it there.
+    pub fn move_added(&mut self, id: &str, address: &str, cx: &mut Context<Self>) -> Task<Result<()>> {
+        let (through, was) = (added_by(id), own_name(id));
+        if was == address {
+            return Task::ready(Ok(()));
+        }
+        let (moving, moved) = (self.change_machines(through, edited(was, address, None), cx), joined(through, address));
+        cx.spawn(async move |fleet, cx| {
+            moving.await?;
+            fleet.update(cx, |fleet, cx| {
+                fleet.moved.push(moved);
+                fleet.connect_moved(cx);
+            })
+        })
+    }
+
+    /// Connect to the machines moved that the ones that added them list by now.
+    fn connect_moved(&mut self, cx: &mut Context<Self>) {
+        for id in std::mem::take(&mut self.moved) {
+            if self.machine(&id, cx).is_none() {
+                self.moved.push(id);
+            }
+        }
+    }
+
+    /// Have machine `id` change the machines it added as `change` says.
+    fn change_machines(&self, id: &str, change: MachineChange, cx: &App) -> Task<Result<()>> {
+        let Some(machine) = self.connected(id).map(|machine| machine.read(cx)) else {
+            return Task::ready(Err(anyhow!("the machine that added it isn't connected")));
+        };
+        let Some(session) = machine.session() else {
+            return Task::ready(Err(anyhow!("{} isn't connected", machine.name())));
+        };
+        let changing = machine.change(&session, |session| async move { session.call(calls::change_machines(change)).await });
+        cx.foreground_executor().spawn(changing)
+    }
+
+    /// Forget the threads of the chats of machine `id` and of those reached through it.
+    fn forget_chats(&self, id: &str) {
         if let Err(err) = self.chats.borrow_mut().forget(id) {
             tracing::warn!("couldn't forget the chats of {id} now, they are at the next start: {err:#}");
         }
-        cx.notify();
-        Ok(())
     }
 
     /// The user is at `place` now, to come back to there next time.

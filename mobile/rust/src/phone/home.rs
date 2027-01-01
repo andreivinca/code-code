@@ -4,7 +4,7 @@
 //! dots of its chat's threads, then the machines that machine added, as bands
 //! of their own; and in the header the dots of the active threads of them all, which
 //! open their drawer, the bell with what waits for the user, and the + to add a machine. A long press on the band
-//! of a machine added on the phone edits or removes it, one on a project removes it from
+//! of a machine edits it, disconnects from it or removes it, one on a project removes it from
 //! its machine's list. The same list of one machine
 //! alone, under its name and a way back, is what is below its Lead.
 
@@ -15,7 +15,8 @@ use std::collections::HashSet;
 
 use agent_chat_ui::active::{DotState, dot as thread_dot, lead_crown, shown_dots};
 use agent_chat_ui::chat::drawer_button;
-use code_code_core::machine_name::{is_within, joined, reached_through};
+use anyhow::Result;
+use code_code_core::machine_name::{is_within, joined};
 use code_code_core::plugin::remote::{MachineLoad, RemoteProjectInfo};
 use code_code_touch_kit::{GROUP_RADIUS, TOUCH_TARGET, with_rem_size};
 use code_code_view_ui::load_bars;
@@ -191,22 +192,35 @@ impl HomeScreen {
         cx.notify();
     }
 
-    /// Remove machine `id` from the phone: it no longer reaches it, nothing
-    /// changes there. The list of one machine offers it only for that one, and
-    /// has nothing to show once it is gone.
+    /// Remove machine `id` from the phone, or from the machine that added it: nothing
+    /// changes there. The list of one machine has nothing to show once that one is gone.
     fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.collapsed.retain(|collapsed| !is_within(collapsed, id));
-        self.error = self.fleet.update(cx, |fleet, cx| fleet.forget(id, cx)).err().map(|err| format!("{err:#}"));
-        if self.root.is_some() && self.error.is_none() {
-            cx.emit(Ask::Forgotten);
+        let removing = self.fleet.update(cx, |fleet, cx| fleet.remove(id, cx));
+        let id = id.to_owned();
+        cx.spawn(async move |home, cx| {
+            let removed = removing.await;
+            let _ = home.update(cx, |home, cx| home.removed(&id, removed, cx));
+        })
+        .detach();
+    }
+
+    /// Machine `id` was `removed`, or why it wasn't.
+    fn removed(&mut self, id: &str, removed: Result<()>, cx: &mut Context<Self>) {
+        self.error = removed.err().map(|err| format!("{err:#}"));
+        if self.error.is_none() {
+            self.collapsed.retain(|collapsed| !is_within(collapsed, id));
+            if self.root.as_ref().is_some_and(|root| is_within(root.read(cx).id(), id)) {
+                cx.emit(Ask::Forgotten);
+            }
         }
         cx.notify();
     }
 
-    /// Connect to machine `id`, which another one added: its band then shows its projects.
+    /// Connect to machine `id`, which the phone has not yet, or the user disconnected from:
+    /// its band then shows its projects.
     fn connect(&mut self, id: &str, cx: &mut Context<Self>) {
         self.connecting = Some(id.to_owned());
-        self.fleet.update(cx, |fleet, cx| fleet.machine(id, cx));
+        self.fleet.update(cx, |fleet, cx| fleet.connect(id, cx));
     }
 
     /// Show the screen of the machine the user connects to once something is asked of
@@ -325,10 +339,10 @@ impl HomeScreen {
     /// and otherwise what keeps it from being, over the address it is reached
     /// at; then, online, the buttons to its Lead and to open a project there.
     /// Tapped, it shows or hides what is under it while online,
-    /// connects to the machine when the phone has not yet, and otherwise shows
-    /// the machine's screen, which says what to do. Long-pressed, one added on
-    /// the phone offers to edit or remove the machine, as the desktop's band
-    /// does when right-clicked.
+    /// connects to the machine when the phone has not yet or the user disconnected from it,
+    /// and otherwise shows the machine's screen, which says what to do. Long-pressed, it
+    /// offers to edit the machine, disconnect from it while it is online, or remove it, as
+    /// the desktop's band does when right-clicked.
     fn band(&self, machine: &Listed, expanded: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (id, connection) = (machine.id.clone(), machine.connection.as_ref());
         let online = connection.is_some_and(Connection::is_online);
@@ -346,7 +360,7 @@ impl HomeScreen {
             None => Icon::new(IconName::Monitor).with_size(ui::ICON_SIZE).text_color(name_color).into_any_element(),
         };
         let tapped = id.clone();
-        let unmet = connection.is_none();
+        let unmet = matches!(connection, None | Some(Connection::Disconnected));
         let band = TileScale::Regular
             .button(SharedString::from(format!("machine-{id}")), [true; 4])
             .accessibility_label(machine.name.clone())
@@ -387,9 +401,6 @@ impl HomeScreen {
                     cx.emit(Ask::Machine(tapped.clone()));
                 }
             }));
-        if reached_through(&id).is_some() {
-            return band.into_any_element();
-        }
         let header = SheetHeader::new("Machine", IconName::Monitor).subtitle(None, machine.name.clone());
         let (home, chosen, name) = (cx.entity().downgrade(), id, machine.name.clone());
         band.context_sheet(move |window, cx| {
@@ -397,11 +408,17 @@ impl HomeScreen {
             let edit = PopupMenuItem::new(format!("Edit {name}")).icon(IconName::SquarePen).on_click(move |_, _, cx| {
                 let _ = editor.update(cx, |_, cx| cx.emit(Ask::EditMachine(edited.clone())));
             });
+            let (leaver, left) = (home.clone(), chosen.clone());
+            let disconnect = online.then(|| {
+                PopupMenuItem::new(format!("Disconnect {name}")).icon(IconName::Unplug).on_click(move |_, _, cx| {
+                    let _ = leaver.update(cx, |home, cx| home.fleet.update(cx, |fleet, cx| fleet.disconnect(&left, cx)));
+                })
+            });
             let (remover, removed) = (home.clone(), chosen.clone());
             let remove = PopupMenuItem::new(format!("Remove {name}")).icon(IconName::Trash).danger().on_click(move |_, _, cx| {
                 let _ = remover.update(cx, |home, cx| home.remove(&removed, cx));
             });
-            open_menu(header.clone(), vec![edit, remove], |_| {}, window, cx);
+            open_menu(header.clone(), [edit].into_iter().chain(disconnect).chain([remove]).collect(), |_| {}, window, cx);
         })
         .into_any_element()
     }
@@ -487,7 +504,7 @@ fn state(connection: Option<&Connection>, p: &Palette) -> (&'static str, Hsla) {
     match connection {
         Some(Connection::Connected { session, .. }) if session.welcome().peer.mismatch().is_some() => ("Other version", p.warning),
         Some(Connection::Connected { .. }) => ("", p.muted_foreground),
-        None => ("Not connected", p.muted_foreground),
+        None | Some(Connection::Disconnected) => ("Not connected", p.muted_foreground),
         Some(connecting @ Connection::Connecting { .. }) if connecting.approval_link().is_some() => ("Approve sign-in", p.accent),
         Some(Connection::Connecting { .. }) => ("Connecting…", p.muted_foreground),
         Some(Connection::PasswordNeeded { .. } | Connection::Asking { .. }) => ("Sign in", p.accent),

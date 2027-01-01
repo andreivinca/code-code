@@ -29,13 +29,18 @@ impl Forwards {
         self.children.borrow_mut().insert(port, child);
         Ok(())
     }
+
+    /// Bring no port here any more.
+    pub(crate) fn end(&self) {
+        for (_, mut child) in self.children.borrow_mut().drain() {
+            connect::end(&mut child);
+        }
+    }
 }
 
 impl Drop for Forwards {
     fn drop(&mut self) {
-        for child in self.children.get_mut().values_mut() {
-            connect::end(child);
-        }
+        self.end();
     }
 }
 

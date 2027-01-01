@@ -10,7 +10,7 @@ use code_code_core::plugin::icons::{self, KindLook};
 use gpui_kit::assets::icon_assets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(PhoneIcons, [Bell, CornerLeftUp, Image, ListOrdered, ListPlus, Share2, SquareFunction, Workflow]);
+icon_assets!(PhoneIcons, [Bell, CornerLeftUp, Image, ListOrdered, ListPlus, Share2, SquareFunction, Unplug, Workflow]);
 
 /// How the kinds of project are drawn, as the machines connected said: the phone has
 /// none of the plugins.
@@ -87,7 +87,7 @@ mod tests {
             IconName::KeyRound, IconName::Link, IconName::ListOrdered, IconName::File, IconName::FileCode, IconName::Square, IconName::X,
             IconName::Plus, IconName::Ellipsis, IconName::ChevronDown, IconName::Check, IconName::FolderOpen,
             IconName::ListPlus, IconName::Trash, IconName::Undo2, IconName::ScrollText, IconName::RefreshCw,
-            IconName::Frame, IconName::Bug, IconName::RotateCw, IconName::CornerLeftUp,
+            IconName::Frame, IconName::Bug, IconName::RotateCw, IconName::CornerLeftUp, IconName::Unplug,
         ] {
             assert!(assets.load(&icon.path()).unwrap().is_some(), "missing {}", icon.path());
         }

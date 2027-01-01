@@ -6,11 +6,13 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use anyhow::Context as _;
 use code_code_core::events::{Event, Events};
 use code_code_core::machine_name::{HERE, own_name, reached_through};
-use code_code_core::plugin::remote::{Connection, MachineLoad, RemoteMachine as _, Window};
+use code_code_core::plugin::remote::{Connection, MachineLoad, RemoteMachine as _, RemoteProjectInfo, Window};
 use code_code_core::runtime;
-use code_code_remote_protocol::{DEFAULT_PROGRAM, Welcome};
+use code_code_remote_protocol::machines::edited;
+use code_code_remote_protocol::{DEFAULT_PROGRAM, Welcome, calls};
 
 use crate::askpass::KnownPasswords;
 use crate::host::{Host, retry_after};
@@ -52,22 +54,22 @@ impl Hosts {
     }
 
     /// The connection to `machine` as [`Self::get`] makes it, except that one the user
-    /// declined to give ssh a password for stays ended, for nobody to be asked again
-    /// before the user turns to the machine.
-    pub(crate) fn get_unless_declined(&self, machine: &str, events: &Events) -> Rc<Host> {
+    /// ended, or declined to give ssh a password for, stays ended before the user turns to
+    /// the machine.
+    pub(crate) fn get_unless_left(&self, machine: &str, events: &Events) -> Rc<Host> {
         self.connected(machine, events, false)
     }
 
     /// The connection to `machine`, made when there is none, or it ended and either
-    /// `even_declined` or the user did not decline.
-    fn connected(&self, machine: &str, events: &Events, even_declined: bool) -> Rc<Host> {
-        let kept = self.connections.borrow().get(machine).filter(|host| !host.has_ended() || (host.was_declined() && !even_declined)).cloned();
+    /// `even_left` or it does not stay so ([`Host::stays_ended`]).
+    fn connected(&self, machine: &str, events: &Events, even_left: bool) -> Rc<Host> {
+        let kept = self.connections.borrow().get(machine).filter(|host| !host.has_ended() || (host.stays_ended() && !even_left)).cloned();
         let host = match kept {
             Some(host) => host,
             None => {
                 let host = match reached_through(machine) {
                     _ if machine == HERE => self.connect_local(events),
-                    Some(through) => Host::connect_through(&self.connected(through, events, even_declined), machine, own_name(machine), events.clone()),
+                    Some(through) => Host::connect_through(&self.connected(through, events, even_left), machine, own_name(machine), events.clone()),
                     None => Host::connect(machine, &self.program_or_default(machine), self.passwords(machine), events.clone()),
                 };
                 self.connections.borrow_mut().insert(machine.to_string(), host.clone());
@@ -154,6 +156,19 @@ impl Hosts {
         self.machines.borrow().get(machine).and_then(Weak::upgrade)
     }
 
+    /// Whether `machine` was not reached because it has no code-code where ssh looked for it.
+    pub(crate) fn program_missing(&self, machine: &str) -> bool {
+        self.connections.borrow().get(machine).is_some_and(|host| host.program_missing())
+    }
+
+    /// End the connection to `machine`, if there is one, until the user turns to it.
+    pub(crate) fn disconnect(&self, machine: &str) {
+        let host = self.connections.borrow().get(machine).cloned();
+        if let Some(host) = host {
+            host.disconnect();
+        }
+    }
+
     /// Follow the lists of projects and of machines of `machine`, added here, from the
     /// next connection on.
     pub(crate) fn add_machine(&self, machine: &Rc<CodeCodeMachine>) {
@@ -199,10 +214,9 @@ impl Reach {
     }
 
     /// Ready `to` to be where the machine added as `was` is reached from now on, run with
-    /// the program given for `was` unless `to` has one. Fails when `was` can't be edited
-    /// here or `to` is another machine added already.
+    /// the program given for `was` unless `to` has one. Fails when `to` is another machine
+    /// added already.
     pub(crate) fn prepare_edit(&self, was: &str, to: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(reached_through(was).is_none(), "{was} was added by another machine; edit it there");
         anyhow::ensure!(was == to || self.hosts.added_machine(to).is_none(), "{to} is added already");
         if self.hosts.program(to).is_none()
             && let Some(program) = self.hosts.program(was)
@@ -212,10 +226,30 @@ impl Reach {
         Ok(())
     }
 
-    /// The connection to `machine` as [`Hosts::get_unless_declined`] makes it.
-    pub(crate) fn host_unless_declined(&self, machine: &str) -> Rc<Host> {
-        self.hosts.get_unless_declined(machine, &self.events)
+    /// Have the machine added as `was`, which [`Self::prepare_edit`] readied, reached at `to`
+    /// from now on: its projects, once it answered there. One another machine added is
+    /// reached from that one, which keeps reaching it at `was` unless it answers at `to`.
+    pub(crate) async fn edit(&self, was: &str, to: &str) -> anyhow::Result<Vec<RemoteProjectInfo>> {
+        let Some(through) = reached_through(was) else {
+            return self.host(to).call(calls::list_projects()).await;
+        };
+        let adding = self.host(through);
+        let change = |was: &str, to: &str| calls::change_machines(edited(own_name(was), own_name(to), self.hosts.program(to)));
+        adding.call(change(was, to)).await?;
+        let reached = self.host(to).call(calls::list_projects()).await;
+        if let Err(error) = &reached
+            && was != to
+        {
+            adding.call(change(to, was)).await.with_context(|| format!("{error:#}; {through} goes on reaching it there"))?;
+        }
+        reached
     }
+
+    /// The connection to `machine` as [`Hosts::get_unless_left`] makes it.
+    pub(crate) fn host_unless_left(&self, machine: &str) -> Rc<Host> {
+        self.hosts.get_unless_left(machine, &self.events)
+    }
+
     /// Stay connected to this machine's own code-code, connecting again each time the
     /// connection ended; the user is told, once for each reason, when it cannot be reached.
     pub(crate) fn keep_core(self) {

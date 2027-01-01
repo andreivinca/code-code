@@ -211,6 +211,8 @@ export const tools: Groups = {
     move_project: "Move a project in the Projects panel.",
     show_lead:
       "Show the Lead of this machine or of another one, with its projects.",
+    disconnect_machine:
+      "End the window’s connection to a machine, until you turn to it again.",
     show_chat: "Show a project’s chat at one of its threads, or hide it.",
     open_in_browser: "Show an HTML file in this computer’s browser.",
     open_agent_instructions:

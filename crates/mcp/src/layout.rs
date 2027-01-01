@@ -20,10 +20,11 @@ const SELECT_RIGHT_PANEL_TAB: &str = "select_right_panel_tab";
 const SET_CHANGES_LAYOUT: &str = "set_changes_layout";
 const SET_PROJECTS_VIEW: &str = "set_projects_view";
 const SHOW_LEAD: &str = "show_lead";
+const DISCONNECT_MACHINE: &str = "disconnect_machine";
 pub(crate) const SHOW_CHAT: &str = "show_chat";
 
-/// The tools here, each a change of the window's layout.
-const TOOLS: [&str; 9] = [
+/// The tools here, each a change of what the window shows.
+const TOOLS: [&str; 10] = [
     SET_LEAD_PANEL_VISIBILITY,
     SET_PROJECTS_PANEL_VISIBILITY,
     SET_RIGHT_PANEL_VISIBILITY,
@@ -33,6 +34,7 @@ const TOOLS: [&str; 9] = [
     SET_PROJECTS_VIEW,
     SHOW_CHAT,
     SHOW_LEAD,
+    DISCONNECT_MACHINE,
 ];
 
 /// The window of a UI, whose engine remembers its layout, as this machine's own code-code
@@ -93,6 +95,11 @@ async fn run(ide: &Model<Ide>, name: &str, args: &ToolArgs) -> anyhow::Result<Va
             ide.update(|ide| ide.show_lead(machine))?;
             let shown = ide.read().lead_machine().map_or_else(|| "this_machine".to_string(), |machine| machine.name());
             Ok(json!({ "machine": shown }))
+        }
+        DISCONNECT_MACHINE => {
+            let host = args.required_text("host")?;
+            ide.update(|ide| ide.disconnect_machine(host))?;
+            Ok(json!({ "disconnected": host }))
         }
         _ => anyhow::bail!("The window has no tool {name}"),
     }
@@ -221,6 +228,19 @@ pub(crate) fn definitions() -> Vec<Value> {
                     "machine": { "type": "string", "description": "this_machine, or a machine of list_machines (its host; workpc/buildbox for buildbox, added by workpc)." },
                 },
                 "required": ["machine"],
+            },
+            "annotations": annotations,
+        }),
+        json!({
+            "name": DISCONNECT_MACHINE,
+            "title": "Disconnect from a machine",
+            "description": "End the window's connection to a machine added, and to those reached through it, as Disconnect on its row in the Projects panel does: it stays in the list, collapsed, and what runs there goes on. The window does not connect to it again by itself, until it is expanded (set_projects_view), its Lead is shown (show_lead) or one of its projects is. A tool called on that machine still reaches it. Returns the machine.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "host": { "type": "string", "description": "The machine's host, as list_machines gives it (workpc/buildbox for buildbox, added by workpc)." },
+                },
+                "required": ["host"],
             },
             "annotations": annotations,
         }),

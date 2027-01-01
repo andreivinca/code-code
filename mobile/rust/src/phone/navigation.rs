@@ -12,7 +12,7 @@ use loft_protocol::ThreadId;
 use super::home::HomeScreen;
 use super::inbox::InboxScreen;
 use super::project::ProjectScreen;
-use super::{Phone, browse, create, file, machine, machine_form, subagent, terminal, thread_form};
+use super::{Phone, added_machine_form, browse, create, file, machine, machine_form, subagent, terminal, thread_form};
 use crate::machine::Machine;
 use crate::profiles::Place;
 use crate::tools::{Target, Terminal};
@@ -166,8 +166,11 @@ impl Phone {
             }
             Ask::EditMachine(id) => {
                 let fleet = self.fleet.clone();
-                let profile = fleet.read(cx).profiles().machine(&id)?.clone();
-                self.push_here(cx.new(|cx| machine_form::MachineFormScreen::edit(fleet, &profile, window, cx)), window, cx);
+                let profile = fleet.read(cx).profiles().machine(&id).cloned();
+                match profile {
+                    Some(profile) => self.push_here(cx.new(|cx| machine_form::MachineFormScreen::edit(fleet, &profile, window, cx)), window, cx),
+                    None => self.push_here(cx.new(|cx| added_machine_form::AddedMachineFormScreen::new(fleet, id, window, cx)), window, cx),
+                }
             }
             Ask::Added(machine) => {
                 self.pop(cx);

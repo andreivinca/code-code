@@ -572,8 +572,6 @@ fn a_machine_another_one_added_shows_under_it_and_opens_through_it(cx: &mut Test
     let band = SharedString::from(format!("machine-{id}"));
     let project = SharedString::from(format!("{id}-project-0"));
     fixture.wait(band.clone(), false, cx);
-    fixture.long_press(band.clone(), cx);
-    assert!(!fixture.shows(&"sheet-content".into(), cx), "a machine added elsewhere was offered to be changed here");
     assert_eq!(behind.watching(), 0, "the phone connected to it before the user opened it");
 
     fixture.tap(band.clone(), cx);
@@ -672,7 +670,7 @@ fn a_machine_another_one_added_asks_for_its_password(cx: &mut TestAppContext) {
     behind.ask_password("secret");
     fixture.tap(SharedString::from(format!("machine-{id}")), cx);
     fixture.wait("sign-in", false, cx);
-    assert!(!fixture.shows(&"edit".into(), cx) && !fixture.shows(&"forget".into(), cx));
+    assert!(fixture.shows(&"edit".into(), cx) && fixture.shows(&"forget".into(), cx));
     assert_eq!(fixture.keyboard(cx).input_action, TextInputAction::Go);
     fixture.type_text("wrong", cx);
     fixture.tap("sign-in", cx);
@@ -752,6 +750,59 @@ fn a_machine_removed_where_it_was_added_goes_from_the_phone(cx: &mut TestAppCont
     fixture.wait(band, true, cx);
     until("leaving the machine", cx, |_| behind.watching() == 0);
     assert!(fixture.connection(cx).is_online());
+}
+
+/// Long press the band of machine `id` and choose `action`.
+fn choose_on_band(fixture: &Fixture, id: &str, action: &'static str, cx: &mut TestAppContext) {
+    fixture.long_press(SharedString::from(format!("machine-{id}")), cx);
+    fixture.wait("sheet-content", false, cx);
+    fixture.tap_label(action, cx);
+}
+
+#[gpui_kit::test]
+fn a_machine_another_one_added_is_edited_and_removed_from_its_band(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (behind, id) = add_behind(&fixture);
+    fixture.tap(SharedString::from(format!("machine-{id}")), cx);
+    until("reaching the machine", cx, |cx| is_online(&fixture, &id, cx));
+
+    choose_on_band(&fixture, &id, "Edit buildbox", cx);
+    fixture.wait("save", false, cx);
+    fixture.type_text("2", cx);
+    fixture.tap("save", cx);
+    fixture.wait("save", true, cx);
+    let moved = format!("{id}2");
+    until("reaching the machine at its new address", cx, |cx| is_online(&fixture, &moved, cx));
+    assert!(fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).connected(&id).is_none()));
+
+    choose_on_band(&fixture, &moved, "Remove buildbox2", cx);
+    fixture.wait(SharedString::from(format!("machine-{moved}")), true, cx);
+    until("leaving the machine", cx, |_| behind.watching() == 0);
+    assert!(fixture.connection(cx).is_online());
+}
+
+/// Nothing but the user connects to a machine they disconnected from, nor to those behind it.
+#[gpui_kit::test]
+fn a_machine_disconnected_from_waits_for_the_user_to_connect(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (behind, id) = add_behind(&fixture);
+    fixture.tap(SharedString::from(format!("machine-{id}")), cx);
+    until("reaching the machine", cx, |cx| is_online(&fixture, &id, cx));
+
+    choose_on_band(&fixture, &id, "Disconnect buildbox", cx);
+    until("leaving the machine behind", cx, |_| behind.watching() == 0);
+    assert!(fixture.connection(cx).is_online());
+    fixture.tap(SharedString::from(format!("machine-{id}")), cx);
+    until("reaching the machine again", cx, |cx| is_online(&fixture, &id, cx));
+
+    choose_on_band(&fixture, &fixture.profile.id, "Disconnect Scripted", cx);
+    until("leaving both machines", cx, |_| behind.watching() == 0 && fixture.machine.watching() == 0);
+    fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.resume(cx)));
+    cx.executor().advance_clock(Duration::from_secs(60));
+    cx.run_until_parked();
+    assert!(matches!(fixture.connection(cx), Connection::Disconnected) && fixture.machine.watching() == 0);
+    fixture.tap(fixture.of_machine("machine-{id}"), cx);
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
 }
 
 #[gpui_kit::test]

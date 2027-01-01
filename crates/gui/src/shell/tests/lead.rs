@@ -1,33 +1,41 @@
-//! The Lead panel on another machine.
+//! The Lead panel on another machine, and the menu of such a machine's row.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
-use code_code_core::plugin::remote::{Connection, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, ReviewedClose};
+use code_code_core::ide::ProjectsView;
+use code_code_core::plugin::remote::{Connection, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, ReviewedClose};
 use code_code_core::plugin::view::{Form, FormValues};
 use serde_json::Value;
 use smol::channel::{Receiver, bounded};
 
 use super::*;
 
-/// A machine that cannot be reached, which counts how often it was asked to connect.
-#[derive(Default)]
-struct Unreachable {
+/// A machine of which only the connection is there, which counts how often it was asked to
+/// connect and keeps the changes of its machines asked of it.
+struct Stub {
+    name: &'static str,
+    connection: RefCell<Connection>,
     connects: Cell<usize>,
+    changes: RefCell<Vec<MachineChange>>,
 }
 
-impl Unreachable {
+impl Stub {
+    fn new(name: &'static str, connection: Connection) -> Rc<Self> {
+        Rc::new(Self { name, connection: RefCell::new(connection), connects: Cell::default(), changes: RefCell::default() })
+    }
+
     fn refused<T>() -> LocalFuture<anyhow::Result<T>> {
         Box::pin(async { anyhow::bail!("no route to host") })
     }
 }
 
-impl RemoteMachine for Unreachable {
+impl RemoteMachine for Stub {
     fn name(&self) -> String {
-        "buildbox".to_owned()
+        self.name.to_owned()
     }
 
     fn connection(&self) -> Connection {
-        Connection::Offline("no route to host".to_owned())
+        self.connection.borrow().clone()
     }
 
     fn computer(&self) -> Option<String> {
@@ -104,7 +112,16 @@ impl RemoteMachine for Unreachable {
         Self::refused()
     }
 
-    fn disconnect(&self) {}
+    fn change_machines(&self, change: MachineChange) -> LocalFuture<anyhow::Result<()>> {
+        self.changes.borrow_mut().push(change);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn disconnect(&self) {
+        self.connection.replace(Connection::Idle);
+    }
+
+    fn forget(&self) {}
 
     fn saved(&self) -> Value {
         Value::Null
@@ -114,7 +131,7 @@ impl RemoteMachine for Unreachable {
 #[gpui_kit::test]
 fn the_lead_of_a_machine_out_of_reach_is_connected_again(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
-    let machine = Rc::new(Unreachable::default());
+    let machine = Stub::new("buildbox", Connection::Offline("no route to host".to_owned()));
     fixture.ide.update(|ide| {
         ide.add_machine("ssh", machine.clone());
         ide.change_window(|window| window.set_lead_panel_visible(true));
@@ -124,4 +141,35 @@ fn the_lead_of_a_machine_out_of_reach_is_connected_again(cx: &mut TestAppContext
     fixture.click("reconnect-lead", cx);
     assert_eq!(machine.connects.get(), before + 1);
     assert!(fixture.shows("reconnect-lead", cx));
+}
+
+/// Right click the row of the machine added as `name` and choose the item `ix` of its menu.
+fn choose_on_row(fixture: &Fixture, name: &str, ix: usize, cx: &mut TestAppContext) {
+    let row = format!("machine-{name}");
+    fixture.wait(row.clone(), false, cx);
+    cx.update_window(fixture.window, |_, window, cx| window.right_click(row, cx)).unwrap();
+    fixture.wait("popup-menu", false, cx);
+    cx.update_window(fixture.window, |_, window, cx| window.within("popup-menu").click(ix, cx)).unwrap();
+    cx.run_until_parked();
+}
+
+/// A machine another one added has the menu of one added here: Edit, Disconnect while it is
+/// connected, and Remove, which the machine that added it does.
+#[gpui_kit::test]
+fn the_menu_of_a_machine_works_however_far_it_is(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (through, nested) = (Stub::new("workpc", Connection::Online), Stub::new("workpc/buildbox", Connection::Online));
+    fixture.ide.update(|ide| {
+        ide.add_machine("ssh", through.clone());
+        ide.add_machine("ssh", nested.clone());
+        ide.show_lead(None).unwrap();
+        ide.set_projects_view(ProjectsView { expanded: vec!["workpc".to_owned()], ..ProjectsView::default() });
+    });
+    choose_on_row(&fixture, "workpc/buildbox", 1, cx);
+    assert_eq!((nested.connection(), through.connection()), (Connection::Idle, Connection::Online));
+    assert!(fixture.shows("machine-workpc/buildbox", cx), "a machine disconnected from left the list");
+
+    choose_on_row(&fixture, "workpc/buildbox", 1, cx);
+    assert_eq!(*through.changes.borrow(), [MachineChange::Remove { name: "buildbox".to_owned() }]);
+    fixture.wait("machine-workpc/buildbox", true, cx);
 }

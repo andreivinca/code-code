@@ -288,6 +288,11 @@ impl ScriptedMachine {
                 state.machine_watchers.push(out.clone());
                 Ok(Response::Machines(state.machine_names()))
             }
+            #[cfg(test)]
+            Request::ChangeMachines { change } => {
+                state.change_machines(change)?;
+                Ok(Response::Reply(Reply::Done))
+            }
             Request::WatchLoad => {
                 *state.calls.entry("WatchLoad".to_owned()).or_default() += 1;
                 say(out, &ServerMessage::Load(LOAD));

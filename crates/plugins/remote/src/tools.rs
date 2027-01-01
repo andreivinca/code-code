@@ -3,12 +3,12 @@
 
 use std::path::PathBuf;
 
+use code_code_core::machine_name::{added_by, joined};
 use code_code_core::plugin::remote::{AgentToolReply, Found};
 use code_code_core::runtime::LocalFuture;
 use code_code_remote_protocol::calls;
 use serde_json::{Value, json};
 
-use crate::host::Host;
 use crate::hosts::Reach;
 use crate::machine::CodeCodeMachine;
 use crate::workspace::CodeCodeWorkspace;
@@ -60,12 +60,12 @@ pub(crate) fn definitions() -> Vec<Value> {
         json!({
             "name": Tool::EditMachine.name(),
             "title": "Edit machine",
-            "description": "Change where a machine added with add_machine is reached (its IP address changed, say), once its code-code answered there. It keeps its place in the Projects panel; its open projects are listed again under the new host. A machine another machine added is edited there. Returns its projects.",
+            "description": "Change where a machine added with add_machine is reached (its IP address changed, say), once its code-code answered there. It keeps its place in the Projects panel; its open projects are listed again under the new host. One that another machine added (workpc/buildbox) is changed on that machine, which reaches it. Returns its projects.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "host": { "type": "string", "description": "The machine's host now, as list_machines gives it." },
-                    "new_host": { "type": "string", "description": "Where to reach it from now on, as ssh names it: a host name, user@host or a Host of ~/.ssh/config." },
+                    "new_host": { "type": "string", "description": "Where to reach it from now on, as ssh names it on the machine that added it: a host name, user@host or a Host of ~/.ssh/config." },
                     "program": program,
                 },
                 "required": ["host", "new_host"],
@@ -111,6 +111,7 @@ pub(crate) fn call(name: &str, args: Value, reach: &Reach) -> LocalFuture<anyhow
         let machine = match tool {
             Tool::EditMachine => {
                 let to = text(&args, "new_host").ok_or_else(|| anyhow::anyhow!("`new_host` is required"))?;
+                let to = joined(added_by(&named), &to);
                 reach.prepare_edit(&named, &to)?;
                 to
             }
@@ -119,10 +120,9 @@ pub(crate) fn call(name: &str, args: Value, reach: &Reach) -> LocalFuture<anyhow
         if let Some(program) = text(&args, "program") {
             reach.hosts.set_program(&machine, &program);
         }
-        let host = reach.host(&machine);
-        let replied = run(tool, &named, &args, &host, &reach).await;
+        let replied = run(tool, &named, &machine, &args, &reach).await;
         match replied {
-            Err(_) if host.program_missing() => {
+            Err(_) if reach.hosts.program_missing(&machine) => {
                 anyhow::bail!("No code-code runs on {machine}, and none is on its PATH; start one there, or pass `program`: where code-code is there")
             }
             replied => replied,
@@ -130,13 +130,12 @@ pub(crate) fn call(name: &str, args: Value, reach: &Reach) -> LocalFuture<anyhow
     })
 }
 
-/// Run `tool`, called on the machine added as `named`, on the machine `host` is the
-/// connection to: the same one, except where an edited one is reached from now on.
-async fn run(tool: Tool, named: &str, args: &Value, host: &Host, reach: &Reach) -> anyhow::Result<AgentToolReply> {
-    let machine = host.machine();
+/// Run `tool`, called on the machine added as `named`, on `machine`: the same one, except
+/// where an edited one is reached from now on.
+async fn run(tool: Tool, named: &str, machine: &str, args: &Value, reach: &Reach) -> anyhow::Result<AgentToolReply> {
     match tool {
         Tool::AddMachine => {
-            let projects = host.call(calls::list_projects()).await?;
+            let projects = reach.host(machine).call(calls::list_projects()).await?;
             let value = json!({
                 "host": machine,
                 "projects": projects,
@@ -145,18 +144,18 @@ async fn run(tool: Tool, named: &str, args: &Value, host: &Host, reach: &Reach) 
             Ok(AgentToolReply { value, found: Some(Found::Machine(CodeCodeMachine::added(machine, reach))) })
         }
         Tool::EditMachine => {
-            let projects = host.call(calls::list_projects()).await?;
+            let projects = reach.edit(named, machine).await?;
             let found = Found::Edited { was: named.to_string(), machine: CodeCodeMachine::added(machine, reach) };
             Ok(AgentToolReply { value: json!({ "was": named, "host": machine, "projects": projects }), found: Some(found) })
         }
         Tool::ListDirectory => {
-            let listing = host.call(calls::list_directory(text(args, "path").map(PathBuf::from))).await?;
+            let listing = reach.host(machine).call(calls::list_directory(text(args, "path").map(PathBuf::from))).await?;
             let value = json!({ "host": machine, "path": listing.path, "parent": listing.parent, "entries": listing.entries });
             Ok(AgentToolReply { value, found: None })
         }
         Tool::OpenProject => {
             let path = text(args, "path").ok_or_else(|| anyhow::anyhow!("`path` is required"))?;
-            let project = CodeCodeWorkspace::open(host, PathBuf::from(path), reach).await?;
+            let project = CodeCodeWorkspace::open(&reach.host(machine), PathBuf::from(path), reach).await?;
             let value = json!({
                 "project": project.info.name,
                 "host": machine,

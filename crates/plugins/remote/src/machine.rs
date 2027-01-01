@@ -13,7 +13,7 @@ use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::runtime::LocalFuture;
 use code_code_core::runtime;
 use code_code_remote_protocol::calls;
-use serde::{Deserialize, Serialize};
+use code_code_remote_protocol::machines::SavedMachine;
 use serde_json::Value;
 use smol::channel::{Receiver, Sender, unbounded};
 
@@ -37,16 +37,6 @@ pub(crate) struct CodeCodeMachine {
     heard_machines: Sender<Vec<String>>,
     /// The machines it added each time they change, for the engine to take.
     machines: Receiver<Vec<Rc<dyn RemoteMachine>>>,
-}
-
-/// What is saved of a machine.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct SavedMachine {
-    #[serde(rename = "host")]
-    pub machine: String,
-    /// Where code-code is on the machine, when it is not on the `PATH` there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub program: Option<String>,
 }
 
 impl CodeCodeMachine {
@@ -172,11 +162,20 @@ impl RemoteMachine for CodeCodeMachine {
     }
 
     fn open_chat(&self) -> LocalFuture<anyhow::Result<ChatLink>> {
-        let host = self.reach.host_unless_declined(&self.name);
+        let host = self.reach.host_unless_left(&self.name);
         Box::pin(async move { host.open_chat().await })
     }
 
+    fn change_machines(&self, change: MachineChange) -> LocalFuture<anyhow::Result<()>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.call(calls::change_machines(change)).await })
+    }
+
     fn disconnect(&self) {
+        self.reach.hosts.disconnect(&self.name);
+    }
+
+    fn forget(&self) {
         self.reach.hosts.remove_machine(&self.name);
     }
 
@@ -238,11 +237,6 @@ impl Core for CodeCodeMachine {
     fn move_project(&self, path: PathBuf, to: usize) -> LocalFuture<anyhow::Result<()>> {
         let host = self.reach.host(&self.name);
         Box::pin(async move { host.call(calls::move_project(path, to)).await })
-    }
-
-    fn change_machines(&self, change: MachineChange) -> LocalFuture<anyhow::Result<()>> {
-        let host = self.reach.host(&self.name);
-        Box::pin(async move { host.call(calls::change_machines(change)).await })
     }
 }
 

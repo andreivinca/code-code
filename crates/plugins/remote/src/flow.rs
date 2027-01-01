@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use code_code_core::machine_name::{HERE, added_by, joined, own_name};
 use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Found, Opening, Pick, PickItem};
 use code_code_core::runtime::LocalFuture;
 use code_code_remote_protocol::{Entry, Listing, calls};
@@ -52,7 +53,7 @@ impl ReachMachine {
 
     /// The first stage: picking the machine, from the address of the one edited.
     fn first(editing: Option<&str>) -> Stage {
-        Stage::Machine { query: editing.unwrap_or_default().to_string() }
+        Stage::Machine { query: editing.map(own_name).unwrap_or_default().to_string() }
     }
 
     /// The step after `answer` to the stage shown; a failure shows that stage again, saying why.
@@ -63,7 +64,7 @@ impl ReachMachine {
                 Some(machine) => machine,
                 None => return FlowStep::Pick(self.pick(&stage, Some("No such machine".into()))),
             },
-            (Stage::Machine { .. }, FlowAnswer::Typed(machine)) => machine.trim().to_string(),
+            (Stage::Machine { .. }, FlowAnswer::Typed(machine)) => self.named_here(machine.trim()),
             (Stage::Program { machine }, FlowAnswer::Typed(program)) => {
                 self.reach.hosts.set_program(machine, program.trim());
                 machine.clone()
@@ -75,10 +76,13 @@ impl ReachMachine {
         {
             return self.failed(stage, &machine, &error);
         }
-        let host = self.reach.host(&machine);
-        match host.call(calls::list_projects()).await {
+        let reached = match &self.editing {
+            Some(was) => self.reach.edit(was, &machine).await,
+            None => self.reach.host(&machine).call(calls::list_projects()).await,
+        };
+        match reached {
             Ok(_) => FlowStep::Done(self.found(&machine)),
-            Err(_) if host.program_missing() => {
+            Err(_) if self.reach.hosts.program_missing(&machine) => {
                 let next = Stage::Program { machine };
                 let pick = self.pick(&next, None);
                 *self.stage.borrow_mut() = next;
@@ -86,6 +90,12 @@ impl ReachMachine {
             }
             Err(error) => self.failed(stage, &machine, &error),
         }
+    }
+
+    /// The name here of the machine typed as `machine`: where the machine that added the one
+    /// edited reaches it, when another one did.
+    fn named_here(&self, machine: &str) -> String {
+        joined(self.editing.as_deref().map_or(HERE, added_by), machine)
     }
 
     /// What the steps end with once `machine` answered.
@@ -101,7 +111,7 @@ impl ReachMachine {
     /// typed for a machine edited stays, to correct it.
     fn failed(&self, stage: Stage, machine: &str, error: &anyhow::Error) -> FlowStep {
         let stage = match stage {
-            Stage::Machine { .. } if self.editing.is_some() => Stage::Machine { query: machine.to_string() },
+            Stage::Machine { .. } if self.editing.is_some() => Stage::Machine { query: own_name(machine).to_string() },
             stage => stage,
         };
         let pick = self.pick(&stage, Some(format!("{error:#}")));
@@ -439,7 +449,6 @@ mod tests {
         };
         assert_eq!(again.query, "b.invalid");
         assert!(again.title.unwrap().contains("b.invalid is added already"));
-        assert!(reach.prepare_edit("a.invalid/inner", "c.invalid").is_err());
         assert_eq!(names(&ide), ["a.invalid", "b.invalid"]);
     }
 

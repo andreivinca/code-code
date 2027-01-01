@@ -38,6 +38,7 @@ use code_code_core::events::Events;
 use code_code_core::machine_name::HERE;
 use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Core, Flow, MachineLoad, RemoteMachine, RemotePlugin, RemoteProject};
 use code_code_core::runtime::{LocalFuture, Model};
+use code_code_remote_protocol::machines::{PLUGIN, SavedMachine};
 use serde_json::Value;
 
 pub use askpass::{askpass, askpass_requested};
@@ -47,7 +48,7 @@ pub use running::{FOR_UI_ARG, Running};
 
 use flow::ReachMachine;
 use hosts::{Hosts, Reach};
-use machine::{CodeCodeMachine, SavedMachine};
+use machine::CodeCodeMachine;
 use server::Published;
 use workspace::{CodeCodeWorkspace, Saved};
 
@@ -68,7 +69,7 @@ impl RemoteCodeCodePlugin {
 
 impl RemotePlugin for RemoteCodeCodePlugin {
     fn kind(&self) -> &'static str {
-        "code-code"
+        PLUGIN
     }
 
     fn add_label(&self) -> &'static str {
@@ -89,6 +90,12 @@ impl RemotePlugin for RemoteCodeCodePlugin {
             self.hosts.set_program(&machine, &program);
         }
         Ok(CodeCodeMachine::added(&machine, &self.reach(events)))
+    }
+
+    fn restore_edited(&self, was: &str, saved: &Value, events: &Events) -> anyhow::Result<Rc<dyn RemoteMachine>> {
+        let SavedMachine { machine, .. } = serde_json::from_value(saved.clone())?;
+        self.reach(events).prepare_edit(was, &machine)?;
+        self.restore_machine(saved, events)
     }
 
     fn restore(&self, saved: &Value, events: &Events) -> anyhow::Result<RemoteProject> {

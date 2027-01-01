@@ -113,6 +113,8 @@ pub enum Connection {
     PasswordNeeded { refused: bool },
     /// Not reached, for `reason`; tried again by itself when `retrying`.
     Unreachable { reason: String, retrying: bool },
+    /// The user disconnected from it: nothing connects to it but them.
+    Disconnected,
 }
 
 impl Connection {
@@ -361,6 +363,13 @@ impl Machine {
     pub fn close(&mut self, reason: &str, cx: &mut Context<Self>) {
         self.end_connection();
         self.connection = Connection::Unreachable { reason: reason.to_owned(), retrying: false };
+        cx.notify();
+    }
+
+    /// The user disconnects from the machine: its connection ends, until they connect again.
+    pub fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.end_connection();
+        self.connection = Connection::Disconnected;
         cx.notify();
     }
 

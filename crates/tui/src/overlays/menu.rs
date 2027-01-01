@@ -7,9 +7,8 @@ use code_code_core::Ide;
 use code_code_core::events::DocumentId;
 use code_code_core::explorer::{self, NodeKind};
 use code_code_core::git::ChangeKind;
-use code_code_core::machine_name::reached_through;
 use code_code_core::plugin::RowAction;
-use code_code_core::plugin::remote::Opening;
+use code_code_core::plugin::remote::{Connection, Opening};
 use code_code_core::plugin::view::ItemAction;
 use code_code_core::workspace::Command;
 use code_code_tui_kit::theme;
@@ -436,14 +435,19 @@ fn project_items(app: &App, ix: usize) -> Vec<Item> {
     items
 }
 
-/// What changes the machine added as `name`: nothing for one another machine added.
+/// What changes the machine added as `name`, and what disconnects from it while it is connected.
 fn machine_items(app: &App, name: &str) -> Vec<Item> {
     let ide = app.ide().read();
-    let Some(entry) = ide.machines().iter().find(|entry| entry.name() == name && reached_through(name).is_none()) else {
+    let Some(entry) = ide.machines().iter().find(|entry| entry.name() == name) else {
         return Vec::new();
     };
     let label = entry.label();
-    vec![Item::choice(format!("Edit {label}..."), Action::EditMachine(name.into())), Item::choice(format!("Remove {label}"), Action::RemoveMachine(name.into()))]
+    let mut items = vec![Item::choice(format!("Edit {label}..."), Action::EditMachine(name.into()))];
+    if entry.machine().connection() == Connection::Online {
+        items.push(Item::choice(format!("Disconnect {label}"), Action::DisconnectMachine(name.into())));
+    }
+    items.push(Item::choice(format!("Remove {label}"), Action::RemoveMachine(name.into())));
+    items
 }
 
 /// After a separator, what a menu offers for the file or folder at `path`.

@@ -17,6 +17,7 @@ mod home;
 mod image;
 mod inbox;
 mod link;
+mod added_machine_form;
 mod machine;
 mod machine_form;
 mod navigation;

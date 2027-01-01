@@ -297,6 +297,12 @@ Short records of choices that are not obvious from the code. Newest last.
   machine, for as long as code-code runs there, and shared by all the connections to the
   machine: a phone connects again too often to be asked each time. One that no longer lets
   `ssh` in is forgotten.
+- **Amended:** a machine is edited and removed the same wherever it was added. Only the machine
+  that added it keeps it, so the others have that one change it (`ChangeMachines`, asked until
+  then only by a machine's own UIs), and their lists follow. An edit that does not answer at the
+  new address is taken back there. Disconnecting is each UI's own: it ends that UI's
+  connections to the machine and to those behind it, and they stay ended until its user turns to
+  the machine again.
 
 ## D-20 The projects' chats, from agent-chat
 

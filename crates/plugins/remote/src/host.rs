@@ -64,6 +64,8 @@ pub struct Host {
     welcomed: Receiver<()>,
     /// Why the connection ended, once it has.
     ended: RefCell<Option<Ending>>,
+    /// Whether the user ended it ([`Self::disconnect`]).
+    disconnected: Cell<bool>,
     /// Closed once the connection ended: what waits for that ([`Self::end_of_connection`])
     /// waits on it.
     ending: Sender<()>,
@@ -177,6 +179,7 @@ impl Host {
             welcoming,
             welcomed,
             ended: RefCell::new(None),
+            disconnected: Cell::new(false),
             ending,
             over,
             projects: Followed::new(),
@@ -202,6 +205,7 @@ impl Host {
                     break;
                 };
                 if host.has_ended() {
+                    host.transport.close();
                     break;
                 }
                 match incoming {
@@ -241,8 +245,21 @@ impl Host {
         let _ = self.over.recv().await;
     }
 
+    /// End the connection because the user disconnects from the machine, and what carries it.
+    pub(crate) fn disconnect(&self) {
+        self.disconnected.set(true);
+        self.end(Ending::because(format!("Disconnected from {}", label(&self.machine))));
+        self.transport.close();
+    }
+
+    /// Whether the connection ended by the user's choice, for only them to make another: they
+    /// disconnected, or declined to give ssh a password.
+    pub(crate) fn stays_ended(&self) -> bool {
+        self.disconnected.get() || self.was_declined()
+    }
+
     /// Whether the connection ended because the user declined to give ssh a password.
-    pub(crate) fn was_declined(&self) -> bool {
+    fn was_declined(&self) -> bool {
         let declined = match &self.transport {
             Transport::Ssh(link) => link.declined(),
             Transport::Tunnel(link) => link.declined(),
@@ -260,6 +277,9 @@ impl Host {
 
     /// Whether the machine can be reached through this connection.
     pub(crate) fn connection(&self) -> Connection {
+        if self.disconnected.get() {
+            return Connection::Idle;
+        }
         match (self.ended_because(), self.welcome()) {
             (Some(reason), _) => Connection::Offline(reason),
             (None, Some(_)) => Connection::Online,

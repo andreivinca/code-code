@@ -2,6 +2,7 @@
 //! keeping the project list in step with the projects each has open and the
 //! machines each added.
 
+use std::future::ready;
 use std::rc::Rc;
 
 use smol::channel::Receiver;
@@ -13,7 +14,7 @@ use crate::events::Events;
 use crate::paths::same_path;
 use crate::plugin::Plugins;
 use crate::plugin::remote::{AgentTools, Found, MachineChange, MachineLoad, RemoteMachine, RemotePlugin, RemoteProject};
-use crate::machine_name::{added_by, elsewhere, is_under, is_within, reached_through, renamed, through_all};
+use crate::machine_name::{added_by, elsewhere, is_under, is_within, own_name, reached_through, renamed, through_all};
 use crate::runtime::{self, LocalFuture, Model, WeakModel};
 use crate::state::SavedRemote;
 
@@ -168,36 +169,38 @@ impl Ide {
 
     /// Change the machines added as a UI attached to this engine asks; what shows stays.
     pub fn change_machines(&mut self, change: MachineChange) -> anyhow::Result<()> {
-        let restored = |ide: &Self, plugin: String, data| restore_machine(&ide.plugins, &SavedRemote { plugin, data }, &ide.events);
         match change {
             MachineChange::Add { plugin, saved } => {
-                let MachineEntry { plugin, machine } = restored(self, plugin, saved)?;
+                let MachineEntry { plugin, machine } = restore_machine(&self.plugins, &SavedRemote { plugin, data: saved }, &self.events)?;
                 self.list_machine(&plugin, machine);
                 Ok(())
             }
             MachineChange::Edit { was, plugin, saved } => {
-                let MachineEntry { plugin, machine } = restored(self, plugin, saved)?;
-                self.edit_machine(&plugin, &was, machine)
+                let saved = SavedRemote { plugin, data: saved };
+                let machine = saved_by(&self.plugins, &saved)?.restore_edited(&was, &saved.data, &self.events)?;
+                self.edit_machine(&saved.plugin, &was, machine)
             }
-            MachineChange::Remove { name } => self.remove_machine(&name),
+            MachineChange::Remove { name } => self.remove_added_here(&name),
         }
     }
 
     /// Reach the machine added as `was` as `machine` of remote plugin `plugin` from now
     /// on: in its place in the list, expanded and its Lead shown as it was. Its projects
-    /// and the machines it added are listed again once it says them.
+    /// and the machines it added are listed again once it says them. One another machine
+    /// added was changed there already: the list here only keeps up.
     pub fn edit_machine(&mut self, plugin: &str, was: &str, machine: Rc<dyn RemoteMachine>) -> anyhow::Result<()> {
         let name = machine.name();
-        anyhow::ensure!(self.machine(was).is_some(), "No machine {was} is added");
-        anyhow::ensure!(reached_through(was).is_none(), "{was} was added by another machine; edit it there");
-        if name != was {
-            anyhow::ensure!(self.machine(&name).is_none(), "{name} is added already");
+        if reached_through(was).is_none() {
+            anyhow::ensure!(self.machine(was).is_some(), "No machine {was} is added");
+            anyhow::ensure!(name == was || self.machine(&name).is_none(), "{name} is added already");
+            self.tell_core_machines(MachineChange::Edit { was: was.to_string(), plugin: plugin.to_string(), saved: machine.saved() });
         }
-        self.tell_core_machines(MachineChange::Edit { was: was.to_string(), plugin: plugin.to_string(), saved: machine.saved() });
         if name != was {
-            let place = self.machines.iter().take_while(|entry| entry.name() != was).filter(|entry| !is_within(&entry.name(), was)).count();
-            self.drop_machine(was);
-            self.take_machine(plugin, machine.clone(), place);
+            if self.machine(&name).is_none() {
+                let place = self.machines.iter().take_while(|entry| entry.name() != was).filter(|entry| !is_within(&entry.name(), was)).count();
+                self.drop_machine(was);
+                self.take_machine(plugin, machine.clone(), place);
+            }
             for expanded in &mut self.projects_view.expanded {
                 *expanded = renamed(expanded, was, &name);
             }
@@ -211,21 +214,64 @@ impl Ide {
     }
 
     /// Remove the machine added as `name`, with the machines it added, and their projects
-    /// from the list; they go on there. Showing its Lead, the Lead panel shows this
-    /// machine's instead.
-    pub fn remove_machine(&mut self, name: &str) -> anyhow::Result<()> {
+    /// from the list; they go on there. One another machine added is removed from that
+    /// machine, and from the list here once it was. Showing its Lead, the Lead panel shows
+    /// that of the machine that added it instead.
+    pub fn remove_machine(&mut self, name: &str) -> LocalFuture<anyhow::Result<()>> {
+        let Some(through) = reached_through(name) else {
+            return Box::pin(ready(self.remove_added_here(name)));
+        };
+        let (Some(adding), Some(_)) = (self.machine(through), self.machine(name)) else {
+            return Box::pin(ready(Err(anyhow::anyhow!("No machine {name} is added"))));
+        };
+        let removing = adding.change_machines(MachineChange::Remove { name: own_name(name).to_string() });
+        let (this, name) = (self.this.clone(), name.to_string());
+        Box::pin(async move {
+            removing.await?;
+            this.update(|ide| ide.take_out_machine(&name))
+        })
+    }
+
+    /// Remove the machine this one added as `name`, as [`Self::remove_machine`] says.
+    fn remove_added_here(&mut self, name: &str) -> anyhow::Result<()> {
         anyhow::ensure!(self.machine(name).is_some(), "No machine {name} is added");
         anyhow::ensure!(reached_through(name).is_none(), "{name} was added by another machine; remove it there");
         self.tell_core_machines(MachineChange::Remove { name: name.to_string() });
+        self.take_out_machine(name);
+        Ok(())
+    }
+
+    /// Take machine `name`, removed where it was added, out of what the window shows.
+    fn take_out_machine(&mut self, name: &str) {
         self.drop_machine(name);
-        let lead = self.window().lead_machine.clone();
-        if lead.is_some_and(|lead| is_within(&lead, name)) {
-            self.state.borrow_mut().window.lead_machine = None;
+        self.leave_machine(name);
+        self.persist();
+        self.changed();
+    }
+
+    /// Disconnect from the machine added as `name`, and from those reached through it, until
+    /// the user turns to it again: it stays in the list, collapsed. Showing its Lead, the
+    /// Lead panel shows that of the machine that added it instead.
+    pub fn disconnect_machine(&mut self, name: &str) -> anyhow::Result<()> {
+        let disconnected: Vec<Rc<dyn RemoteMachine>> = self.machines.iter().filter(|entry| is_within(&entry.name(), name)).map(|entry| entry.machine.clone()).collect();
+        anyhow::ensure!(!disconnected.is_empty(), "No machine {name} is added");
+        self.leave_machine(name);
+        for machine in disconnected {
+            machine.disconnect();
         }
-        self.projects_view.expanded.retain(|expanded| !is_within(expanded, name));
         self.persist();
         self.changed();
         Ok(())
+    }
+
+    /// Show nothing of machine `name`, nor of those reached through it, that would connect
+    /// to them: they are collapsed, and the Lead shown is none of theirs.
+    fn leave_machine(&mut self, name: &str) {
+        self.projects_view.expanded.retain(|expanded| !is_within(expanded, name));
+        let mut state = self.state.borrow_mut();
+        if state.window.lead_machine.as_deref().is_some_and(|lead| is_within(lead, name)) {
+            state.window.lead_machine = reached_through(name).map(str::to_string);
+        }
     }
 
     /// Take `machine` of remote plugin `plugin` into the list, at index `place`, following
@@ -241,7 +287,7 @@ impl Ide {
         let (gone, kept): (Vec<MachineEntry>, Vec<MachineEntry>) = std::mem::take(&mut self.machines).into_iter().partition(|entry| is_within(&entry.name(), name));
         self.machines = kept;
         for entry in gone {
-            entry.machine.disconnect();
+            entry.machine.forget();
             self.unfollow_machine(&entry.name());
             let on_it: Vec<usize> = self.projects_on(&entry.name()).collect();
             for ix in on_it.into_iter().rev() {
@@ -251,7 +297,7 @@ impl Ide {
     }
 
     /// Machine `through` has added `machines` now: take in those not in the list yet,
-    /// and drop those it removed.
+    /// and drop those it removed. One listed again while expanded is connected to.
     fn sync_machines_of(&mut self, through: &str, machines: Vec<Rc<dyn RemoteMachine>>) {
         let Some(plugin) = self.machine_entry(through).map(|entry| entry.plugin.clone()) else {
             return;
@@ -267,6 +313,9 @@ impl Ide {
         }
         for machine in machines {
             if self.machine(&machine.name()).is_none() {
+                if self.projects_view.is_expanded(&machine.name()) {
+                    machine.connect();
+                }
                 self.take_machine(&plugin, machine, self.machines.len());
             }
         }

@@ -77,6 +77,7 @@ pub enum Action {
     RefreshLoad(String),
     AddMachine(usize),
     EditMachine(String),
+    DisconnectMachine(String),
     RemoveMachine(String),
     /// Show the Lead of the machine: this one for `None`.
     ShowLead(Option<String>),
@@ -315,6 +316,7 @@ impl App {
             }
             Action::AddMachine(ix) => self.add_machine(ix),
             Action::EditMachine(name) => self.edit_machine(&name),
+            Action::DisconnectMachine(name) => self.disconnect_machine(&name),
             Action::RemoveMachine(name) => self.remove_machine(&name),
             Action::ShowLead(machine) => self.show_lead(machine.as_deref()),
             Action::ShowThread(of, id) => {
@@ -687,9 +689,19 @@ impl App {
     }
 
     fn remove_machine(&mut self, name: &str) {
-        let removed = self.ide.update(|ide| ide.remove_machine(name));
-        if let Err(error) = removed {
-            self.toasts.show(format!("Could not remove {name}"), format!("{error:#}"));
+        let (removing, name) = (self.ide.update(|ide| ide.remove_machine(name)), name.to_string());
+        self.after(removing, move |app, removed| {
+            if let Err(error) = removed {
+                app.toasts.show(format!("Could not remove {name}"), format!("{error:#}"));
+            }
+            app.sync();
+        });
+    }
+
+    fn disconnect_machine(&mut self, name: &str) {
+        let disconnected = self.ide.update(|ide| ide.disconnect_machine(name));
+        if let Err(error) = disconnected {
+            self.toasts.show(format!("Could not disconnect from {name}"), format!("{error:#}"));
         }
         self.sync();
     }

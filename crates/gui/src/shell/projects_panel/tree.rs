@@ -207,7 +207,8 @@ impl<'a> Tree<'a> {
     /// reaches it, or the warning in full); then a button that connects
     /// again once it is offline, and the buttons that show its Lead, unless the Lead panel
     /// shows it, and open a project on it. Clicked, it expands or collapses (`expanded`
-    /// says which it is). Right-clicked, the row of a machine added here edits or removes it.
+    /// says which it is). Right-clicked, it edits the machine, disconnects from it while
+    /// it is connected, or removes it.
     fn machine_row(&self, machine: &Machine, expanded: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let (fg, muted, hover, border) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.border);
@@ -259,8 +260,7 @@ impl<'a> Tree<'a> {
             true => theme.ring,
             false => border,
         };
-        let removable = reached_through(&name).is_none().then(|| (name.clone(), machine.label.clone()));
-        let shell = self.shell.clone();
+        let (shell, chosen, called, connected) = (self.shell.clone(), name.clone(), machine.label.clone(), machine.connection == Connection::Online);
         // As far from the last button at its end as above and below it, so that the row's
         // corners curve around the button's.
         let around_button = (MACHINE_HEIGHT - buttons::BUTTON_SIZE) / 2.;
@@ -283,21 +283,24 @@ impl<'a> Tree<'a> {
             .children(reconnect)
             .children((self.lead != Some(name.as_str())).then(|| self.lead_button(&name, cx)))
             .child(open_button(SharedString::from(format!("open-on-{name}")), Some(name.clone()), &[], self.shell, cx))
-            .map(|row| match removable {
-                Some((name, label)) => row
-                    .context_menu(move |menu, _, _| {
-                        let (editor, edited) = (shell.clone(), name.clone());
-                        let (remover, removed) = (shell.clone(), name.clone());
-                        menu.item(PopupMenuItem::new(format!("Edit {label}...")).on_click(move |_, window, cx| {
-                            let _ = editor.update(cx, |s, cx| s.start_edit_flow(&edited, window, cx));
-                        }))
-                        .item(PopupMenuItem::new(format!("Remove {label}")).on_click(move |_, window, cx| {
-                            let _ = remover.update(cx, |s, cx| s.remove_machine(&removed, window, cx));
-                        }))
-                    })
-                    .into_any_element(),
-                None => row.into_any_element(),
+            .test_support()
+            .context_menu(move |menu, _, _| {
+                let (editor, edited) = (shell.clone(), chosen.clone());
+                let (leaver, left) = (shell.clone(), chosen.clone());
+                let (remover, removed) = (shell.clone(), chosen.clone());
+                menu.item(PopupMenuItem::new(format!("Edit {called}...")).on_click(move |_, window, cx| {
+                    let _ = editor.update(cx, |s, cx| s.start_edit_flow(&edited, window, cx));
+                }))
+                .when(connected, |menu| {
+                    menu.item(PopupMenuItem::new(format!("Disconnect {called}")).on_click(move |_, window, cx| {
+                        let _ = leaver.update(cx, |s, cx| s.disconnect_machine(&left, window, cx));
+                    }))
+                })
+                .item(PopupMenuItem::new(format!("Remove {called}")).on_click(move |_, window, cx| {
+                    let _ = remover.update(cx, |s, cx| s.remove_machine(&removed, window, cx));
+                }))
             })
+            .into_any_element()
     }
 
     /// The button that shows the Lead of `machine`: a golden crown, filled as the dot of the

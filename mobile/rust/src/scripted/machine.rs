@@ -24,10 +24,14 @@ use anyhow::{Result, anyhow, bail};
 use code_code_core::paths;
 use code_code_core::plugin::{Capabilities, FOLDER_KIND};
 use code_code_core::plugin::icons::KindLook;
+#[cfg(test)]
+use code_code_core::plugin::remote::MachineChange;
 use code_code_core::plugin::remote::{RemoteProjectInfo, ReviewedClose, UnsavedDocument};
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session};
 use code_code_remote_protocol::ServerMessage;
+#[cfg(test)]
+use code_code_remote_protocol::machines::SavedMachine;
 use serde_json::{Value, json};
 use tokio::io::DuplexStream;
 #[cfg(test)]
@@ -445,6 +449,22 @@ impl State {
     /// The names of the machines added on it.
     fn machine_names(&self) -> Vec<String> {
         self.machines.iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    /// Change the machines added on it: the one at an address edited is the same machine.
+    #[cfg(test)]
+    fn change_machines(&mut self, change: MachineChange) -> Result<()> {
+        match change {
+            MachineChange::Edit { was, saved, .. } => {
+                let SavedMachine { machine, .. } = serde_json::from_value(saved)?;
+                let added = self.machines.iter_mut().find(|(name, _)| *name == was).ok_or_else(|| anyhow!("No machine {was} is added"))?;
+                added.0 = machine;
+            }
+            MachineChange::Remove { name } => self.machines.retain(|(added, _)| *added != name),
+            MachineChange::Add { .. } => return Err(anyhow!("The test adds no machine from the phone")),
+        }
+        self.tell_machine_watchers();
+        Ok(())
     }
 
     /// Tell the connections watching the machines added what they are now.

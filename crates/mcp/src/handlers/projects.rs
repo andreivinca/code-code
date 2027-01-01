@@ -214,8 +214,9 @@ pub(super) async fn list_machines(ide: &Model<Ide>) -> Value {
     report
 }
 
-pub(super) fn remove_machine(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) async fn remove_machine(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let host = args.required_text("host")?;
-    ide.update(|ide| ide.remove_machine(host))?;
+    let removing = ide.update(|ide| ide.remove_machine(host));
+    removing.await?;
     Ok(reports::machines_json(&ide.read()))
 }

@@ -108,7 +108,7 @@ impl RemoteWorkspace for CodeCodeWorkspace {
         }
         let host = self.reach.host(&self.machine);
         let (reach, machine) = (self.reach.clone(), self.machine.clone());
-        runtime::spawn(keep_attached(self.replica.downgrade(), host, move || reach.host_unless_declined(&machine))).detach();
+        runtime::spawn(keep_attached(self.replica.downgrade(), host, move || reach.host_unless_left(&machine))).detach();
     }
 
     fn disconnect(&self) {

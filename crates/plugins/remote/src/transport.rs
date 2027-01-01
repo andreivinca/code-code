@@ -43,11 +43,18 @@ pub(crate) struct SshProcess {
     child: Arc<Mutex<Option<Child>>>,
 }
 
-impl Drop for SshProcess {
-    fn drop(&mut self) {
+impl SshProcess {
+    /// End the process, if it was made.
+    fn end(&self) {
         if let Some(child) = self.child.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
             connect::end(child);
         }
+    }
+}
+
+impl Drop for SshProcess {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 
@@ -65,12 +72,25 @@ pub(crate) enum Transport {
     InProcess,
 }
 
+impl Transport {
+    /// End what carries the connection, while something still holds it.
+    pub(crate) fn close(&self) {
+        match self {
+            Transport::Ssh(link) => link.close(),
+            Transport::Tunnel(link) => link.close(),
+            Transport::Local => {}
+            #[cfg(test)]
+            Transport::InProcess => {}
+        }
+    }
+}
+
 /// A connection over `ssh` from this machine.
 pub(crate) struct SshLink {
     /// How to run `ssh` to the machine.
     ssh_to: Ssh,
     /// The `ssh` process carrying the connection, once it is made.
-    _ssh: SshProcess,
+    ssh: SshProcess,
     /// The `ssh` processes that bring ports of the other machine here, by port.
     forwards: Forwards,
     /// Where the `ssh` processes to the machine ask for passwords, for as long as the
@@ -80,12 +100,18 @@ pub(crate) struct SshLink {
 
 impl SshLink {
     pub(crate) fn new(ssh_to: Ssh, ssh: SshProcess, askpass: Option<Askpass>) -> Self {
-        Self { ssh_to, _ssh: ssh, forwards: Forwards::default(), askpass }
+        Self { ssh_to, ssh, forwards: Forwards::default(), askpass }
     }
 
     /// Bring `port` of the machine here, unless it is here already.
     pub(crate) fn forward(&self, port: u16) -> std::io::Result<()> {
         self.forwards.open(&self.ssh_to, port)
+    }
+
+    /// End the `ssh` processes of the connection.
+    fn close(&self) {
+        self.ssh.end();
+        self.forwards.end();
     }
 
     /// Whether the user declined a question of ssh's, a password, so that ssh could not get in.
@@ -114,13 +140,18 @@ impl TunnelLink {
     pub(crate) fn declined(&self) -> bool {
         self.declined.get()
     }
+
+    /// Close the tunnel, if it opened.
+    fn close(&self) {
+        if let Some(tunnel) = self.tunnel.take() {
+            self.through.close_tunnel(tunnel);
+        }
+    }
 }
 
 impl Drop for TunnelLink {
     fn drop(&mut self) {
-        if let Some(tunnel) = self.tunnel.get() {
-            self.through.close_tunnel(tunnel);
-        }
+        self.close();
     }
 }
 

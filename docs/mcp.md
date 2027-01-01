@@ -276,6 +276,7 @@ while none is open (`open_in_browser` needs the desktop):
 | `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
 | `set_projects_view` | `search`, `expand`, `collapse` | What the Projects panel shows, as its search box and machine rows do. The panel is a tree rooted at the machine whose Lead the Lead panel shows (`show_lead` picks it): its projects, then each machine it added, whose projects and machines show under it once expanded (`expand`, a host; expanding connects to it). A search shows the matching projects in every machine of the tree. What is not given stays; nothing is remembered. Returns the `search`, the machines `expanded` and the projects `shown`. |
 | `show_lead` | `machine` (required: `this_machine` or a host of `list_machines`, `workpc/buildbox` included) | Shows that machine's Lead in the Lead panel, connecting to it and showing the panel when it is hidden, as the Lead button on a machine's bar in the Projects panel does; a Projects panel that follows the Lead shows its projects then, and when the project shown is neither on that machine nor on one reached through it, its first project shows. Remembered. Returns the `machine` whose Lead shows. |
+| `disconnect_machine` | `host` (required, one of `list_machines`, `workpc/buildbox` included) | Ends the window's connection to that machine and to those reached through it, as **Disconnect** on its row does: it stays in the list, collapsed, and what runs there goes on. The window connects to it again only once it is expanded, its Lead shown or one of its projects is. |
 | `show_chat` | `project` (required: a project, or `null` to hide), `thread` | Shows the project, with its chat in the Chat panel, right of the Projects panel: its list of threads, or the `thread` given (a `thread_id` of `send_chat_message` or `list_chat_threads`); or hides the panel. Remembered. The workspace the thread works in opens afterwards: the call does not wait for it, and the window says so if it cannot open. Returns the `project` whose chat shows, or `null`, and the thread it is `opening`. |
 | `open_in_browser` | `path` (required: an `.html` or `.htm` file), `project` | Shows the page in the default browser of the computer the window runs on, as the **Open in Browser** button above an HTML file's tab does. A page of this computer opens from where it is, with the files it links to; a remote project's page must be open in the editor, and a copy of its text opens from a temporary folder here. Without `project`, the project on this computer holding the file, else the one shown. Returns `path`. |
 
@@ -423,8 +424,9 @@ the call; null when it can't be measured), and whether its Lead shows (`lead_sho
 are the connections to this machine's code-code now, from other machines, phones and its own
 windows: each one's `computer` (`user@hostname`, a phone's maker and model), null from a code-code
 too old to say. `remove_machine` (`host`, required) takes a
-machine added here, the machines it added and their projects out of the list; they go on
-running there. Every tool that takes `machine` takes the path of one reached through another.
+machine, the machines it added and their projects out of the list; they go on
+running there. One that another machine added (`workpc/buildbox`) is removed from that machine.
+To only end the window's connection to a machine, `disconnect_machine`. Every tool that takes `machine` takes the path of one reached through another.
 
 The remote plugin (D-16, D-18) adds tools that reach another machine's code-code over ssh, to the
 code-code running there (when none runs, one is started without a window: that needs
@@ -438,7 +440,7 @@ machine. Without it, a machine where none runs and none is on its `PATH` fails w
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `add_machine` | `host`, `program` | Adds the machine and shows it: its projects in the Projects panel, which follow the ones it has open from then on, and its Lead in the Lead panel. Returns its projects. |
-| `edit_machine` | `host`, `new_host`, `program` | Reaches a machine added at `new_host` from now on, once its code-code answered there; it keeps its place in the list. Returns its projects. |
+| `edit_machine` | `host`, `new_host`, `program` | Reaches a machine added at `new_host` from now on, once its code-code answered there; it keeps its place in the list. One that another machine added (`workpc/buildbox`) is changed on that machine, where `new_host` is as its ssh names it. Returns its projects. |
 | `list_remote_directory` | `host`, `path` (default: the home folder) | The folders, and the files that open as projects, in a folder of a machine added. |
 | `open_remote_project` | `host`, `path` (absolute, there) | Opens the project in that machine's code-code and shows it here. Returns its `path`. |
 

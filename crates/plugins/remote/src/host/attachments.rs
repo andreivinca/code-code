@@ -36,7 +36,8 @@ impl Attachment {
 
 /// Keep `copy` attached to the workspace it is the copy of: over `host`, and over the
 /// connection `again` gives each time one ended, until the machine refuses it, the user
-/// declines to give ssh a password, or something else is done with the copy.
+/// disconnects from the machine or declines to give ssh a password, or something else is
+/// done with the copy.
 pub(crate) async fn keep_attached(copy: WeakModel<Replica>, mut host: Rc<Host>, again: impl Fn() -> Rc<Host>) {
     let mut failures = 0;
     loop {
@@ -51,7 +52,7 @@ pub(crate) async fn keep_attached(copy: WeakModel<Replica>, mut host: Rc<Host>, 
         }
         let lost_in = || copy.upgrade().and_then(|copy| copy.read().lost_in());
         let lost = lost_in();
-        if lost.is_none() || host.was_declined() {
+        if lost.is_none() || host.stays_ended() {
             return;
         }
         runtime::sleep(retry_after(failures)).await;

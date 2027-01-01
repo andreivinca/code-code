@@ -760,7 +760,7 @@ impl Tool {
             Tool::RemoveMachine => json!({
                 "name": name,
                 "title": "Remove machine",
-                "description": "Remove a machine added to this code-code, with the machines it added and its projects from the list; its code-code, projects and Lead go on running there. A machine another machine added is removed there. Returns the machines left.",
+                "description": "Remove a machine added to this code-code, with the machines it added and its projects from the list; its code-code, projects and Lead go on running there. One that another machine added (workpc/buildbox) is removed from that machine. Returns the machines left.",
                 "inputSchema": schema(json!({ "host": { "type": "string", "minLength": 1, "description": "The machine's host, as list_machines gives it." } }), &["host"]),
                 "annotations": { "destructiveHint": true },
             }),

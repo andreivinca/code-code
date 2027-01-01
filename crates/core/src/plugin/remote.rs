@@ -46,6 +46,12 @@ pub trait RemotePlugin {
     /// A machine as [`RemoteMachine::saved`] described it, not connected yet.
     fn restore_machine(&self, saved: &Value, events: &Events) -> anyhow::Result<Rc<dyn RemoteMachine>>;
 
+    /// The machine to reach in place of the one added as `was`, as `saved` describes it: what
+    /// `saved` leaves out stays as it was.
+    fn restore_edited(&self, _was: &str, saved: &Value, events: &Events) -> anyhow::Result<Rc<dyn RemoteMachine>> {
+        self.restore_machine(saved, events)
+    }
+
     /// A project as [`RemoteWorkspace::saved`] described it, not connected yet.
     fn restore(&self, saved: &Value, events: &Events) -> anyhow::Result<RemoteProject>;
 
@@ -218,8 +224,15 @@ pub trait RemoteMachine {
     /// A connection to the agent-chat host there, which runs the agents of its projects.
     fn open_chat(&self) -> LocalFuture<anyhow::Result<ChatLink>>;
 
-    /// Stop showing it here: it was removed. It goes on there.
+    /// Change the machines its engine added as `change` says.
+    fn change_machines(&self, change: MachineChange) -> LocalFuture<anyhow::Result<()>>;
+
+    /// End the connection to it, until [`Self::connect`]: nothing else connects to it by
+    /// itself. It goes on there.
     fn disconnect(&self);
+
+    /// Stop showing it here: it was removed. It goes on there.
+    fn forget(&self);
 
     /// What [`RemotePlugin::restore_machine`] takes to bring it back.
     fn saved(&self) -> Value;
@@ -257,12 +270,10 @@ pub trait Core: RemoteMachine {
 
     /// Move the project at `path` to index `to` of the engine's list.
     fn move_project(&self, path: PathBuf, to: usize) -> LocalFuture<anyhow::Result<()>>;
-
-    /// Change the machines the engine added as `change` says.
-    fn change_machines(&self, change: MachineChange) -> LocalFuture<anyhow::Result<()>>;
 }
 
-/// A change of the machines an engine added, asked by a UI that shows it.
+/// A change of the machines an engine added, asked by a UI that shows it, or by another
+/// machine's that reaches them through it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MachineChange {
     /// Add the machine that `saved` brings back ([`RemotePlugin::restore_machine`]).

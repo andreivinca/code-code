@@ -135,7 +135,7 @@ Open a nested folder separately to use its own Makefile.
   list then starts at that machine, showing its first project unless one of its projects
   shows already. The crown is golden, and filled as the dot of that Lead's thread that tells
   the most: a question for you first, then an agent at work, which pulses, an error, and what
-  is unread. A right click on the row of a machine added here edits or removes it. While agents
+  is unread. A right click on a machine's row edits it, disconnects from it or removes it. While agents
   are at work, a bot beside the panel's heading counts them.
 - **Chat panel** (right of the Projects panel): the chat with coding agents of the project
   shown. It follows the project: switching projects switches chats, and coming back finds
@@ -439,7 +439,12 @@ Open a nested folder separately to use its own Makefile.
   the list, one it closes leaves it). Click **Back** in the Projects header to return to this machine.
 - Right-click a machine's row > **Edit...** to change the address it is reached at (its IP
   changed, say). It connects there first, then takes the machine's place in the list; on the
-  phone, long-press the machine for its name, host, port and user.
+  phone, long-press the machine for its name, host, port and user. **Remove** takes it out of the
+  list; what runs there goes on. Both work the same for a machine another machine added, however
+  deep: the machine that added it makes the change, so its address is the one that machine uses.
+- Right-click a connected machine's row > **Disconnect** (on the phone, long-press it) to end the
+  connection to it and to the machines behind it. It stays in the list, and nothing connects to it again
+  until you click it, show its Lead or open one of its projects. What runs there goes on.
 - The machines another machine added show under it, with their own Lead buttons: go on to their Leads and projects as far as they go. That machine's code-code
   connects to them for you, so it needs to reach them, not this one. When one asks it for a password, you
   are asked here; the machine in between keeps it in memory, as it does its own. On the phone they show

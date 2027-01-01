@@ -231,7 +231,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::CloseProject => projects::close_project(ide, here()?, args).await,
         Tool::MoveProject => projects::move_project(ide, here()?, args),
         Tool::ListMachines => Ok(projects::list_machines(ide).await),
-        Tool::RemoveMachine => projects::remove_machine(ide, args),
+        Tool::RemoveMachine => projects::remove_machine(ide, args).await,
         Tool::WaitForEvents => activity::wait_for_events(ide, here()?, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, here()?),
         Tool::GetAgentInstructions => instructions::get_agent_instructions(&Calling::external()),

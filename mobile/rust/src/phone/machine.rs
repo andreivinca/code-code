@@ -39,6 +39,7 @@ impl PhoneScreen for MachineScreen {
             self.machine.update(cx, |machine, cx| machine.ask_again(cx));
         }
         self.leave_once_online(cx);
+        self.leave_once_gone(cx);
     }
 }
 
@@ -68,6 +69,15 @@ impl MachineScreen {
     fn leave_once_online(&self, cx: &mut Context<Self>) {
         if self.visible && self.machine.read(cx).connection().is_online() {
             cx.emit(Ask::Reached);
+        }
+    }
+
+    /// Leave when the user comes back to the screen of a machine that is no longer there: the
+    /// form above it had it reached elsewhere.
+    fn leave_once_gone(&self, cx: &mut Context<Self>) {
+        let machine = self.machine.read(cx);
+        if self.visible && self.fleet.read(cx).connected(machine.id()).is_none() {
+            cx.emit(Ask::Back);
         }
     }
 
@@ -106,13 +116,19 @@ impl MachineScreen {
         self.report(self.fleet.update(cx, |fleet, cx| fleet.trust(&id, &fingerprint, cx)), cx);
     }
 
-    /// Forget the machine: the phone no longer reaches it, nothing changes there.
+    /// Remove the machine: the phone no longer reaches it, nor does the machine that added
+    /// it; nothing changes there.
     fn forget(&mut self, cx: &mut Context<Self>) {
         let id = self.id(cx);
-        match self.fleet.update(cx, |fleet, cx| fleet.forget(&id, cx)) {
-            Ok(()) => cx.emit(Ask::Forgotten),
-            Err(err) => self.report(Err(err), cx),
-        }
+        let removing = self.fleet.update(cx, |fleet, cx| fleet.remove(&id, cx));
+        cx.spawn(async move |this, cx| {
+            let removed = removing.await;
+            let _ = this.update(cx, |this, cx| match removed {
+                Ok(()) => cx.emit(Ask::Forgotten),
+                Err(err) => this.report(Err(err), cx),
+            });
+        })
+        .detach();
     }
 
     /// Keep why `done` failed, to say it.
@@ -174,17 +190,17 @@ impl MachineScreen {
         vec![ui::note(said, p.danger, p).into_any_element(), ui::actions().child(trust).into_any_element()]
     }
 
-    /// The buttons to edit and to forget machine `id`, which the user added on the phone.
+    /// The buttons to edit and to forget machine `id`.
     fn actions(&self, id: String, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let forget = ui::icon_action("forget", gpui_kit_material::icons::Icon::new(IconName::X.path()), "Forget this machine", p, cx.listener(|this, _, _, cx| this.forget(cx)));
         let edit = ui::icon_action("edit", gpui_kit_material::icons::Icon::new(IconName::SquarePen.path()), "Edit this machine", p, cx.listener(move |_, _, _, cx| cx.emit(Ask::EditMachine(id.clone()))));
         h_flex().gap_2().child(edit).child(forget).into_any_element()
     }
 
-    /// A note saying `said` in `color`, with a button to try again.
-    fn retry(&self, said: String, color: gpui_kit::Hsla, p: &Palette) -> Vec<AnyElement> {
+    /// A note saying `said` in `color`, with a button, saying `action`, to connect.
+    fn retry(&self, said: String, action: &'static str, color: gpui_kit::Hsla, p: &Palette) -> Vec<AnyElement> {
         let machine = self.machine.clone();
-        let retry = ui::action("retry", "Try again", false, p).icon(IconName::RefreshCw).on_click(move |_, _, cx| machine.update(cx, |machine, cx| machine.connect(cx)));
+        let retry = ui::action("retry", action, false, p).icon(IconName::RefreshCw).on_click(move |_, _, cx| machine.update(cx, |machine, cx| machine.connect(cx)));
         vec![ui::note(said, color, p).into_any_element(), ui::actions().child(retry).into_any_element()]
     }
 }
@@ -209,10 +225,11 @@ impl Render for MachineScreen {
                 } else {
                     ""
                 };
-                self.retry(format!("{} isn't reachable: {reason}.{again}", name), p.danger, &p)
+                self.retry(format!("{} isn't reachable: {reason}.{again}", name), "Try again", p.danger, &p)
             }
+            Connection::Disconnected => self.retry(format!("You disconnected from {name}."), "Connect", p.muted_foreground, &p),
         };
-        let actions = profile.map(|profile| self.actions(profile.id, &p, cx));
+        let actions = Some(self.actions(self.id(cx), &p, cx));
         let header = ui::header(Some(ui::back(cx)), name, actions, &p);
         let body = ui::page().children(shown).children(self.error.clone().map(|error| ui::note(error, p.danger, &p)));
         ui::screen("machine", header, body)
