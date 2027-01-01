@@ -54,7 +54,7 @@ impl Fixture {
     /// Have the agent of the thread `id` of `app` work until it is interrupted.
     fn keep_working(&self, id: &ThreadId, cx: &mut TestAppContext) {
         let store = cx.update(|cx| self.store(&self.app, cx).unwrap());
-        cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), LONG_WORK.into(), Vec::new(), cx)));
+        cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), LONG_WORK.into(), cx)));
         self.until("the agent works", cx, |this, _| this.thread(id).status == ThreadStatus::Running);
     }
 

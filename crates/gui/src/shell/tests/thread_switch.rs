@@ -11,7 +11,7 @@ fn the_title_bar_tracks_working_agents_with_projects_hidden(cx: &mut TestAppCont
     fixture.ide.update(|ide| ide.change_window(|window| window.set_projects_panel_visible(false)));
     let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
     assert!(!fixture.shows("working-agents", cx));
-    cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Wait for interrupt".into(), Vec::new(), cx)));
+    cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Wait for interrupt".into(), cx)));
     let count = |this: &Fixture, cx: &mut App| this.shell.read(cx).threads.read(cx).working(cx);
     fixture.until("one agent working", cx, |this, cx| count(this, cx) == 1);
     let current_dot = |cx: &mut App| {
@@ -528,7 +528,7 @@ fn a_lead_tells_how_its_own_threads_stand(cx: &mut TestAppContext) {
     let project = fixture.new_thread(cx);
     fixture.until_both_show(&project, &fixture.app, cx);
     let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
-    cx.update(|cx| store.update(cx, |store, cx| store.send_message(project.clone(), "Wait for interrupt".into(), Vec::new(), cx)));
+    cx.update(|cx| store.update(cx, |store, cx| store.send_message(project.clone(), "Wait for interrupt".into(), cx)));
     fixture.until("the project's agent working", cx, |this, cx| working(this, cx) == 1);
     assert_eq!(cx.update(|cx| told(&fixture, cx)), None);
 

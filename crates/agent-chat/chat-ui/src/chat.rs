@@ -38,7 +38,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
-use loft_protocol::{DecisionKind, HarnessId, RequestId, RuntimeRequest, ThreadId};
+use loft_protocol::{DecisionKind, HarnessId, MessageId, RequestId, RuntimeRequest, ThreadId};
 use std::collections::HashMap;
 use web_time::{Duration, SystemTime};
 
@@ -368,6 +368,7 @@ impl ChatView {
                 self.notice = None;
                 cx.notify();
             }
+            StoreEvent::EditUnsent { thread_id, id } => self.edit_unsent(thread_id, id, window, cx),
             StoreEvent::Unsent { thread_id } => self.take_unsent(thread_id, window, cx),
             StoreEvent::FocusComposer { thread_id } => {
                 if let Some(composer) = self.composers.get(thread_id) {
@@ -414,18 +415,7 @@ impl ChatView {
             return;
         };
         self.store.update(cx, |s, cx| s.dequeue(thread_id, id, cx));
-        // Threads it carried as context come back as chips.
-        let (text, threads) = crate::thread_ref::split(&q.text);
-        self.back_to_composer(thread_id, &text, window, cx);
-        if !threads.is_empty() {
-            let waiting = self.pasted.entry(thread_id.clone()).or_default();
-            for thread in threads {
-                let line = thread.to_text();
-                if !waiting.contains(&line) {
-                    waiting.push(line);
-                }
-            }
-        }
+        self.back_with_threads(thread_id, &q.text, window, cx);
         // Its images are the daemon's by now: read them back. On this
         // computer, other files (large videos too) stay the paths they are.
         let Some(client) = self.store.read(cx).client() else {
@@ -475,6 +465,31 @@ impl ChatView {
             let _ = this.update(cx, |this, cx| this.add_images(&thread_id, images, cx));
         })
         .detach();
+    }
+
+    /// Put the message `id`, which was not sent, back in the composer.
+    fn edit_unsent(&mut self, thread_id: &ThreadId, id: &MessageId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(message) = self.store.update(cx, |s, cx| s.take_unsent_to_edit(id, cx)) else {
+            return;
+        };
+        self.back_with_threads(thread_id, &message.text, window, cx);
+        self.add_images(thread_id, message.images, cx);
+    }
+
+    /// Put the text of a message back in a thread's composer. The threads it
+    /// carried as context come back as chips.
+    fn back_with_threads(&mut self, thread_id: &ThreadId, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, threads) = crate::thread_ref::split(text);
+        self.back_to_composer(thread_id, &text, window, cx);
+        if !threads.is_empty() {
+            let waiting = self.pasted.entry(thread_id.clone()).or_default();
+            for thread in threads {
+                let line = thread.to_text();
+                if !waiting.contains(&line) {
+                    waiting.push(line);
+                }
+            }
+        }
     }
 
     /// Put `text` in a thread's composer, ahead of what is typed there.
@@ -1874,7 +1889,7 @@ impl ChatView {
         });
         if let Some((tid, draft)) = saved
             && self.drafts_restored.insert(tid)
-            && let Some(draft) = draft
+            && let Some(draft) = draft.filter(|draft| !self.store.read(cx).outbox().says(&thread.read(cx).id, draft))
             && composer.read(cx).value().is_empty()
         {
             composer.update(cx, |c, cx| c.set_value(draft, window, cx));
@@ -1975,6 +1990,7 @@ impl ChatView {
         let waiting = pinned.is_empty() && model.open_requests().next().is_some();
         // Nothing said yet, and nothing waiting to be.
         let empty = model.items.is_empty()
+            && !state.has_unsent()
             && !state
                 .rows
                 .iter()
@@ -2947,7 +2963,7 @@ fn turn_peek(items: &[loft_protocol::Item], message: usize) -> (String, String) 
 
 /// A turn's card: `message` (the user's) and `reply`, the agent's last.
 fn peek_text(item: &loft_protocol::Item, reply: Option<&str>) -> (String, String) {
-    let loft_protocol::ItemBody::UserMessage { text, attachments } = &item.body else {
+    let loft_protocol::ItemBody::UserMessage { text, attachments, .. } = &item.body else {
         return Default::default();
     };
     let title = text

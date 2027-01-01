@@ -14,7 +14,7 @@ fn without_machines_the_home_offers_to_add_one(cx: &mut TestAppContext) {
     });
     let profiles = Profiles::load(&home.path().join("phone")).unwrap();
     let chats = Chats::load(&home.path().join("phone")).unwrap();
-    let setup = Setup { profiles, chats, dial: Arc::new(machine), runtime: runtime.handle().clone() };
+    let setup = Setup { profiles, chats, outbox: home.path().join("phone").join("outbox"), dial: Arc::new(machine), runtime: runtime.handle().clone() };
     let phone = cx.add_window(|window, cx| Phone::new(setup, window, cx));
     cx.run_until_parked();
     cx.update_window(phone.into(), |_, window, cx| {

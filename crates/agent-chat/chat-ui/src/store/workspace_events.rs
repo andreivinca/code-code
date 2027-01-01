@@ -3,9 +3,9 @@ use std::collections::HashSet;
 
 use agent_chat_model::closing::{Closed, close_together};
 use gpui_kit::Context;
-use loft_protocol::{Event, EventEnvelope, ForkKind, Thread, ThreadId, ThreadStatus, Topic};
+use loft_protocol::{Event, EventEnvelope, ForkKind, Thread, ThreadId, ThreadStatus};
 
-use super::{AppStore, StoreEvent};
+use super::{AppStore, StoreEvent, named_by, outbox_changed};
 use crate::active::is_working;
 
 /// Compare with the previous record before the client replaces and reorders it.
@@ -46,6 +46,9 @@ impl AppStore {
         }
         self.renames.keep(&mut self.workspace.threads);
         self.sync_request_subs();
+        if self.outbox().told(named_by(&event.event)) {
+            outbox_changed(cx);
+        }
         match &event.event {
             Event::ThreadUpdated { thread } | Event::ThreadCreated { thread } => {
                 if changes.destination && self.requested_thread() == Some(&thread.id) {
@@ -61,7 +64,12 @@ impl AppStore {
                     self.on_thread_updated(thread, changes, cx);
                 }
             }
-            Event::ThreadDeleted { thread_id } => self.forget_thread(thread_id, cx),
+            Event::ThreadDeleted { thread_id } => {
+                if self.outbox().forget(thread_id) {
+                    outbox_changed(cx);
+                }
+                self.forget_thread(thread_id, cx);
+            }
             _ => {}
         }
         cx.notify();
@@ -136,6 +144,9 @@ impl AppStore {
         for thread in self.workspace.threads.iter().filter(|thread| thread.active_at_ms != Some(0)) {
             self.closes.told_open(&thread.id);
         }
+        if self.outbox().told(self.workspace.threads.iter().flat_map(|thread| &thread.dropped_messages)) {
+            outbox_changed(cx);
+        }
         self.ws_ready = true;
         self.resume_creation(cx);
         // One closed already when it was shown stays, to be read.
@@ -147,15 +158,13 @@ impl AppStore {
             self.follow_close(false, cx);
         }
         self.keep_selection_listed(cx);
-        let Some(client) = &self.client else {
+        let Some(client) = self.client.clone() else {
             return;
         };
         let watched: HashSet<_> = self.subs.values().cloned().collect();
-        for id in self.threads.keys() {
-            if !watched.contains(id) {
-                let sub = client.subscribe(Topic::Thread(id.clone()));
-                self.subs.insert(sub, id.clone());
-            }
+        let unwatched: Vec<_> = self.threads.keys().filter(|id| !watched.contains(*id)).cloned().collect();
+        for id in unwatched {
+            self.follow_thread(&client, id);
         }
     }
 

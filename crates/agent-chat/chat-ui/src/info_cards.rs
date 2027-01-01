@@ -1255,7 +1255,7 @@ pub(crate) fn render(
                 .on_click(move |_, _, cx| {
                     let id = id.clone();
                     store.update(cx, |s, cx| {
-                        s.send_message(id, "/compact".into(), Vec::new(), cx)
+                        s.send_message(id, "/compact".into(), cx)
                     });
                 }),
         )

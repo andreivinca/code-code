@@ -34,6 +34,7 @@ mod items;
 pub mod keymap;
 pub mod layout;
 mod model_picker;
+pub mod outbox;
 pub mod panel;
 pub mod project_threads;
 // Copied from Agentloft with little or no change: the parts only its full app

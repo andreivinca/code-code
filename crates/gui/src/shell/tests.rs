@@ -3,9 +3,11 @@
 //! and the IDE below it show the same thread.
 
 use std::cell::RefCell;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::process::Command as Process;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -31,6 +33,7 @@ use loft_config::Paths;
 use loft_harness::{BackgroundTask, Capabilities, Harness, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, ToolResult};
 use loft_client::Client;
 use loft_protocol::{ClientKind, DeltaChannel, HarnessId, ItemBody, ItemId, ItemStatus, ThreadId, ThreadWorkspace, ToolKind, TurnStatus, WorkIn};
+use tokio::sync::watch;
 use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 
 use super::Shell;
@@ -45,6 +48,7 @@ mod program;
 mod project_picker;
 mod projects_panel;
 mod renaming;
+mod sending;
 mod thread_switch;
 mod thread_workspaces;
 
@@ -74,9 +78,11 @@ const WRITE_FILE: &str = "Write ";
 const HOST_SETTINGS: &str = "[titles]\ngenerate = false\n\n[threads]\nsuggest_next = false\n";
 
 /// An agent that answers each message at once, and keeps the folders its sessions
-/// worked in. It is the chat's default agent, so the window's new threads use it.
+/// worked in and what it was told. It is the chat's default agent, so the window's new
+/// threads use it.
 struct Agent {
     cwds: Arc<Mutex<Vec<PathBuf>>>,
+    heard: Arc<Mutex<Vec<String>>>,
 }
 
 impl Harness for Agent {
@@ -92,11 +98,15 @@ impl Harness for Agent {
         self.cwds.lock().unwrap().push(config.cwd.clone());
         let (handle, mut ends) = SessionHandle::pair();
         let cwd = config.cwd.clone();
+        let heard = self.heard.clone();
         let session = config.resume.or(config.new_session_id).unwrap_or_else(|| "session".to_owned());
         tokio::spawn(async move {
             ends.emit(HarnessEvent::SessionReady { native_session_id: session, model: None, slash_commands: Vec::new(), models: Vec::new() });
             let mut turn = 0;
             while let Some(command) = ends.commands.recv().await {
+                if let SessionCommand::StartTurn(input) = &command {
+                    heard.lock().unwrap().push(input.text.clone());
+                }
                 match command {
                     SessionCommand::StartTurn(input) if input.text == "Wait for interrupt" => {}
                     SessionCommand::Interrupt => {
@@ -170,33 +180,80 @@ fn starting_call() -> ItemBody {
     }
 }
 
-/// A connection to `host`, inside this process, as the engine takes one: its frames
-/// as JSON texts both ways.
-fn link_to(host: &Arc<Host>) -> anyhow::Result<ChatLink> {
-    let runtime = chat_runtime::handle();
-    let _entered = runtime.enter();
-    let (ours, theirs) = tokio::io::duplex(BUFFER);
-    host.serve(theirs);
-    let (link, bridge) = ChatLink::pair();
-    let ChatLink { send: to_client, receive: from_client } = bridge;
-    let (read, write) = tokio::io::split(ours);
-    runtime.spawn(async move {
-        let mut frames = FramedRead::new(read, LengthDelimitedCodec::new());
-        while let Some(Ok(frame)) = frames.next().await {
-            if to_client.send(String::from_utf8_lossy(&frame).into_owned()).await.is_err() {
-                break;
+/// What the connections to the host do with what is said over them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+    Open,
+    /// What is said to the host stays on its way.
+    HoldsToHost,
+    /// What the host says stays on its way.
+    HoldsFromHost,
+    /// There are none, and what was on its way is lost.
+    Cut,
+}
+
+/// The way to `host`, inside this process.
+#[derive(Clone)]
+struct Way {
+    host: Arc<Host>,
+    line: watch::Sender<Line>,
+    /// The host is too old to know messages by name.
+    is_old: Arc<AtomicBool>,
+}
+
+impl Way {
+    fn to(host: &Arc<Host>) -> Self {
+        Self { host: host.clone(), line: watch::Sender::new(Line::Open), is_old: Arc::default() }
+    }
+
+    /// A connection as the engine takes one: its frames as JSON texts both ways.
+    fn link(&self) -> anyhow::Result<ChatLink> {
+        anyhow::ensure!(*self.line.borrow() != Line::Cut, "the line is cut");
+        let runtime = chat_runtime::handle();
+        let _entered = runtime.enter();
+        let (ours, theirs) = tokio::io::duplex(BUFFER);
+        self.host.serve(theirs);
+        let (link, bridge) = ChatLink::pair();
+        let ChatLink { send: to_client, receive: from_client } = bridge;
+        let (read, write) = tokio::io::split(ours);
+        let mut line = self.line.subscribe();
+        runtime.spawn(async move {
+            let mut frames = FramedRead::new(read, LengthDelimitedCodec::new());
+            while let Some(Some(Ok(frame))) = until_cut(&mut line, frames.next()).await {
+                if !passes(&mut line, Line::HoldsFromHost).await || to_client.send(String::from_utf8_lossy(&frame).into_owned()).await.is_err() {
+                    break;
+                }
             }
-        }
-    });
-    runtime.spawn(async move {
-        let mut frames = FramedWrite::new(write, LengthDelimitedCodec::new());
-        while let Ok(text) = from_client.recv().await {
-            if frames.send(Bytes::from(text)).await.is_err() {
-                break;
+        });
+        let (mut line, is_old) = (self.line.subscribe(), self.is_old.clone());
+        runtime.spawn(async move {
+            let mut frames = FramedWrite::new(write, LengthDelimitedCodec::new());
+            while let Some(Ok(text)) = until_cut(&mut line, from_client.recv()).await {
+                let text = match is_old.load(Ordering::Relaxed) {
+                    true => text.replacen(r#""op":"deliver_message""#, r#""op":"not_known_yet""#, 1),
+                    false => text,
+                };
+                if !passes(&mut line, Line::HoldsToHost).await || frames.send(Bytes::from(text)).await.is_err() {
+                    break;
+                }
             }
-        }
-    });
-    Ok(link)
+        });
+        Ok(link)
+    }
+}
+
+/// What `said` comes to, unless `line` is cut first.
+async fn until_cut<T>(line: &mut watch::Receiver<Line>, said: impl Future<Output = T>) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = line.wait_for(|line| *line == Line::Cut) => None,
+        said = said => Some(said),
+    }
+}
+
+/// Wait while `line` is as `held`; whether what was held can go on, the line not cut.
+async fn passes(line: &mut watch::Receiver<Line>, held: Line) -> bool {
+    line.wait_for(|line| *line != held).await.is_ok_and(|line| *line != Line::Cut)
 }
 
 /// Run `git` with `args` in `dir`, which is to succeed; what it printed.
@@ -228,8 +285,12 @@ struct Fixture {
     /// The folder holding the projects and the host's state, removed with the fixture.
     _home: tempfile::TempDir,
     host: Arc<Host>,
+    /// How the window reaches the host.
+    way: Way,
     /// The folders the agent's sessions worked in.
     cwds: Arc<Mutex<Vec<PathBuf>>>,
+    /// What the agent was told, in order.
+    heard: Arc<Mutex<Vec<String>>>,
     ide: Model<Ide>,
     window: AnyWindowHandle,
     shell: Entity<Shell>,
@@ -271,20 +332,22 @@ impl Fixture {
         std::fs::write(notes.join("todo.md"), "# Todo\n").unwrap();
         let (app, notes) = (canonical(&app).unwrap(), canonical(&notes).unwrap());
         let cwds = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::new(Mutex::new(Vec::new()));
         let host = {
             let _entered = chat_runtime::handle().enter();
             let paths = Paths::new(home.path().join(".agent-chat"));
             paths.ensure_dirs().unwrap();
             std::fs::write(paths.config_file(), HOST_SETTINGS).unwrap();
-            let options = HostOptions { paths, harnesses: vec![Arc::new(Agent { cwds: cwds.clone() })], capture_login_env: false, mcp_servers: Vec::new() };
+            let options = HostOptions { paths, harnesses: vec![Arc::new(Agent { cwds: cwds.clone(), heard: heard.clone() })], capture_login_env: false, mcp_servers: Vec::new() };
             Arc::new(Host::open(options).unwrap())
         };
         cx.update(|cx| crate::init(Vec::new(), cx));
-        let ide = Self::engine(&host, AppState::first(), plugins);
+        let way = Way::to(&host);
+        let ide = Self::engine(&way, AppState::first(), plugins);
         ide.update(|ide| ide.add_project(notes.clone())).unwrap();
         ide.update(|ide| ide.change_window(|window| window.set_lead_panel_visible(false)));
         let (window, shell) = Self::open_window(&ide, Some(app.clone()), cx);
-        let this = Self { _home: home, host, cwds, ide, window, shell, app, notes };
+        let this = Self { _home: home, host, way, cwds, heard, ide, window, shell, app, notes };
         let active = this.ide.read().active();
         this.update(cx, |shell, cx| shell.show_chat(active, cx));
         this.until("the chat of app reached its host", cx, |this, cx| this.store(&this.app, cx).is_some_and(|store| matches!(store.read(cx).creation(), CreationState::Ready { .. })));
@@ -293,11 +356,11 @@ impl Fixture {
         this
     }
 
-    /// The engine starting from `state`, reaching `host` as this machine's.
-    fn engine(host: &Arc<Host>, state: AppState, plugins: Plugins) -> Model<Ide> {
+    /// The engine starting from `state`, reaching this machine's host by `way`.
+    fn engine(way: &Way, state: AppState, plugins: Plugins) -> Model<Ide> {
         let ide = Ide::in_memory_from(plugins, state);
-        let host = host.clone();
-        ide.update(|ide| ide.reach_chat_here(move || link_to(&host)));
+        let way = way.clone();
+        ide.update(|ide| ide.reach_chat_here(move || way.link()));
         ide
     }
 
@@ -320,10 +383,17 @@ impl Fixture {
     /// Close the window and start anew from what the engine saved, the host running on:
     /// the window opens at what the engine restores.
     fn restart(self, cx: &mut TestAppContext) -> Self {
+        self.restart_after(|_| {}, cx)
+    }
+
+    /// As [`Self::restart`], with `meanwhile` done while no window is open.
+    fn restart_after(self, meanwhile: impl FnOnce(&mut TestAppContext), cx: &mut TestAppContext) -> Self {
         let state = self.ide.read().state().borrow().clone();
         cx.update_window(self.window, |_, window, _| window.remove_window()).unwrap();
+        drop((self.shell, self.ide));
         cx.run_until_parked();
-        let ide = Self::engine(&self.host, state, Plugins::new(Vec::new(), Vec::new()));
+        meanwhile(cx);
+        let ide = Self::engine(&self.way, state, Plugins::new(Vec::new(), Vec::new()));
         let (window, shell) = Self::open_window(&ide, None, cx);
         Self { ide, window, shell, ..self }
     }
@@ -543,7 +613,7 @@ impl Fixture {
     /// Send `text` to the thread `id`, and wait for the agent's answer.
     fn say(&self, id: &ThreadId, text: &str, cx: &mut TestAppContext) {
         let store = cx.update(|cx| self.store(&self.app, cx).unwrap());
-        cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), text.into(), Vec::new(), cx)));
+        cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), text.into(), cx)));
         self.until("the agent answered", cx, |this, cx| {
             let store = this.store(&this.app, cx).unwrap();
             let thread = store.read(cx).listed_threads().find(|thread| thread.id == *id).cloned();
@@ -554,7 +624,12 @@ impl Fixture {
     /// Have the host say that the agent of `parent` started `child`, a thread not started yet, as code-code does when
     /// one agent sends work to another.
     fn put_under(&self, child: &ThreadId, parent: &ThreadId) {
-        let (host, request) = (self.host.clone(), loft_protocol::Request::SetThreadParent { thread_id: child.clone(), parent: parent.clone() });
+        self.ask_host(loft_protocol::Request::SetThreadParent { thread_id: child.clone(), parent: parent.clone() });
+    }
+
+    /// Ask `request` of the host over a connection of its own.
+    fn ask_host(&self, request: loft_protocol::Request) {
+        let host = self.host.clone();
         chat_runtime::handle().block_on(async move {
             let (ours, theirs) = tokio::io::duplex(BUFFER);
             host.serve(theirs);

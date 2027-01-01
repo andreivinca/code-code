@@ -39,6 +39,8 @@ pub const ERROR: Color = rgb(0xe5514a);
 pub const WARNING: Color = rgb(0xd7b46a);
 /// Something runs: the Start button, a live terminal, a machine reached.
 pub const RUNNING: Color = rgb(0x4ec94e);
+/// The checks of a message the agent took.
+pub const TAKEN: Color = rgb(0x4aa3ff);
 /// The Lead's crown.
 pub const GOLD: Color = rgb(0xe3b341);
 

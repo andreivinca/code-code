@@ -49,7 +49,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use thread::{ThreadCmd, ThreadHandle};
+use thread::{ThreadCmd, ThreadHandle, Written};
 use tokio::sync::{broadcast, oneshot};
 
 /// A committed event, streaming delta or transient storage error.
@@ -381,27 +381,23 @@ impl Core {
             .clone()
     }
 
-    /// Send a message with `attachments` to the thread `thread_id`, as of the revision of
-    /// where it works the sender saw, when it says.
-    async fn send_message(
+    /// Hand the thread `thread_id` the message `text` with `attachments`, which its client
+    /// named `id`, as the command `make` makes of it.
+    async fn hand_message(
         self: &Arc<Self>,
         thread_id: ThreadId,
         text: String,
         attachments: Vec<loft_protocol::Attachment>,
-        revision: Option<u64>,
+        id: Option<loft_protocol::MessageId>,
+        make: impl FnOnce(Written, thread::Reply) -> ThreadCmd,
     ) -> CoreResult<Response> {
         if text.trim().is_empty() && attachments.is_empty() {
             return Err(ErrorBody::new(ErrorCode::BadRequest, "empty message"));
         }
         let _ = self.env_async().await;
         let attachments = self.store_attachments(&thread_id, attachments).await?;
-        self.thread_call(&thread_id, |reply| ThreadCmd::SendMessage {
-            text,
-            attachments,
-            revision,
-            reply,
-        })
-        .await
+        let message = Written::now(text, attachments, id);
+        self.thread_call(&thread_id, |reply| make(message, reply)).await
     }
 
     /// Validate and store uploaded images and files; the agent gets paths.
@@ -574,7 +570,7 @@ impl Core {
             if item.turn_id.as_ref() != Some(turn_id) || item.parent_id.is_some() {
                 continue;
             }
-            if let loft_protocol::ItemBody::UserMessage { text, attachments } = item.body {
+            if let loft_protocol::ItemBody::UserMessage { text, attachments, .. } = item.body {
                 if !text.trim().is_empty() {
                     texts.push(text);
                 }
@@ -1189,53 +1185,62 @@ impl Core {
                 })
                 .await
             }
+            Request::DeliverMessage {
+                thread_id,
+                message_id,
+                delivery,
+                workspace_revision,
+                text,
+                attachments,
+            } => {
+                self.hand_message(thread_id, text, attachments, Some(message_id), |message, reply| ThreadCmd::Deliver {
+                    message,
+                    delivery,
+                    revision: workspace_revision,
+                    reply,
+                })
+                .await
+            }
             Request::SendMessage {
                 thread_id,
                 text,
                 attachments,
-            } => self.send_message(thread_id, text, attachments, None).await,
+            } => {
+                self.hand_message(thread_id, text, attachments, None, |message, reply| ThreadCmd::SendMessage {
+                    message,
+                    revision: None,
+                    reply,
+                })
+                .await
+            }
             Request::SendMessageAt {
                 thread_id,
                 text,
                 attachments,
                 workspace_revision,
             } => {
-                self.send_message(thread_id, text, attachments, Some(workspace_revision))
-                    .await
+                self.hand_message(thread_id, text, attachments, None, |message, reply| ThreadCmd::SendMessage {
+                    message,
+                    revision: Some(workspace_revision),
+                    reply,
+                })
+                .await
             }
             Request::Steer {
                 thread_id,
                 text,
                 attachments,
             } => {
-                if text.trim().is_empty() && attachments.is_empty() {
-                    return Err(ErrorBody::new(ErrorCode::BadRequest, "empty message"));
-                }
-                let _ = self.env_async().await;
-                let attachments = self.store_attachments(&thread_id, attachments).await?;
-                self.thread_call(&thread_id, |reply| ThreadCmd::Steer {
-                    text,
-                    attachments,
-                    reply,
-                })
-                .await
+                self.hand_message(thread_id, text, attachments, None, |message, reply| ThreadCmd::Steer { message, reply })
+                    .await
             }
             Request::Enqueue {
                 thread_id,
                 text,
                 attachments,
             } => {
-                if text.trim().is_empty() && attachments.is_empty() {
-                    return Err(ErrorBody::new(ErrorCode::BadRequest, "empty message"));
-                }
-                let _ = self.env_async().await;
-                let attachments = self.store_attachments(&thread_id, attachments).await?;
-                self.thread_call(&thread_id, |reply| ThreadCmd::Enqueue {
-                    text,
-                    attachments,
-                    reply,
-                })
-                .await
+                self.hand_message(thread_id, text, attachments, None, |message, reply| ThreadCmd::Enqueue { message, reply })
+                    .await
             }
             Request::Dequeue { thread_id, id } => {
                 self.thread_call(&thread_id, |reply| ThreadCmd::Dequeue { id, reply })
@@ -1325,8 +1330,7 @@ impl Core {
                 let _ = self.env_async().await;
                 let (text, attachments) = self.turn_prompt(&thread_id, &turn_id)?;
                 self.thread_call(&thread_id, |reply| ThreadCmd::SendMessage {
-                    text,
-                    attachments,
+                    message: Written::now(text, attachments, None),
                     revision: None,
                     reply,
                 })
@@ -1576,6 +1580,7 @@ impl Core {
             workspace_revision: 0,
             private_created: false,
             seen_branch: None,
+            dropped_messages: Vec::new(),
         })
     }
 

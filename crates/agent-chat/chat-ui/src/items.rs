@@ -5,8 +5,9 @@
 pub(crate) use agent_chat_model::items::human_duration;
 pub use agent_chat_model::items::{relative_to, summarize};
 use agent_chat_model::background::LeftRunning;
-use agent_chat_model::items::{compact_count, tool_label};
+use agent_chat_model::items::{compact_count, is_written, tool_label};
 
+use crate::outbox::{Checks, render_checks};
 use crate::spinner::Spinner;
 use crate::store::{AppStore, Row, ThreadState, WorkStats};
 use crate::theme::Palette;
@@ -542,6 +543,10 @@ pub fn render_row(
             render_worktree(&state.id, store, model, &cfg, p)
         }
         Row::Queued(id) => render_queued(&state.id, store, model, *id, p, cx),
+        Row::Unsent { id, .. } => match state.unsent(id) {
+            Some((message, files)) => crate::outbox::render_unsent(store, message, files, p),
+            None => div().into_any_element(),
+        },
         Row::TurnFooter { turn_ix } => {
             let agents = store.read(cx).available_harnesses();
             let changes = render_turn_changes(thread, store, state, model, *turn_ix, p);
@@ -788,7 +793,7 @@ fn render_item_spaced(
                 })
                 .into_any_element()
         }
-        ItemBody::UserMessage { text, attachments } => {
+        ItemBody::UserMessage { text, attachments, .. } => {
             use gpui_kit::StyledImage as _;
             use crate::image_preview::ImageMenu as _;
             // Threads sent along as context: chips again, not the lines
@@ -866,8 +871,15 @@ fn render_item_spaced(
                 );
                 pic_ix += 1;
             }
-            let written = agent_chat_model::reports::time_written(item)
-                .map(|time| div().text_xs().text_color(p.faint_foreground).child(time));
+            let written = agent_chat_model::reports::time_written(item).map(|time| {
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(div().text_xs().text_color(p.faint_foreground).child(time))
+                    .when(is_written(sent), |d| {
+                        d.children(render_checks(Checks::Blue, item.id.as_str(), p))
+                    })
+            });
             let (under_text, under_attachments) = if text.is_empty() {
                 (None, written)
             } else {
@@ -1811,6 +1823,9 @@ fn render_queued(
                         .text_color(p.faint_foreground)
                         .child(time)
                 }))
+                .when(is_written(&q.text), |d| {
+                    d.children(render_checks(Checks::Two, &format!("queued-{id}"), p))
+                })
                 .when_some(prev_id, |d, prev_id| {
                     d.child(
                         action("queued-up", Some(IconName::ChevronUp), None)

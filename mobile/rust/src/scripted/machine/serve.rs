@@ -194,8 +194,14 @@ impl ScriptedMachine {
         let (from_host, into_host) = tokio::io::split(stream);
         let codec = || LengthDelimitedCodec::builder().max_frame_length(MAX_FRAME).new_codec();
         let mut host_said = FramedRead::new(from_host, codec());
+        #[cfg(test)]
+        let mut held = self.inner.lock().holds_chats.subscribe();
         work.spawn(async move {
             while let Some(Ok(frame)) = host_said.next().await {
+                #[cfg(test)]
+                if held.wait_for(|held| !held).await.is_err() {
+                    break;
+                }
                 let frame = String::from_utf8_lossy(&frame).into_owned();
                 say(&out, &ServerMessage::ChatFrame { chat, frame });
             }

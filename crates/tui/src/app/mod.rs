@@ -16,6 +16,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use agent_chat_model::outbox::Outbox;
 use agent_chat_tui::News;
 use code_code_core::Ide;
 use code_code_core::events::{Event, WorkspaceId};
@@ -90,9 +91,9 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ide: Model<Ide>, looks: Vec<KindLook>, colors: Colors) -> Self {
+    pub fn new(ide: Model<Ide>, outbox: Outbox, looks: Vec<KindLook>, colors: Colors) -> Self {
         let (messages, incoming) = unbounded();
-        let chats = Chats::new(ide.clone(), messages.clone());
+        let chats = Chats::new(ide.clone(), messages.clone(), outbox);
         Self {
             ide,
             messages,

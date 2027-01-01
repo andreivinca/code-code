@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 41ec1d3f: crates/loft-ui/src/attachments.rs, and changed: the size limit is public (`MAX_ATTACHMENT_BYTES`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 41ec1d3f: crates/loft-ui/src/attachments.rs, and changed: the size limit is public (`MAX_ATTACHMENT_BYTES`), and one is read back from a message that was not sent (`PendingImage::from_attachment`).
 //! Composer attachments: from the clipboard (⌘V), dropped files or the
 //! paperclip picker. Sent with the message; the daemon stores them. Images
 //! reach the agent natively (Claude image blocks, Codex `localImage`); other
@@ -113,6 +113,18 @@ impl PendingImage {
         match format_for_path(path) {
             Some(format) => Self::new(name, format, data),
             None => Self::file(name, data),
+        }
+    }
+
+    /// One read back from a message that was not sent.
+    pub fn from_attachment(sent: &Attachment) -> Option<Self> {
+        if let Some(path) = &sent.path {
+            return Some(Self::local_file(sent.name.clone(), path.into()));
+        }
+        let format = [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::Gif, ImageFormat::Webp].into_iter().find(|format| mime_for(*format) == Some(sent.mime.as_str()));
+        match format {
+            Some(format) => Self::new(sent.name.clone(), format, sent.data.0.clone()),
+            None => Self::file(sent.name.clone(), sent.data.0.clone()),
         }
     }
 

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use agent_chat_model::active::{ActiveDot, DotState, ThreadSet};
 use agent_chat_model::closing::ClosingThreads;
+use agent_chat_model::outbox::Outbox;
 use agent_chat_model::scope::{ChatScope, CreationState};
 use agent_chat_model::threads::{closing_as_idle, row_title};
 use agent_chat_tui::{Chat, News, Store, StoreEvent};
@@ -119,13 +120,15 @@ pub struct Chats {
     left: Option<LeftProject>,
     /// The threads closing, which every chat and list leaves out.
     closing: ClosingThreads,
+    /// What was written in the chats and their hosts have not confirmed.
+    outbox: Outbox,
     stand_in: Option<StandIn>,
 }
 
 impl Chats {
-    pub fn new(ide: Model<Ide>, messages: Sender<Message>) -> Self {
+    pub fn new(ide: Model<Ide>, messages: Sender<Message>, outbox: Outbox) -> Self {
         let opener = Opener::new(&ide);
-        Self { ide, opener, messages, open: HashMap::new(), watch: Watch::default(), shown: None, notice: None, feeds: 0, left: None, closing: ClosingThreads::default(), stand_in: None }
+        Self { ide, opener, messages, open: HashMap::new(), watch: Watch::default(), shown: None, notice: None, feeds: 0, left: None, closing: ClosingThreads::default(), outbox, stand_in: None }
     }
 
     /// Follow what the engine shows now, and do what it asks of the chat of the project
@@ -207,7 +210,7 @@ impl Chats {
         }
         let of = opening.of.clone();
         let place = self.opener.place(of.machine().clone());
-        let (chat, news) = AgentChat::connect(opening, place, self.closing.clone());
+        let (chat, news) = AgentChat::connect(opening, place, self.closing.clone(), self.outbox.clone());
         let feed = self.feed(news);
         self.open.insert(of, chat.fed_by(feed));
     }
@@ -260,7 +263,9 @@ impl Chats {
     /// remembered first.
     pub fn take_events(&mut self) -> Vec<(ChatOf, StoreEvent)> {
         let mut asked = Vec::new();
+        self.watch.follow_outbox();
         for (of, open) in &mut self.open {
+            open.chat.store.follow_outbox();
             open.remember_shown();
             asked.extend(open.chat.take_events().into_iter().map(|event| (of.clone(), event)));
         }
@@ -325,7 +330,7 @@ impl Chats {
             if self.watch.has(&machine) {
                 continue;
             }
-            let (store, news) = watch::connect(self.opener.place(machine.clone()), self.closing.clone());
+            let (store, news) = watch::connect(self.opener.place(machine.clone()), self.closing.clone(), self.outbox.clone());
             let feed = self.feed(news);
             self.watch.add(machine, store, feed);
         }

@@ -1,9 +1,13 @@
 //! What the user says in a thread and answers its agent, and what they do with its turns.
 
 use agent_chat_model::asides;
-use loft_protocol::{Attachment, DecisionKind, ErrorCode, FsRoot, HarnessId, ItemId, Request, RequestId, RequestReply, Response, ThreadId, ThreadStatus, Topic, TurnId};
+use agent_chat_model::outbox::{Outbox, Standing, Unsent};
+use loft_protocol::{Attachment, DecisionKind, ErrorCode, FsRoot, HarnessId, ItemId, MessageId, Request, RequestId, RequestReply, Response, ThreadId, ThreadStatus, Topic, TurnId};
 
 use super::{Store, StoreEvent};
+
+#[cfg(test)]
+mod tests;
 
 /// A message on its way out of the composer.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,33 +37,113 @@ impl Store {
         self.conversation(id).and_then(|conversation| conversation.model.as_ref()).is_some_and(|model| model.running_turn().is_some())
     }
 
-    /// Send `message` to the thread `id`: as its next turn, or as `delivery` says while one
-    /// runs. Refused, it waits in [`Self::take_unsent`], so nothing typed is lost.
+    /// The user wrote `message` in the thread `id`: it shows there at once, and goes as the
+    /// thread's next turn, or as `delivery` says while one runs, as soon as the host can be
+    /// reached. When nothing can go to the thread as it stands, it waits in
+    /// [`Self::take_unsent`], so nothing typed is lost.
     pub fn send(&mut self, id: ThreadId, message: Outgoing, delivery: Delivery) {
+        let delivery = match delivery {
+            _ if !self.is_running(&id) => loft_protocol::Delivery::NextTurn,
+            Delivery::Queued => loft_protocol::Delivery::Queue,
+            Delivery::Steering => loft_protocol::Delivery::Steer,
+        };
+        self.write(id, message, delivery);
+    }
+
+    fn write(&mut self, id: ThreadId, message: Outgoing, delivery: loft_protocol::Delivery) {
         if let Some(why) = self.held_back(&id) {
             self.fail(why);
             return self.give_back(id, message);
         }
-        let (thread_id, text, attachments) = (id.clone(), message.text.clone(), message.files.clone());
-        let steering = delivery == Delivery::Steering;
-        let body = match (self.is_running(&id), self.workspace_revision(&id)) {
-            (true, _) if steering => Request::Steer { thread_id, text, attachments },
-            (true, _) => Request::Enqueue { thread_id, text, attachments },
-            (false, Some(workspace_revision)) => Request::SendMessageAt { thread_id, text, attachments, workspace_revision },
-            (false, None) => Request::SendMessage { thread_id, text, attachments },
-        };
-        let steered = matches!(body, Request::Steer { .. });
-        self.request_result(body, move |store, result| {
-            let Err(error) = result else {
-                return;
-            };
-            store.fail(error.message);
-            // An agent that takes no message into its turn gets it after the turn.
-            match steered {
-                true => store.send(id, message, Delivery::Queued),
-                false => store.give_back(id, message),
+        self.write_anyway(id, message, delivery);
+    }
+
+    /// As [`Self::write`], in a thread that need not be the one selected, nor its workspace
+    /// open yet.
+    fn write_anyway(&mut self, id: ThreadId, message: Outgoing, delivery: loft_protocol::Delivery) {
+        self.outbox().write(&id, self.thread(&id), self.moving.contains(&id), message.text, message.files, delivery);
+        self.send_waiting();
+    }
+
+    pub(super) fn outbox(&self) -> &Outbox {
+        self.courier.outbox()
+    }
+
+    /// The messages written in the thread `id` that its host has not confirmed, and what
+    /// counts their changes.
+    pub fn written(&self, id: &ThreadId) -> (Vec<Unsent>, u64) {
+        (self.outbox().of(id), self.outbox().revision())
+    }
+
+    /// Follow what the other chats of the program did with the messages not confirmed: to be
+    /// called whenever something happened.
+    pub fn follow_outbox(&mut self) {
+        if self.outbox_seen == self.outbox().revision() {
+            return;
+        }
+        for (id, conversation) in &self.conversations {
+            if conversation.is_current {
+                self.outbox().conversation_is_current(id);
+            }
+        }
+        if self.selected.is_some()
+            && let Some(trouble) = self.outbox().take_trouble()
+        {
+            self.fail(trouble);
+        }
+        self.send_waiting();
+        self.outbox_seen = self.outbox().revision();
+    }
+
+    /// Send the messages that wait for this host, the first of each thread.
+    pub(super) fn send_waiting(&mut self) {
+        while self.client.is_some()
+            && self.knows_threads
+            && let Some((id, request)) = self.courier.next(&self.workspace.threads)
+        {
+            self.send_unsent(id, request);
+        }
+    }
+
+    /// Ask `request` of the host for the message `id`, and what it takes after that.
+    fn send_unsent(&self, id: MessageId, request: Request) {
+        self.request_result(request, move |store, answer| match store.courier.answered(&id, answer) {
+            Some(next) => store.send_unsent(id, next),
+            None => {
+                if let Some(Standing::Refused(reason)) = store.outbox().get(&id).map(|message| message.standing()) {
+                    store.fail(format!("Your message was not sent: {reason}"));
+                }
+                store.send_waiting();
             }
         });
+    }
+
+    /// Send the message `id`, not sent or of unknown fate, again.
+    pub fn send_again(&mut self, id: &MessageId) {
+        let Some(message) = self.outbox().get(id) else {
+            return;
+        };
+        if let Some(why) = self.held_back(&message.thread) {
+            return self.fail(why);
+        }
+        self.outbox().send_again(id, self.thread(&message.thread));
+        self.send_waiting();
+    }
+
+    /// Delete the message `id`, which is still here.
+    pub fn drop_unsent(&self, id: &MessageId) {
+        self.outbox().drop_message(id);
+    }
+
+    /// Take the message `id`, which is still here, out to change it.
+    pub fn take_to_edit(&self, id: &MessageId) -> Option<Outgoing> {
+        let message = self.outbox().take_to_edit(id)?;
+        Some(Outgoing { text: message.text, files: message.files.to_vec() })
+    }
+
+    /// The text of the thread `id` its host keeps, as it was typed last and not sent.
+    pub fn saved_draft(&self, id: &ThreadId) -> Option<&str> {
+        self.thread(id)?.draft_text().filter(|draft| !self.outbox().says(id, draft))
     }
 
     fn give_back(&mut self, id: ThreadId, message: Outgoing) {
@@ -67,13 +151,15 @@ impl Store {
         self.ask(StoreEvent::Unsent(id));
     }
 
-    /// The messages to `id` that could not be sent.
+    /// The messages to `id` that could not be sent as it stood.
     pub fn take_unsent(&mut self, id: &ThreadId) -> Vec<Outgoing> {
         self.unsent.remove(id).unwrap_or_default()
     }
 
+    /// Save what is typed in the thread `thread_id` and not sent. Without a connection it is
+    /// only kept in the composer.
     pub fn set_draft(&self, thread_id: ThreadId, text: String) {
-        self.request(Request::SetDraft { thread_id, text });
+        self.request_result(Request::SetDraft { thread_id, text }, |_, _| {});
     }
 
     /// Take the message `queued` of the thread `id` out of its queue.
@@ -137,6 +223,7 @@ impl Store {
             self.subs.remove(&sub);
             client.unsubscribe(sub);
         }
+        self.outbox().conversation_asked(id);
         self.subs.insert(client.subscribe(Topic::Thread(id.clone())), id.clone());
     }
 
@@ -209,7 +296,8 @@ impl Store {
             Ok(Response::Thread { thread }) => {
                 store.select_thread(thread.id.clone());
                 if !question.is_empty() {
-                    store.send_aside(thread.id, question);
+                    // Its workspace may still be opening: it works where the thread it is about does.
+                    store.write_anyway(thread.id, question, loft_protocol::Delivery::Queue);
                 }
             }
             Ok(_) => {}
@@ -217,18 +305,6 @@ impl Store {
                 store.fail(error.message);
                 let typed = Outgoing { text: asides::typed(&question.text), ..question };
                 store.give_back(id, typed);
-            }
-        });
-    }
-
-    /// Send `question` to `aside`, whose workspace may still be opening: it works where the
-    /// thread it is about does.
-    fn send_aside(&self, aside: ThreadId, question: Outgoing) {
-        let body = Request::Enqueue { thread_id: aside.clone(), text: question.text.clone(), attachments: question.files.clone() };
-        self.request_result(body, move |store, result| {
-            if let Err(error) = result {
-                store.fail(error.message);
-                store.give_back(aside, question);
             }
         });
     }

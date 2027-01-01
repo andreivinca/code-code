@@ -225,8 +225,16 @@ Open a nested folder separately to use its own Makefile.
   works in the same folder, with the same agent and permissions; what happens in the main thread
   after it was made it only knows when its agent reads it there.
   Each message shows when you wrote it, and each reply when it was done. One that waited in the queue keeps that time, and tells the
-  agent it was written while it still worked, before you saw how its turn ended. Drag
-  its right edge to resize.
+  agent it was written while it still worked, before you saw how its turn ended.
+  A message shows as soon as you send it, on this computer or a remote machine, and its checks say
+  how far it is: none while it is still here, one grey once it was sent, two grey once the machine
+  has it and it waits in the queue, two blue once the agent took it. Without a connection it waits
+  here, also after a restart of code-code, and goes by itself, in the order you wrote, when the
+  machine is back; until then you can edit or remove it under its text. One the machine refuses stays,
+  with the reason and **Send again**. When the connection ends just as a message goes to a machine whose
+  code-code is older than this one, nobody can tell whether it arrived: it asks you to look before you send
+  it again. Deleting a thread deletes what waited for it here; closing one does not, and the message opens it
+  again. Drag its right edge to resize.
 - **Images in chat** appear as thumbnails below the tools that read them, even when
   you collapse the step or turn. Click one to open the gallery. Use the arrow keys
   to move between images, `+` and `-` to zoom, and `0` to fit the image. Pictures

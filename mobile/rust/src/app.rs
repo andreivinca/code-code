@@ -37,6 +37,9 @@ pub struct FromPlatform {
 /// The most the soft keyboard may paste at once, in bytes: what a chat attaches.
 pub const MAX_PASTED_BYTES: usize = agent_chat_ui::MAX_ATTACHMENT_BYTES;
 
+/// The folder of the app's own where the messages not sent yet are.
+const OUTBOX_FOLDER: &str = "outbox";
+
 /// Run the app on `application` (the platform's GPUI application), keeping
 /// its machines in `dir` and its key in `secrets`, taking what comes `from_platform`.
 /// The machines it connects to know it as `device`.
@@ -46,7 +49,7 @@ pub fn run(application: Application, dir: &Path, secrets: &dyn Secrets, device: 
     let (profiles, chats) = (Profiles::load(dir)?, Chats::load(dir)?);
     let runtime = tokio::runtime::Runtime::new()?;
     let handle = runtime.handle().clone();
-    let setup = Setup { profiles, chats, dial: Arc::new(SshDial::new(key, device)), runtime: handle };
+    let setup = Setup { profiles, chats, outbox: dir.join(OUTBOX_FOLDER), dial: Arc::new(SshDial::new(key, device)), runtime: handle };
     application.with_assets(gpui_kit_material::icons::Assets::with(Assets)).run(move |cx| {
         install(setup, WindowOptions::default(), from_platform, cx);
         cx.activate(true);

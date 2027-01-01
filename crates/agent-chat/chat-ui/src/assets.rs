@@ -34,6 +34,7 @@ gpui_kit::assets::icon_assets!(
         Bot,
         Brain,
         Check,
+        CheckCheck,
         ChevronDown,
         ChevronLeft,
         ChevronUp,

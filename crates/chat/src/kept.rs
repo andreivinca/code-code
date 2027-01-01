@@ -2,20 +2,26 @@
 //! active threads (an agent can close one, with close_chat_thread), what the user last
 //! picked for a thread's agent, and the threads it started in other folders than its own.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use agent_chat_model::active::{ActiveThread, ActiveThreads};
 use agent_chat_model::choice::{AgentChoice, AgentChoices};
 use code_code_core::Ide;
 use code_code_core::ide::ProjectEntry;
 use code_code_core::kept_chats::{ChatOwner, KeptActiveThread};
-use code_code_core::paths::{same_path, same_remote_folder};
+use code_code_core::paths::{config_dir, same_path, same_remote_folder};
 use code_code_core::runtime::Model;
 use code_code_core::state::ChatAgentChoice;
 use loft_protocol::{HarnessId, PermissionMode, Project, ThreadId};
 use serde_json::{Value, json};
 
 use crate::closing;
+
+/// The folder where the chats of code-code's windows and terminals on this computer keep the
+/// messages not sent yet; `None` where the system has no config folder.
+pub fn outbox_dir() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("outbox"))
+}
 
 /// The chat of an owner of a folder of a machine, as the engine remembers it.
 #[derive(Clone)]

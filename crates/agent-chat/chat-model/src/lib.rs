@@ -15,6 +15,7 @@ pub mod defaults;
 pub mod items;
 pub mod limits;
 pub mod names;
+pub mod outbox;
 pub mod recall;
 pub mod renaming;
 pub mod reports;

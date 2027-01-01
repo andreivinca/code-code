@@ -14,6 +14,7 @@ pub use agent_chat_model::scope::{ChatScope, CreationState, NewThreadRequest};
 pub(crate) use agent_chat_model::scope::{Making, PendingCreation};
 use loft_protocol::{IdeBinding, Request, ThreadId, WorkIn};
 
+use crate::outbox::outbox_changed;
 use crate::store::{AppStore, StoreEvent};
 use gpui_kit::{App, AsyncApp, Context, Task, WeakEntity};
 
@@ -183,14 +184,17 @@ impl AppStore {
                         *record = moved;
                     }
                     store.unmoved.remove(&thread);
+                    store.outbox().workspace_chosen(&thread, Ok(store.workspace.thread(&thread)));
                 }
                 result => {
                     let reason = result.err().map_or_else(|| "The host did not confirm the workspace".to_owned(), |err| err.message);
+                    store.outbox().workspace_chosen(&thread, Err(&reason));
                     store.unmoved.insert(thread, reason.clone());
                     store.fail(reason, cx);
                 }
             }
             store.refresh_selection(cx);
+            outbox_changed(cx);
             cx.notify();
         });
     }

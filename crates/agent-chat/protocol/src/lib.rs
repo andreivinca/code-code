@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` and `markdown` modules, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), `SetThreadWorkspace` may move a thread to a worktree made before (`path`), and requests checked against where a thread works (`ChooseThreadWorkspace`, `SendMessageAt`), and closing a thread may stop what it runs (`SetThreadActive::stop`), and one that uses an early reset of a plan's limits (`ResetLimits`), and requests that say who started a thread (`SetThreadParent`, `ListSpawnedThreads`) and what its agent reports of its task (`ReportResult`), and one that opens the thread for the side questions of another (`OpenAside`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` and `markdown` modules, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), `SetThreadWorkspace` may move a thread to a worktree made before (`path`), and requests checked against where a thread works (`ChooseThreadWorkspace`, `SendMessageAt`), and closing a thread may stop what it runs (`SetThreadActive::stop`), and one that uses an early reset of a plan's limits (`ResetLimits`), and requests that say who started a thread (`SetThreadParent`, `ListSpawnedThreads`) and what its agent reports of its task (`ReportResult`), one that opens the thread for the side questions of another (`OpenAside`), and one that a message can be sent with again (`DeliverMessage`).
 //! Wire types shared by `agentloftd` and its clients (PLAN §1.6).
 //!
 //! Everything here is plain serde data: no I/O, no async, no GPUI. Frames are
@@ -352,6 +352,22 @@ pub enum Request {
         project_id: ProjectId,
         owner: Option<String>,
         elsewhere: Vec<String>,
+    },
+    /// The user's message `message_id`, taken once: sent again, by a client that doesn't
+    /// know whether it arrived, it is answered `Response::TakenBefore`, whatever became of
+    /// it since. Answers `Response::Ok` once the thread holds it, waiting in its queue or in
+    /// its conversation. A host that predates it answers `Unsupported`, and takes nothing.
+    DeliverMessage {
+        thread_id: ThreadId,
+        message_id: MessageId,
+        delivery: Delivery,
+        /// For [`Delivery::NextTurn`]: refused when the thread moved since this revision,
+        /// as `SendMessageAt` is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace_revision: Option<u64>,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
     },
     SendMessage {
         thread_id: ThreadId,
@@ -1444,6 +1460,8 @@ pub fn file_mtime_ms(path: &std::path::Path) -> Option<i64> {
 pub enum Response {
     Pong,
     Ok,
+    /// For `DeliverMessage`: the thread took this message before.
+    TakenBefore,
     /// The agent's own report, as it gave it (shape depends on the kind).
     AgentInfo {
         info: serde_json::Value,

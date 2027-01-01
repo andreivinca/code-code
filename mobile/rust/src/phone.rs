@@ -30,12 +30,14 @@ mod terminal;
 mod thread_form;
 mod ui;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use agent_chat_ui::host::Runtime;
 use agent_chat_ui::image_preview::GalleryPage;
 use agent_chat_ui::layout::Layout;
+use agent_chat_ui::outbox::keep_unsent_in;
 use agent_chat_ui::windows;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{Theme, ThemeMode, WindowExt as _};
@@ -74,6 +76,8 @@ pub struct Setup {
     pub profiles: Profiles,
     /// What it keeps of its chats: their active threads, the thread each shows.
     pub chats: Chats,
+    /// The folder where it keeps the messages not sent yet.
+    pub outbox: PathBuf,
     /// How it reaches machines: over SSH, as this device.
     pub dial: Arc<dyn Dial>,
     /// Where the work with the machines runs.
@@ -116,6 +120,7 @@ impl Phone {
     /// The phone on the machines of `setup`, connecting to them all, back
     /// where the user was last.
     pub fn new(setup: Setup, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        keep_unsent_in(&setup.outbox, cx);
         let last = setup.profiles.last().cloned();
         let fleet = cx.new(|cx| {
             let mut fleet = Fleet::new(setup.profiles, setup.chats, setup.dial, setup.runtime);

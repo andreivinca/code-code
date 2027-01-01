@@ -8,12 +8,13 @@ use agent_chat_model::active::ShownBefore;
 use agent_chat_model::asides;
 use agent_chat_model::closing::Closes;
 use agent_chat_model::defaults::HostDefaults;
+use agent_chat_model::outbox::{Courier, named_by};
 use agent_chat_model::renaming::Renames;
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity, Window};
 use loft_client::model::WorkspaceModel;
 use loft_client::{Client, ClientEvent};
 use loft_protocol::{
-    Attachment, DecisionKind, ErrorBody, Event, HarnessId, ItemId,
+    Attachment, DecisionKind, Delivery, ErrorBody, Event, HarnessId, ItemId, MessageId,
     ProjectId, Request, RequestId, RequestStatus, Response, RuntimeRequest, Snapshot, ThreadId, ThreadStatus, Topic,
 };
 use std::collections::{HashMap, HashSet};
@@ -23,6 +24,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 use crate::agent_choice::Pick;
 use crate::closing::{StandIn, closes_of_program};
+use crate::outbox::{courier_of_program, outbox_changed};
 use crate::project_threads::{ChatScope, CreationState, Making, NewThreadRequest, PendingCreation};
 
 mod timeline;
@@ -53,7 +55,7 @@ impl Outgoing {
         self.text.is_empty() && self.images.is_empty()
     }
 
-    fn attachments(&self) -> Vec<Attachment> {
+    pub(crate) fn attachments(&self) -> Vec<Attachment> {
         self.images.iter().map(|i| i.to_attachment()).collect()
     }
 }
@@ -142,7 +144,9 @@ pub enum StoreEvent {
     ConfirmArchive { thread_id: ThreadId, reason: String },
     /// Put queued message `id` back in the composer to edit it.
     EditQueued { thread_id: ThreadId, id: u64 },
-    /// A message couldn't be handed to the daemon: it is back in
+    /// Put the message `id`, which was not sent, back in the composer to edit it.
+    EditUnsent { thread_id: ThreadId, id: MessageId },
+    /// A message can't be sent to its thread now: it is back in
     /// `AppStore::unsent` for the composer to take.
     Unsent { thread_id: ThreadId },
     /// Slash commands for an agent or thread arrived (refresh open `/` menu).
@@ -207,7 +211,7 @@ pub struct AppStore {
     /// Connection attempts that failed in a row (the wait before the next
     /// grows with them).
     failures: u32,
-    client: Option<Client>,
+    pub(crate) client: Option<Client>,
     return_check: Option<mpsc::Sender<()>>,
     /// This chat's connection offered for its SSH host's thread images,
     /// taken back when the chat goes.
@@ -241,7 +245,9 @@ pub struct AppStore {
     /// Commands an agent offers in a folder, asked without a session
     /// (Codex's skills), by (harness, folder); `None` while asking.
     pub commands: HashMap<(String, String), Option<Vec<loft_protocol::SlashCommandInfo>>>,
-    /// Messages the daemon didn't take (it couldn't be reached, say), for
+    /// Sends what the user wrote and the host has not confirmed (`outbox.rs`).
+    pub(crate) courier: Courier,
+    /// Messages that couldn't be sent to their thread as it stood, for
     /// the composer to take back so nothing typed is lost.
     pub unsent: HashMap<ThreadId, Vec<Outgoing>>,
     /// A fork is being prepared (worktree and inherited context).
@@ -399,6 +405,7 @@ impl AppStore {
             stand_in: None,
             shown_before: ShownBefore::default(),
             commands: HashMap::new(),
+            courier: courier_of_program(cx),
             unsent: HashMap::new(),
             forking: false,
             models: HashMap::new(),
@@ -477,6 +484,7 @@ impl AppStore {
         tracing::info!(daemon = %client.welcome().daemon_build, pid = client.welcome().daemon_pid, "connected");
         self.conn = ConnState::Connected;
         self.failures = 0;
+        self.courier.connected();
         // Open threads are watched once the thread list is in (see
         // `on_workspace_snapshot`).
         self.subs.clear();
@@ -737,6 +745,9 @@ impl AppStore {
         self.client = None;
         self.closes.clear();
         self.ws_ready = false;
+        for thread in self.threads.values() {
+            thread.update(cx, |thread, _| thread.is_cut_off());
+        }
         if let Some(subs) = &mut self.request_subs {
             subs.clear();
         }
@@ -801,7 +812,7 @@ impl AppStore {
                     self.on_workspace_snapshot(cx);
                     self.sync_request_subs();
                     self.refresh_selection(cx);
-                    cx.notify();
+                    self.follow_outbox(cx);
                 } else if let Some((id, pending)) = self.request_subs.as_mut().and_then(|subs| subs.get_mut(&sub_id)) {
                     if let Snapshot::Thread { requests, .. } = snapshot {
                         *pending = requests.into_iter().filter(|r| r.thread_id == *id && r.status == RequestStatus::Open).collect();
@@ -864,17 +875,23 @@ impl AppStore {
         if let Some(host) = self.place.route() {
             crate::host::note_remote(host, [id.clone()]);
         }
-        let entity = cx.new(|cx| ThreadState::new(id.clone(), store, elsewhere, cx));
+        let outbox = self.outbox().clone();
+        let entity = cx.new(|cx| ThreadState::new(id.clone(), store, outbox, elsewhere, cx));
         let live = self.live_spawned(id);
         entity.update(cx, |t, cx| t.set_live_spawned(live, cx));
         self.threads.insert(id.clone(), entity.clone());
         if self.ws_ready
-            && let Some(client) = &self.client
+            && let Some(client) = self.client.clone()
         {
-            let sub = client.subscribe(Topic::Thread(id.clone()));
-            self.subs.insert(sub, id.clone());
+            self.follow_thread(&client, id.clone());
         }
         entity
+    }
+
+    /// Hear of the conversation of thread `id`, which comes whole first.
+    pub(super) fn follow_thread(&mut self, client: &Client, id: ThreadId) {
+        self.outbox().conversation_asked(&id);
+        self.subs.insert(client.subscribe(Topic::Thread(id.clone())), id);
     }
 
     /// Only a close for this thread can dismiss it. Other updates can arrive while a reopen is in flight.
@@ -1196,7 +1213,7 @@ impl AppStore {
         if let Some(old) = self.subs.iter().find_map(|(&sub, watched)| (watched == id).then_some(sub)) {
             client.unsubscribe(old);
             self.subs.remove(&old);
-            self.subs.insert(client.subscribe(Topic::Thread(id.clone())), id.clone());
+            self.follow_thread(client, id.clone());
         }
     }
 
@@ -1430,7 +1447,8 @@ impl AppStore {
                 store.select_thread(thread.id.clone(), cx);
                 cx.emit(StoreEvent::FocusComposer { thread_id: thread.id.clone() });
                 if !question.is_empty() {
-                    store.send_aside(thread.id, question, cx);
+                    // Its workspace may still be opening: it works where the thread it is about does.
+                    store.write_anyway(thread.id, question, Delivery::Queue, cx);
                 }
             }
             Ok(_) => {}
@@ -1438,22 +1456,6 @@ impl AppStore {
                 store.fail(err.message, cx);
                 let typed = Outgoing { text: asides::typed(&question.text), ..question };
                 store.give_back(thread_id, typed, cx);
-            }
-        });
-    }
-
-    /// Send `question` to `aside`, whose workspace may still be opening: it works where the
-    /// thread it is about does.
-    fn send_aside(&mut self, aside: ThreadId, question: Outgoing, cx: &mut Context<Self>) {
-        let body = Request::Enqueue {
-            thread_id: aside.clone(),
-            text: question.text.clone(),
-            attachments: question.attachments(),
-        };
-        self.request_result(body, cx, move |store, result, cx| {
-            if let Err(err) = result {
-                store.fail(err.message, cx);
-                store.give_back(aside, question, cx);
             }
         });
     }
@@ -1515,73 +1517,19 @@ impl AppStore {
     // -- the queue (the daemon holds it; `ThreadModel::queue` mirrors it) ----
 
     /// Hold a message until the running turn completes (the daemon sends
-    /// it then, whether or not this window is still open). If the daemon
-    /// doesn't take it, it goes back to the composer.
+    /// it then, whether or not this window is still open).
     pub fn enqueue(&mut self, thread_id: ThreadId, message: Outgoing, cx: &mut Context<Self>) {
-        let body = Request::Enqueue {
-            thread_id: thread_id.clone(),
-            text: message.text.clone(),
-            attachments: message.attachments(),
-        };
-        self.hand_over(thread_id, message, body, cx, |_, _, _, _| false);
+        self.write(thread_id, message, Delivery::Queue, cx);
     }
 
     /// A message into the running turn. If it can't go in (the agent can't
     /// take one mid-turn, say), it waits in the queue instead, and nothing
     /// is lost.
     pub fn steer(&mut self, thread_id: ThreadId, message: Outgoing, cx: &mut Context<Self>) {
-        let body = Request::Steer {
-            thread_id: thread_id.clone(),
-            text: message.text.clone(),
-            attachments: message.attachments(),
-        };
-        self.hand_over(
-            thread_id,
-            message,
-            body,
-            cx,
-            |store, thread_id, message, cx| {
-                store.enqueue(thread_id, message, cx);
-                true
-            },
-        );
+        self.write(thread_id, message, Delivery::Steer, cx);
     }
 
-    /// Send `body`, which carries `message`. Refused: `otherwise` may deal
-    /// with it (and say so); if it doesn't, the message goes back to the
-    /// composer.
-    fn hand_over(
-        &mut self,
-        thread_id: ThreadId,
-        message: Outgoing,
-        body: Request,
-        cx: &mut Context<Self>,
-        otherwise: fn(&mut Self, ThreadId, Outgoing, &mut Context<Self>) -> bool,
-    ) {
-        if !self.can_send(&thread_id, cx) {
-            self.give_back(thread_id, message, cx);
-            return;
-        }
-        let Some(client) = self.client.clone() else {
-            self.give_back(thread_id, message, cx);
-            return;
-        };
-        let fut = client.request(body);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let result = fut.await;
-            let _ = this.update(cx, |store, cx| {
-                if let Err(err) = result {
-                    store.fail(err.message, cx);
-                    if !otherwise(store, thread_id.clone(), message.clone(), cx) {
-                        store.give_back(thread_id, message, cx);
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn give_back(&mut self, thread_id: ThreadId, message: Outgoing, cx: &mut Context<Self>) {
+    pub(crate) fn give_back(&mut self, thread_id: ThreadId, message: Outgoing, cx: &mut Context<Self>) {
         self.unsent
             .entry(thread_id.clone())
             .or_default()
@@ -1646,15 +1594,15 @@ impl AppStore {
         if running {
             self.enqueue(thread_id, Outgoing::new(text, Vec::new()), cx);
         } else {
-            self.send_message(thread_id, text, Vec::new(), cx);
+            self.send_message(thread_id, text, cx);
         }
     }
 
-    /// A failed or pending choice also holds commands, queue and steering messages.
-    fn can_send(&mut self, thread: &ThreadId, cx: &mut Context<Self>) -> bool {
+    /// A failed choice also holds commands, queue and steering messages.
+    pub(crate) fn can_send(&mut self, thread: &ThreadId, cx: &mut Context<Self>) -> bool {
         let switching = !matches!(self.selection, Selection::Immediate)
             && (self.requested_thread() != Some(thread) || self.selected.as_ref() != Some(thread));
-        if switching || self.workspace_moving(thread) {
+        if switching {
             self.fail("Wait for the thread's workspace to open before sending.", cx);
             return false;
         }
@@ -1666,38 +1614,13 @@ impl AppStore {
         true
     }
 
-    /// The composer and chat commands must agree on which workspace receives a message.
-    fn message_request(&self, thread_id: ThreadId, text: String, attachments: Vec<Attachment>) -> Request {
-        match self.workspace_revision(&thread_id) {
-            Some(workspace_revision) => Request::SendMessageAt { thread_id, text, attachments, workspace_revision },
-            None => Request::SendMessage { thread_id, text, attachments },
-        }
+    /// Send a composer message, as the next turn.
+    pub fn send_outgoing(&mut self, thread_id: ThreadId, message: Outgoing, cx: &mut Context<Self>) {
+        self.write(thread_id, message, Delivery::NextTurn, cx);
     }
 
-    /// Send a composer message; if the daemon refuses it (or we're
-    /// disconnected), put its text and images back into the composer so
-    /// nothing typed is lost.
-    pub fn send_outgoing(
-        &mut self,
-        thread_id: ThreadId,
-        message: Outgoing,
-        cx: &mut Context<Self>,
-    ) {
-        let body = self.message_request(thread_id.clone(), message.text.clone(), message.attachments());
-        self.hand_over(thread_id, message, body, cx, |_, _, _, _| false);
-    }
-
-    pub fn send_message(
-        &mut self,
-        thread_id: ThreadId,
-        text: String,
-        attachments: Vec<Attachment>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.can_send(&thread_id, cx) {
-            let body = self.message_request(thread_id, text, attachments);
-            self.request(body, cx, |_, _, _| {});
-        }
+    pub fn send_message(&mut self, thread_id: ThreadId, text: String, cx: &mut Context<Self>) {
+        self.send_outgoing(thread_id, Outgoing::new(text, Vec::new()), cx);
     }
 
     pub fn set_permission_mode(

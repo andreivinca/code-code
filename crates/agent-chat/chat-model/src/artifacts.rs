@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn a_thread_lists_the_images_its_agent_s_replies_show() {
         let mut asked = message(10);
-        asked.body = ItemBody::UserMessage { text: "Like ![mine](/tmp/mine.png)".into(), attachments: Vec::new() };
+        asked.body = ItemBody::UserMessage { text: "Like ![mine](/tmp/mine.png)".into(), attachments: Vec::new(), message_id: None };
         let mut nested = reply(11, "![Step](/tmp/step.png)");
         nested.parent_id = Some(ItemId("2".into()));
         let first = reply(2, "![First](/tmp/a.png) ![](/tmp/shots/b.png)");
@@ -184,7 +184,7 @@ mod tests {
     }
 
     fn message(ordinal: u64) -> Item {
-        item(ordinal, ItemBody::UserMessage { text: "Go on".into(), attachments: Vec::new() })
+        item(ordinal, ItemBody::UserMessage { text: "Go on".into(), attachments: Vec::new(), message_id: None })
     }
 
     fn publish(ordinal: u64, title: &str) -> Item {

@@ -22,6 +22,8 @@ mod workspace;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use agent_chat_model::outbox::Outbox;
+use code_code_chat::kept::outbox_dir;
 use code_code_core::Ide;
 use code_code_core::plugin::Plugins;
 use code_code_core::runtime;
@@ -36,7 +38,8 @@ pub fn run(open: Option<PathBuf>, plugins: Plugins) -> anyhow::Result<()> {
     runtime::block_on(async move {
         let looks = plugins.looks();
         let ide = Ide::attached(plugins, "tui", |ide| Rc::new(LayoutWindow::new(ide)))?;
+        let outbox = outbox_dir().map(|dir| Outbox::open(&dir)).unwrap_or_default();
         let screen = screen::Screen::open(colors)?;
-        app::App::new(ide, looks, colors).run(open, screen).await
+        app::App::new(ide, outbox, looks, colors).run(open, screen).await
     })
 }

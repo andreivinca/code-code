@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`) or for the side questions of another (`ThreadParent::aside`); a turn keeps what its agent reported of its task (`Turn::result`); where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`). Clients are sent a tool's output cut (`ItemBody::clip_output`, 820d8f6e), and questions asked without stopping are told apart (`is_async_question`, 3f5012ba). The app's own slash commands are in `agent_chat_model::commands`, and Codex's list only those it does.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`) or for the side questions of another (`ThreadParent::aside`); a turn keeps what its agent reported of its task (`Turn::result`); a user's message keeps the name its client gave it (`QueuedMessage::message_id`), sent as a `Delivery` says; where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`). Clients are sent a tool's output cut (`ItemBody::clip_output`, 820d8f6e), and questions asked without stopping are told apart (`is_async_question`, 3f5012ba). The app's own slash commands are in `agent_chat_model::commands`, and Codex's list only those it does.
 //! Domain model shared over the wire (PLAN §1.4).
 
 use crate::ids::*;
@@ -220,6 +220,10 @@ pub struct Thread {
     /// switched it since. `None` outside Git and before its first turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_branch: Option<String>,
+    /// The user's messages taken out of its queue unsent, by the names their clients gave
+    /// them: one sent again is not taken for a new one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_messages: Vec<MessageId>,
 }
 
 /// Who started a thread, which decides what its agent is told.
@@ -533,6 +537,7 @@ impl Thread {
             workspace_revision,
             private_created,
             seen_branch,
+            dropped_messages,
         } = self;
         Thread {
             id: id.clone(),
@@ -570,6 +575,7 @@ impl Thread {
             workspace_revision: *workspace_revision,
             private_created: *private_created,
             seen_branch: seen_branch.clone(),
+            dropped_messages: dropped_messages.clone(),
         }
     }
 }
@@ -724,6 +730,23 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentRef>,
     pub queued_at_ms: i64,
+    /// What the client that sent it named it (`Request::DeliverMessage`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<MessageId>,
+}
+
+/// How a message of the user's goes to the agent (`Request::DeliverMessage`). None is
+/// refused for what the agent does by the time it arrives.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    /// As the next turn; in the queue while one runs.
+    NextTurn,
+    /// In the queue; as the next turn when none runs and nothing waits.
+    Queue,
+    /// Into the running turn; in the queue when the agent takes none there, and as the next
+    /// turn when none runs.
+    Steer,
 }
 
 /// Where a fork came from (ADR-0011).
@@ -1096,6 +1119,9 @@ pub enum ItemBody {
         /// Images sent with the message.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<AttachmentRef>,
+        /// What the client that sent it named it (`Request::DeliverMessage`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message_id: Option<MessageId>,
     },
     AssistantMessage {
         text: String,

@@ -5,8 +5,9 @@ use std::ops::Range;
 use agent_chat_model::active::now_ms;
 use agent_chat_model::artifacts::published;
 use agent_chat_model::background::LeftRunning;
-use agent_chat_model::items::{compact_count, human_duration, in_background, relative_to, summarize, tool_label};
+use agent_chat_model::items::{compact_count, human_duration, in_background, is_written, relative_to, summarize, tool_label};
 use agent_chat_model::names::{effort_label, harness_name, pretty_model};
+use agent_chat_model::outbox::{Checks, Unsent};
 use agent_chat_model::reports::{completed_label, local_time_ms, time_written};
 use agent_chat_model::spawned::spawned_thread_id;
 use agent_chat_model::threads::row_title;
@@ -14,7 +15,7 @@ use code_code_tui_kit::markdown::{self, Line, width_of};
 use code_code_tui_kit::text;
 use code_code_tui_kit::theme::{self, rgb};
 use loft_client::model::ThreadModel;
-use loft_protocol::{AttachmentRef, Item, ItemBody, ItemStatus, NoticeLevel, QueuedMessage, Thread, ThreadStatus, ToolKind, Turn, TurnStatus, split_cut_output};
+use loft_protocol::{Item, ItemBody, ItemStatus, NoticeLevel, QueuedMessage, Thread, ThreadStatus, ToolKind, Turn, TurnStatus, split_cut_output};
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::Value;
 
@@ -94,6 +95,16 @@ impl Row {
         row
     }
 
+    /// The checks of a message after what the row says; none for one that was not sent.
+    fn checks(self, checks: Checks) -> Self {
+        match checks {
+            Checks::None => self,
+            Checks::One => self.and(theme::MUTED, " ✓"),
+            Checks::Two => self.and(theme::MUTED, " ✓✓"),
+            Checks::Blue => self.and(theme::TAKEN, " ✓✓"),
+        }
+    }
+
     fn indent(mut self, columns: usize) -> Self {
         self.line.insert(0, (Style::new(), " ".repeat(columns)));
         for (range, _) in &mut self.actions {
@@ -112,6 +123,8 @@ impl Row {
 /// What the rows are made of besides the conversation.
 pub struct Look<'a> {
     pub model: &'a ThreadModel,
+    /// The messages the host has not confirmed.
+    pub unsent: &'a [Unsent],
     /// The threads of the chat's host.
     pub threads: &'a [Thread],
     /// How many columns there are.
@@ -135,13 +148,21 @@ impl Look<'_> {
             What::LeftRunning => inner.left_running(),
             What::Limit => inner.limit(),
             What::Queued(ix) => inner.queued(&self.model.queue[*ix]),
+            What::Unsent(ix) => inner.unsent(&self.unsent[*ix]),
         };
         rows.into_iter().map(|row| row.indent(indent)).collect()
     }
 
     fn item(&self, item: &Item) -> Vec<Row> {
         match &item.body {
-            ItemBody::UserMessage { text, attachments } => self.said(item, text, attachments),
+            ItemBody::UserMessage { text, attachments, .. } => {
+                let time = Row::of(theme::MUTED, time_written(item).unwrap_or_default());
+                let end = match is_written(text) {
+                    true => time.checks(Checks::Blue),
+                    false => time,
+                };
+                self.said(&item.id.0, text, attachments.iter().map(|file| file.name.as_str()), end)
+            }
             ItemBody::AssistantMessage { text } => self.prose(text),
             ItemBody::Reasoning { text } => self.reasoning(item, text),
             ItemBody::ToolCall { tool, input, output, .. } => match tool.as_str() {
@@ -164,15 +185,16 @@ impl Look<'_> {
         }
     }
 
-    /// What the user said, on a background of its own.
-    fn said(&self, item: &Item, message: &str, attachments: &[AttachmentRef]) -> Vec<Row> {
+    /// What the user said in the part `id`, with the `files` attached, on a background of its
+    /// own; `end` is under it.
+    fn said<'f>(&self, id: &str, message: &str, files: impl Iterator<Item = &'f str>, end: Row) -> Vec<Row> {
         let columns = self.columns.saturating_sub(3);
         let text = Style::new().fg(TEXT);
         let mut lines: Vec<Row> = text::wrap(message.trim_end(), columns).into_iter().map(|line| Row::of(text, line)).collect();
-        lines.extend(attachments.iter().map(|file| Row::of(theme::ACCENT, format!("▣ {}", text::fit(&file.name, columns.saturating_sub(2))))));
-        self.shorten(&mut lines, &item.id.0);
+        lines.extend(files.map(|file| Row::of(theme::ACCENT, format!("▣ {}", text::fit(file, columns.saturating_sub(2))))));
+        self.shorten(&mut lines, id);
         lines.insert(0, Row::default());
-        lines.push(Row::of(theme::MUTED, time_written(item).unwrap_or_default()));
+        lines.push(end);
         let mut rows: Vec<Row> = lines
             .into_iter()
             .map(|mut row| {
@@ -525,13 +547,44 @@ impl Look<'_> {
     }
 
     fn queued(&self, message: &QueuedMessage) -> Vec<Row> {
-        let written = local_time_ms(message.queued_at_ms).map_or_else(String::new, |time| format!("{time} · "));
-        let says = Row::of(theme::MUTED, format!("◷ {written}Next: ")).and(STEP, first_line(&message.text)).fit(self.columns);
+        let written = local_time_ms(message.queued_at_ms).unwrap_or_default();
+        let time = Row::of(theme::MUTED, format!("◷ {written}"));
+        let time = match is_written(&message.text) {
+            true => time.checks(Checks::Two),
+            false => time,
+        };
+        let says = time.and(theme::MUTED, " · Next: ").and(STEP, first_line(&message.text)).fit(self.columns);
         let buttons = Row::of(Style::new(), "")
             .button("Send now", theme::ACCENT, Action::SendQueued(message.id))
             .button("Edit", theme::MUTED, Action::EditQueued(message.id))
             .button("Remove", theme::MUTED, Action::Dequeue(message.id));
         vec![says, buttons, Row::default()]
+    }
+
+    /// The message `message`, which the host has not confirmed, as the conversation will have
+    /// it, over what the user may do with it.
+    fn unsent(&self, message: &Unsent) -> Vec<Row> {
+        let standing = message.standing();
+        let end = Row::of(theme::MUTED, local_time_ms(message.written_at_ms).unwrap_or_default()).checks(standing.checks());
+        let mut rows = self.said(message.id.as_str(), &message.text, message.files.iter().map(|file| file.name.as_str()), end);
+        let mut buttons = Row::default();
+        if standing.needs_user() {
+            buttons = buttons.button("Send again", theme::ACCENT, Action::SendAgain(message.id.clone()));
+        }
+        if message.is_editable() {
+            buttons = buttons.button("Edit", theme::MUTED, Action::EditUnsent(message.id.clone()));
+        }
+        if message.is_droppable() {
+            let color = match standing.needs_user() {
+                true => theme::ERROR,
+                false => theme::MUTED,
+            };
+            rows.pop();
+            rows.extend(text::wrap(&standing.label(), self.columns).into_iter().map(|line| Row::of(color, line)));
+            rows.push(buttons.button("Remove", theme::MUTED, Action::DropUnsent(message.id.clone())));
+            rows.push(Row::default());
+        }
+        rows
     }
 }
 

@@ -5,6 +5,7 @@ use agent_chat_model::artifacts::published;
 use agent_chat_model::background::LeftRunning;
 use agent_chat_model::items::is_noise;
 use agent_chat_model::spawned::starts_thread;
+use agent_chat_model::outbox::Unsent;
 use loft_client::model::ThreadModel;
 use loft_protocol::{Item, ItemBody, ItemStatus, ToolKind};
 
@@ -25,7 +26,8 @@ pub struct Block {
     pub what: What,
 }
 
-/// The numbers are places in the model's items, turns and queue.
+/// The numbers are places in the model's items, turns and queue, and in what is not
+/// confirmed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Item(usize),
@@ -43,6 +45,8 @@ pub enum What {
     /// The agent's usage limit stopped the thread.
     Limit,
     Queued(usize),
+    /// A message the host has not confirmed.
+    Unsent(usize),
 }
 
 pub fn is_said(item: &Item) -> bool {
@@ -80,15 +84,16 @@ pub fn work_key(id: &str) -> String {
 
 struct Builder<'a, F> {
     model: &'a ThreadModel,
+    unsent: &'a [Unsent],
     /// Whether the part with a key is unfolded, given whether it is until the user folds it.
     is_open: F,
     blocks: Vec<Block>,
 }
 
-/// The blocks of `model`, unfolded where `is_open` says for their key, given whether they
+/// The blocks of `model`, then the messages `unsent`, unfolded where `is_open` says for their key, given whether they
 /// are until the user folds them.
-pub fn blocks(model: &ThreadModel, is_open: impl Fn(&str, bool) -> bool) -> Vec<Block> {
-    let mut builder = Builder { model, is_open, blocks: Vec::new() };
+pub fn blocks(model: &ThreadModel, unsent: &[Unsent], is_open: impl Fn(&str, bool) -> bool) -> Vec<Block> {
+    let mut builder = Builder { model, unsent, is_open, blocks: Vec::new() };
     let top: Vec<usize> = (0..model.items.len()).filter(|&ix| model.items[ix].parent_id.is_none() && !is_noise(&model.items[ix])).collect();
     for of_turn in top.chunk_by(|a, b| model.items[*a].turn_id.is_some() && model.items[*a].turn_id == model.items[*b].turn_id) {
         builder.add_turn(of_turn);
@@ -195,6 +200,9 @@ impl<F: Fn(&str, bool) -> bool> Builder<'_, F> {
         for (ix, message) in model.queue.iter().enumerate() {
             self.add(format!("queued:{}", message.id), 0, What::Queued(ix));
         }
+        for (ix, message) in self.unsent.iter().enumerate() {
+            self.add(format!("unsent:{}", message.id), 0, What::Unsent(ix));
+        }
     }
 }
 
@@ -204,7 +212,7 @@ mod tests {
     use crate::transcript::tests::{conversation, said, step, thought, wrote};
 
     fn shown(model: &ThreadModel, open: &[&str]) -> Vec<String> {
-        blocks(model, |key, default| default || open.contains(&key)).into_iter().map(|block| format!("{}{}", " ".repeat(block.depth.into()), block.key)).collect()
+        blocks(model, &[], |key, default| default || open.contains(&key)).into_iter().map(|block| format!("{}{}", " ".repeat(block.depth.into()), block.key)).collect()
     }
 
     #[test]

@@ -305,6 +305,7 @@ mod tests {
             let ask = ItemBody::UserMessage {
                 text: format!("ask {n}"),
                 attachments: vec![],
+                message_id: None,
             };
             items.push(item(ordinal, Some(turn), None, ask));
             for k in 0..150 {
@@ -345,6 +346,7 @@ mod tests {
             let ask = ItemBody::UserMessage {
                 text: format!("ask {n}"),
                 attachments: vec![],
+                message_id: None,
             };
             items.push(item(0, Some(&turn), None, ask));
             if n == 1 {

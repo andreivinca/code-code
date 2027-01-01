@@ -311,9 +311,12 @@ dependencies = [
  "agent-chat-connect",
  "anyhow",
  "chrono",
+ "code-code-storage",
  "loft-client",
  "loft-protocol",
+ "serde",
  "serde_json",
+ "tempfile",
  "uuid",
  "web-time",
 ]
@@ -323,10 +326,13 @@ name = "agent-chat-tui"
 version = "0.0.40"
 dependencies = [
  "agent-chat-connect",
+ "agent-chat-host",
  "agent-chat-model",
  "anyhow",
  "code-code-tui-kit",
  "loft-client",
+ "loft-config",
+ "loft-harness",
  "loft-protocol",
  "ratatui",
  "serde_json",

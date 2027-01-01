@@ -12,6 +12,7 @@ mod notifications;
 mod opening;
 mod project;
 mod scrolling;
+mod sending;
 mod sheets;
 
 use std::cell::RefCell;
@@ -105,8 +106,14 @@ impl Fixture {
             init(runtime.handle().clone(), cx);
             cx.set_global(layout);
         });
+        let (window, phone) = Self::open_app(&home, &machine, profiles, &runtime, cx);
+        Self { home, runtime, machine, profile, window, phone }
+    }
+
+    /// The app on `profiles` and what else the phone keeps, opened.
+    fn open_app(home: &tempfile::TempDir, machine: &ScriptedMachine, profiles: Profiles, runtime: &tokio::runtime::Runtime, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Phone>) {
         let chats = Chats::load(&home.path().join("phone")).unwrap();
-        let setup = Setup { profiles, chats, dial: Arc::new(machine.clone()), runtime: runtime.handle().clone() };
+        let setup = Setup { profiles, chats, outbox: home.path().join("phone").join("outbox"), dial: Arc::new(machine.clone()), runtime: runtime.handle().clone() };
         let opened = Rc::new(RefCell::new(None));
         let window = cx.add_window({
             let opened = opened.clone();
@@ -119,7 +126,19 @@ impl Fixture {
         let phone = opened.borrow_mut().take().expect("the window was built");
         cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
         cx.run_until_parked();
-        Self { home, runtime, machine, profile, window: window.into(), phone }
+        (window.into(), phone)
+    }
+
+    /// Close the app and open it anew on what the phone keeps.
+    fn restart(self, cx: &mut TestAppContext) -> Self {
+        cx.update_window(self.window, |_, window, _| window.remove_window()).unwrap();
+        drop(self.phone);
+        // The app that closed lets go of what it kept unsent.
+        cx.update(|cx| keep_unsent_in(&self.home.path().join("elsewhere"), cx));
+        cx.run_until_parked();
+        let profiles = Profiles::load(&self.home.path().join("phone")).unwrap();
+        let (window, phone) = Self::open_app(&self.home, &self.machine, profiles, &self.runtime, cx);
+        Self { window, phone, ..self }
     }
 
     /// The scripted machine, trusted, the user last at `place` on it.

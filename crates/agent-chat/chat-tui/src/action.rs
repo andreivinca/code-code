@@ -2,7 +2,7 @@
 
 use agent_chat_model::choice::Pick;
 use agent_chat_model::limits::EarlyReset;
-use loft_protocol::{DecisionKind, HarnessId, ItemId, ThreadId, TurnId, WorkIn};
+use loft_protocol::{DecisionKind, HarnessId, ItemId, MessageId, ThreadId, TurnId, WorkIn};
 use ratatui::layout::Position;
 
 /// What a list open over the conversation chooses.
@@ -80,6 +80,11 @@ pub enum Action {
     SendQueued(u64),
     EditQueued(u64),
     Dequeue(u64),
+    /// Send a message the host refused, or may not have, again.
+    SendAgain(MessageId),
+    /// Take a message that was not sent back into the composer.
+    EditUnsent(MessageId),
+    DropUnsent(MessageId),
     /// Whether the thread goes on by itself when its usage limit resets.
     ResumeAtReset(bool),
     Send,

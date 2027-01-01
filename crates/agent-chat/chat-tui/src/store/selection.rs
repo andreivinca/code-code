@@ -471,13 +471,16 @@ impl Store {
                         *record = moved;
                     }
                     store.unmoved.remove(&id);
+                    store.outbox().workspace_chosen(&id, Ok(store.thread(&id)));
                 }
                 result => {
                     let why = result.err().map_or_else(|| "The host did not confirm the workspace".to_owned(), |error| error.message);
+                    store.outbox().workspace_chosen(&id, Err(&why));
                     store.unmoved.insert(id, why.clone());
                     store.fail(why);
                 }
             }
+            store.send_waiting();
             store.refresh_selection();
         });
     }
@@ -495,7 +498,7 @@ impl Store {
     /// Why nothing can be sent to `id` now, if so.
     pub(super) fn held_back(&self, id: &ThreadId) -> Option<String> {
         let switching = !matches!(self.selection, Selection::Immediate) && (self.requested_thread() != Some(id) || self.selected.as_ref() != Some(id));
-        if switching || self.moving.contains(id) {
+        if switching {
             return Some("Wait for the thread's workspace to open before sending.".into());
         }
         self.unmoved.get(id).map(|why| format!("Could not change workspace ({why}). Choose a workspace again."))
@@ -529,7 +532,7 @@ pub(crate) mod tests {
     /// An empty chat whose host lists `threads`.
     fn chat_of(runtime: &tokio::runtime::Runtime, threads: Vec<Thread>) -> Store {
         let nowhere = agent_chat_connect::Where::Here { host_bin: "/nowhere/agent-chat-host".into() };
-        let (mut store, _news) = Store::watching(runtime.handle().clone(), nowhere, Default::default());
+        let (mut store, _news) = Store::watching(runtime.handle().clone(), nowhere, Default::default(), Default::default());
         store.conn = ConnState::Connected;
         store.folder = Some(ProjectId("p".into()));
         store.workspace.threads = threads;
@@ -642,7 +645,7 @@ pub(crate) mod tests {
     fn a_renamed_thread_has_its_title_at_once_and_the_one_before_when_that_fails() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let nowhere = agent_chat_connect::Where::Here { host_bin: "/nowhere/agent-chat-host".into() };
-        let (mut store, mut news) = Store::watching(runtime.handle().clone(), nowhere, Default::default());
+        let (mut store, mut news) = Store::watching(runtime.handle().clone(), nowhere, Default::default(), Default::default());
         store.workspace.threads = vec![thread("Old", |_| {})];
         let id = ThreadId("Old".into());
         let title = |store: &Store| store.thread(&id).unwrap().title.clone();

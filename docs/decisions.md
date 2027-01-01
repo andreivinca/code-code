@@ -956,3 +956,22 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Consequences:** copying in a remote terminal's `vim` or `tmux` stays on that machine. Text the
   user selects and copies in a remote terminal, editor or chat still goes to their own clipboard: the
   window does that itself.
+
+## D-48 A message is kept where it was written until the machine has it
+
+- **Context:** a message showed in the conversation only once its host told of it, seconds later at
+  times, and one sent without a connection went back to the composer. After a connection that
+  ended, nobody knew whether the host had taken it.
+- **Decision:** the client names each message (`MessageId`), keeps it in an outbox on its own disk
+  (`agent_chat_model::outbox`) and shows it at once. It sends it with `DeliverMessage` until the host
+  answers. The host keeps the name with the message, in the queue, the conversation or among those
+  taken out of the queue, and takes a name once, so sending again is safe. The window, the terminal and the
+  phone share the outbox's rules; each running code-code locks a box of its own in the folder, and takes
+  over what one that ended left, when it starts and every ten seconds after.
+- **Alternatives:** comparing texts to recognise a double fails for the same words written twice. Never
+  sending again, as before, leaves the user to look and retype. Keeping the outbox in the engine would lose
+  the message exactly when the engine is the remote end that is gone.
+- **Consequences:** a host from before this refuses the request without acting on it, and is sent the message as before,
+  without its name; if the connection then ends before the answer, the user is asked rather than risk a double.
+  A refusal is not retried by itself. One message of a thread is on its way at a time, which keeps the
+  order. What a code-code that is closed left unsent goes as soon as another runs on that device.

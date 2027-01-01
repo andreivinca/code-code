@@ -629,11 +629,13 @@ mod tests {
             workspace_revision: 0,
             private_created: false,
             seen_branch: None,
+            dropped_messages: Vec::new(),
         };
         let items = vec![
             item(ItemBody::UserMessage {
                 text: "Add a greet()\nfunction".into(),
                 attachments: vec![],
+                message_id: None,
             }),
             item(ItemBody::ToolCall {
                 tool: "TodoWrite".into(),
@@ -714,6 +716,7 @@ mod tests {
                 ItemBody::UserMessage {
                     text: "Fix\x07 the parser".into(),
                     attachments: vec![],
+                    message_id: None,
                 },
             ),
             turn_item(
@@ -790,6 +793,7 @@ mod tests {
                 ItemBody::UserMessage {
                     text: "ORIGINAL GOAL".into(),
                     attachments: vec![],
+                    message_id: None,
                 },
             ),
             turn_item(
@@ -807,6 +811,7 @@ mod tests {
                 ItemBody::UserMessage {
                     text: format!("middle-2 {filler}"),
                     attachments: vec![],
+                    message_id: None,
                 },
             ),
             turn_item(
@@ -824,6 +829,7 @@ mod tests {
                 ItemBody::UserMessage {
                     text: "LATEST USER".into(),
                     attachments: vec![],
+                    message_id: None,
                 },
             ),
             turn_item(
@@ -877,6 +883,7 @@ mod tests {
                 ItemBody::UserMessage {
                     text: "Hi".into(),
                     attachments: vec![],
+                    message_id: None,
                 },
             ),
             turn_item(

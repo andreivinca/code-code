@@ -37,6 +37,9 @@ pub fn run(open: Option<PathBuf>, plugins: Plugins) -> anyhow::Result<()> {
         .with_assets(assets)
         .run(move |cx| {
             init(looks, cx);
+            if let Some(dir) = code_code_chat::kept::outbox_dir() {
+                agent_chat_ui::outbox::keep_unsent_in(&dir, cx);
+            }
             updates::start(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1400.), px(900.)), cx)),

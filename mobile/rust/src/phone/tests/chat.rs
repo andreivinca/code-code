@@ -240,15 +240,22 @@ fn back_closes_the_chat_gallery_after_browsing_images(cx: &mut TestAppContext) {
     assert_eq!(fixture.screens(cx), screens);
 }
 
-/// An image sent alone that doesn't reach the machine goes back into the
-/// composer, as a message's text does.
+/// An image sent alone that doesn't reach the machine shows in the conversation, and goes
+/// once the machine is back, as a message's text does.
 #[gpui_kit::test]
-fn an_image_sent_alone_while_the_machine_is_gone_stays_in_the_composer(cx: &mut TestAppContext) {
-    let (fixture, _watcher) = paste_an_image_alone(cx);
+fn an_image_sent_alone_while_the_machine_is_gone_goes_once_it_is_back(cx: &mut TestAppContext) {
+    let (fixture, mut watcher) = paste_an_image_alone(cx);
     fixture.machine.hang_up();
     fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
     fixture.tap("send", cx);
-    fixture.wait("attachment-x-0", false, cx);
+    fixture.wait("attachment-x-0", true, cx);
+    let unsent = fixture.only_unsent(cx);
+    fixture.wait(SharedString::from(format!("unsent-{unsent}")), false, cx);
+    fixture.reach_again(cx);
+    fixture.until_confirmed(cx);
+    let model = fixture.runtime.block_on(watcher.until(|model| !model.queue.is_empty()));
+    assert_eq!(model.queue.len(), 1);
+    assert_eq!(model.queue[0].attachments.len(), 1);
 }
 
 /// Open the conversation, its agent waiting for an approval, and paste an

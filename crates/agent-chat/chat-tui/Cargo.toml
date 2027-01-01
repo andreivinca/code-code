@@ -19,6 +19,9 @@ serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+agent-chat-host.workspace = true
+loft-config.workspace = true
+loft-harness.workspace = true
 tempfile.workspace = true
 
 # Unsafe code is denied, as in Agentloft's crates.

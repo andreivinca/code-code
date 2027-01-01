@@ -10,9 +10,9 @@ use loft_harness::{
     HandoffContext, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, TurnInput,
 };
 use loft_protocol::{
-    AttachmentRef, BackgroundTask, CheckoutOrigin, DecisionKind, Delta, DeltaChannel, ErrorBody, ErrorCode, Event,
+    AttachmentRef, BackgroundTask, CheckoutOrigin, DecisionKind, Delivery, Delta, DeltaChannel, ErrorBody, ErrorCode, Event,
     ForkKind, HandoffDelivery, HandoffStrategy, HarnessId, IDLE_CLOSE_MS, Item, ItemBody, ItemId,
-    ItemStatus, LOCAL_CHOICE, LimitStop, MAPPED_CHECKOUT, PermissionMode, QueuedMessage, REUSE_ORIGINAL,
+    ItemStatus, LOCAL_CHOICE, LimitStop, MAPPED_CHECKOUT, MessageId, PermissionMode, QueuedMessage, REUSE_ORIGINAL,
     RequestId, RequestKind, RequestStatus, Response, RuntimeRequest, TaskResult, Thread, ThreadId,
     ThreadParent, ThreadStatus, ThreadWorkspace, Turn, TurnId, TurnStatus, WORKTREE_CHOICE, WorkIn,
 };
@@ -27,6 +27,41 @@ pub(crate) type Reply = oneshot::Sender<CoreResult<Response>>;
 /// How long an agent with nothing to do is kept for its thread's next message.
 const AGENT_IDLE: std::time::Duration = std::time::Duration::from_millis(IDLE_CLOSE_MS as u64);
 
+/// A message of the user's, or one sent for them.
+#[derive(Clone)]
+pub(crate) struct Written {
+    text: String,
+    attachments: Vec<AttachmentRef>,
+    /// Before it is sent, if it waited in the queue.
+    at_ms: i64,
+    /// What the client that sent it named it.
+    id: Option<MessageId>,
+    /// It was taken out of the queue to be sent: both are saved together.
+    left_queue: bool,
+}
+
+impl Written {
+    /// A message written now.
+    pub(crate) fn now(text: String, attachments: Vec<AttachmentRef>, id: Option<MessageId>) -> Self {
+        Self { text, attachments, at_ms: now_ms(), id, left_queue: false }
+    }
+
+    /// `message`, taken out of the queue.
+    fn queued(message: &QueuedMessage) -> Self {
+        Self {
+            text: message.text.clone(),
+            attachments: message.attachments.clone(),
+            at_ms: message.queued_at_ms,
+            id: message.message_id.clone(),
+            left_queue: true,
+        }
+    }
+
+    fn body(&self) -> ItemBody {
+        ItemBody::UserMessage { text: self.text.clone(), attachments: self.attachments.clone(), message_id: self.id.clone() }
+    }
+}
+
 pub(crate) enum ThreadCmd {
     /// The agent asks to do something that deletes or lasts beyond its
     /// turn (`Core::ask_agent`): ask the person; `decided` gets their
@@ -36,17 +71,23 @@ pub(crate) enum ThreadCmd {
         reason: String,
         decided: oneshot::Sender<bool>,
     },
+    /// A message its client named, taken once (see `Request::DeliverMessage`).
+    Deliver {
+        message: Written,
+        delivery: Delivery,
+        /// As in `SendMessage`.
+        revision: Option<u64>,
+        reply: Reply,
+    },
     SendMessage {
-        text: String,
-        attachments: Vec<AttachmentRef>,
+        message: Written,
         /// The revision of where the thread works the sender saw
         /// (`Request::SendMessageAt`): refused once the thread moved since.
         revision: Option<u64>,
         reply: Reply,
     },
     Steer {
-        text: String,
-        attachments: Vec<AttachmentRef>,
+        message: Written,
         reply: Reply,
     },
     Interrupt {
@@ -58,8 +99,7 @@ pub(crate) enum ThreadCmd {
     /// Hold a message until the running turn completes (see
     /// `Request::Enqueue`).
     Enqueue {
-        text: String,
-        attachments: Vec<AttachmentRef>,
+        message: Written,
         reply: Reply,
     },
     Dequeue {
@@ -279,6 +319,7 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         .collect();
     let actor = ThreadActor {
         queue,
+        said: None,
         handoff_pending,
         limit_hit: None,
         resumed: false,
@@ -328,6 +369,8 @@ struct ThreadActor {
     /// Messages waiting for the running turn to complete, in order
     /// (mirrored in the store on every change).
     queue: Vec<QueuedMessage>,
+    /// The named messages of the user's in the conversation, once one was looked for.
+    said: Option<HashSet<MessageId>>,
     /// The agent said its usage limit is what ends the running turn.
     limit_hit: Option<loft_harness::LimitHit>,
     /// The running turn is one started by a limit's reset.
@@ -458,7 +501,9 @@ impl ThreadActor {
                         let _ = reply.send(self.set_branch(expected, branch).await);
                     }
                     Some(cmd) => {
-                        let cmd = self.as_answer(cmd);
+                        let Some(cmd) = self.as_undelivered(self.as_answer(cmd)) else {
+                            continue;
+                        };
                         if let Err(err) = self.workspace_for(&cmd).await {
                             refuse(cmd, err);
                             continue;
@@ -564,31 +609,17 @@ impl ThreadActor {
                     tracing::warn!(?err, "ask about an agent's action");
                 }
             }
-            ThreadCmd::SendMessage {
-                text,
-                attachments,
-                reply,
-                ..
-            } => {
-                let _ = reply.send(self.send_message(text, attachments));
+            ThreadCmd::SendMessage { message, reply, .. } => {
+                let _ = reply.send(self.send(message));
             }
-            ThreadCmd::Steer {
-                text,
-                attachments,
-                reply,
-            } => {
-                let _ = reply.send(self.steer(text, attachments));
+            ThreadCmd::Steer { message, reply } => {
+                let _ = reply.send(self.steer(message));
             }
-            ThreadCmd::Enqueue {
-                text,
-                attachments,
-                reply,
-            } => {
-                let _ = reply.send(self.enqueue(text, attachments));
+            ThreadCmd::Enqueue { message, reply } => {
+                let _ = reply.send(self.enqueue(message));
             }
             ThreadCmd::Dequeue { id, reply } => {
-                self.queue.retain(|m| m.id != id);
-                let _ = reply.send(self.save_queue().map(|_| Response::Ok));
+                let _ = reply.send(self.dequeue(id));
             }
             ThreadCmd::MoveQueued { id, to, reply } => {
                 let res = if move_in_line(&mut self.queue, id, to) {
@@ -919,6 +950,7 @@ impl ThreadActor {
             ThreadCmd::Delete { .. }
             | ThreadCmd::Close(_)
             | ThreadCmd::Shutdown { .. }
+            | ThreadCmd::Deliver { .. }
             | ThreadCmd::ReconnectAgent { .. }
             | ThreadCmd::PrepareWorkspace { .. }
             | ThreadCmd::ChooseWorkspace { .. }
@@ -930,30 +962,108 @@ impl ThreadActor {
 
     // -- the queue ----------------------------------------------------------
 
-    /// Tell the store and whoever watches the thread what the queue is now.
-    fn save_queue(&self) -> CoreResult<()> {
-        self.core
-            .commit(vec![Event::QueueUpdated {
-                thread_id: self.thread.id.clone(),
-                queue: self.queue.clone(),
-            }])
-            .map(|_| ())
+    /// What the queue is now, for the store and whoever watches the thread.
+    fn queue_now(&self) -> Event {
+        Event::QueueUpdated {
+            thread_id: self.thread.id.clone(),
+            queue: self.queue.clone(),
+        }
     }
 
-    fn enqueue(&mut self, text: String, attachments: Vec<AttachmentRef>) -> CoreResult<Response> {
+    /// Tell the store and whoever watches the thread what the queue is now.
+    fn save_queue(&self) -> CoreResult<()> {
+        self.core.commit(vec![self.queue_now()]).map(|_| ())
+    }
+
+    /// `cmd`, a message its client named being the command it comes to now; `None` for one
+    /// the thread took before, which is answered.
+    fn as_undelivered(&mut self, cmd: ThreadCmd) -> Option<ThreadCmd> {
+        let ThreadCmd::Deliver { message, delivery, revision, reply } = cmd else {
+            return Some(cmd);
+        };
+        match self.has_taken(message.id.as_ref()) {
+            Ok(true) => {
+                let _ = reply.send(Ok(Response::TakenBefore));
+                return None;
+            }
+            Ok(false) => {}
+            Err(err) => {
+                let _ = reply.send(Err(err));
+                return None;
+            }
+        }
+        let working = self.turn.is_some();
+        Some(match delivery {
+            Delivery::NextTurn if !working => ThreadCmd::SendMessage { message, revision, reply },
+            Delivery::Steer if !working || self.can_steer() => ThreadCmd::Steer { message, reply },
+            Delivery::NextTurn | Delivery::Steer | Delivery::Queue => ThreadCmd::Enqueue { message, reply },
+        })
+    }
+
+    /// Whether the thread took the message `id` before: it waits in the queue, was taken
+    /// out of it, or is in the conversation.
+    fn has_taken(&mut self, id: Option<&MessageId>) -> CoreResult<bool> {
+        let Some(id) = id else {
+            return Ok(false);
+        };
+        if self.thread.dropped_messages.contains(id) || self.queue.iter().any(|message| message.message_id.as_ref() == Some(id)) {
+            return Ok(true);
+        }
+        let said = match self.said.take() {
+            Some(said) => said,
+            None => self.core.with_store(|store| store.top_level_items(&self.thread.id))?.into_iter().filter_map(message_id).collect(),
+        };
+        Ok(self.said.insert(said).contains(id))
+    }
+
+    fn enqueue(&mut self, message: Written) -> CoreResult<Response> {
         // Nothing to wait for (the turn ended as this was on its way).
         if self.turn.is_none() && self.queue.is_empty() {
-            return self.send_message(text, attachments);
+            return self.send(message);
         }
+        let draft = self.take_draft_of(&message);
         self.queue.push(QueuedMessage {
             id: self.core.next_queued_id(),
-            text,
-            attachments,
-            queued_at_ms: now_ms(),
+            text: message.text,
+            attachments: message.attachments,
+            queued_at_ms: message.at_ms,
+            message_id: message.id,
         });
-        if let Err(error) = self.save_queue() {
+        let mut events = vec![self.queue_now()];
+        // Not activity: keep `updated_at_ms` (sidebar order).
+        events.extend(draft.is_some().then(|| Event::ThreadUpdated { thread: self.thread.clone() }));
+        if let Err(error) = self.core.commit(events) {
             // The sender keeps its draft on error. Do not send a second copy later.
             self.queue.pop();
+            self.thread.draft = draft.or(self.thread.draft.take());
+            return Err(error);
+        }
+        Ok(Response::Ok)
+    }
+
+    /// Take the draft `message` was typed as, if the thread still has it: a client that
+    /// wrote it while it was not connected could not say that it was sent.
+    fn take_draft_of(&mut self, message: &Written) -> Option<String> {
+        self.thread.draft.take_if(|draft| message.id.is_some() && message.text.starts_with(draft.trim()))
+    }
+
+    /// Take the message `id` out of the queue, unsent.
+    fn dequeue(&mut self, id: u64) -> CoreResult<Response> {
+        let Some(index) = self.queue.iter().position(|message| message.id == id) else {
+            return Ok(Response::Ok);
+        };
+        let message = self.queue.remove(index);
+        let mut events = vec![self.queue_now()];
+        if let Some(name) = &message.message_id {
+            self.thread.dropped_messages.push(name.clone());
+            // Not activity: keep `updated_at_ms` (sidebar order).
+            events.push(Event::ThreadUpdated { thread: self.thread.clone() });
+        }
+        if let Err(error) = self.core.commit(events) {
+            if message.message_id.is_some() {
+                self.thread.dropped_messages.pop();
+            }
+            self.queue.insert(index, message);
             return Err(error);
         }
         Ok(Response::Ok)
@@ -968,17 +1078,16 @@ impl ThreadActor {
                 "that message is no longer queued",
             ));
         };
+        self.send_from_queue(index)
+    }
+
+    /// Send the message at `index` of the queue, where it stays when that fails.
+    fn send_from_queue(&mut self, index: usize) -> CoreResult<Response> {
         let message = self.queue.remove(index);
-        let sent = if self.turn.is_some() {
-            self.steer_written_at(message.text.clone(), message.attachments.clone(), message.queued_at_ms)
-        } else {
-            self.send_written_at(message.text.clone(), message.attachments.clone(), message.queued_at_ms)
-        };
+        let sent = self.steer(Written::queued(&message));
         if sent.is_err() {
             self.queue.insert(index, message);
-            return sent;
         }
-        self.save_queue()?;
         sent
     }
 
@@ -989,17 +1098,8 @@ impl ThreadActor {
         if self.turn.is_some() || self.queue.is_empty() {
             return;
         }
-        let next = self.queue.remove(0);
-        match self.send_written_at(next.text.clone(), next.attachments.clone(), next.queued_at_ms) {
-            Ok(_) => {
-                if let Err(err) = self.save_queue() {
-                    tracing::error!(thread = %self.thread.id, err = %err.message, "save queue");
-                }
-            }
-            Err(err) => {
-                tracing::warn!(thread = %self.thread.id, err = %err.message, "queued message not sent");
-                self.queue.insert(0, next);
-            }
+        if let Err(err) = self.send_from_queue(0) {
+            tracing::warn!(thread = %self.thread.id, err = %err.message, "queued message not sent");
         }
     }
 
@@ -1037,7 +1137,7 @@ impl ThreadActor {
             return;
         }
         self.resumed = true;
-        if let Err(err) = self.send_message("Continue where you left off.".to_owned(), Vec::new()) {
+        if let Err(err) = self.send(Written::now("Continue where you left off.".to_owned(), Vec::new(), None)) {
             self.resumed = false;
             tracing::warn!(thread = %self.thread.id, err = %err.message, "resume after limit reset");
         }
@@ -1346,28 +1446,15 @@ impl ThreadActor {
         }))
     }
 
-    fn send_message(
-        &mut self,
-        text: String,
-        attachments: Vec<AttachmentRef>,
-    ) -> CoreResult<Response> {
-        self.send_written_at(text, attachments, now_ms())
-    }
-
     /// Whether the agent's last turn was still going at `at_ms`.
     fn was_working_at(&self, at_ms: i64) -> CoreResult<bool> {
         let turns = self.core.with_store(|s| s.turns(&self.thread.id))?;
         Ok(turns.last().and_then(|turn| turn.ended_at_ms).is_some_and(|ended| at_ms < ended))
     }
 
-    /// Start a turn with a message written at `written_at_ms`: before now, if it waited in the
-    /// queue. The agent is told when that was before its last turn ended.
-    fn send_written_at(
-        &mut self,
-        text: String,
-        attachments: Vec<AttachmentRef>,
-        written_at_ms: i64,
-    ) -> CoreResult<Response> {
+    /// Start a turn with `message`. The agent is told when it was written before its last turn
+    /// ended.
+    fn send(&mut self, message: Written) -> CoreResult<Response> {
         if self.turn.is_some() {
             return Err(ErrorBody::new(
                 ErrorCode::Conflict,
@@ -1375,6 +1462,8 @@ impl ThreadActor {
             ));
         }
         self.flush_output()?;
+        let body = message.body();
+        let Written { text, attachments, at_ms: written_at_ms, id, left_queue } = message;
         self.turn_started = false;
         self.turn_deferred_handoff =
             is_slash_command(&text) && text.split_whitespace().next() != Some("/clear");
@@ -1475,10 +1564,7 @@ impl ThreadActor {
             turn_id: Some(turn.id.clone()),
             ordinal: next_ord,
             status: ItemStatus::Completed,
-            body: ItemBody::UserMessage {
-                text: text.clone(),
-                attachments: attachments.clone(),
-            },
+            body,
             updated_at_ms: now,
             parent_id: None,
             started_at_ms: Some(written_at_ms),
@@ -1534,10 +1620,12 @@ impl ThreadActor {
         events.push(Event::ThreadUpdated {
             thread: self.thread.clone(),
         });
+        events.extend(left_queue.then(|| self.queue_now()));
         if let Err(error) = self.core.commit(events) {
             self.thread.status = previous_status;
             return Err(error);
         }
+        self.keep_said(id);
         self.questions.clear();
         self.turn = Some(turn.clone());
         let text = if written_while_working && !is_slash_command(&text) {
@@ -1578,46 +1666,45 @@ impl ThreadActor {
         Ok(Response::Ok)
     }
 
-    /// A message into the running turn, without stopping it: it shows in
-    /// the turn now, and the agent takes it in at its next step. With no
-    /// turn running it's an ordinary message.
-    fn steer(&mut self, text: String, attachments: Vec<AttachmentRef>) -> CoreResult<Response> {
-        self.steer_written_at(text, attachments, now_ms())
+    /// Remember that the conversation holds the message `id`.
+    fn keep_said(&mut self, id: Option<MessageId>) {
+        if let Some(said) = &mut self.said {
+            said.extend(id);
+        }
     }
 
-    /// [`Self::steer`] with a message written at `written_at_ms`: before now, if it waited in
-    /// the queue.
-    fn steer_written_at(
-        &mut self,
-        text: String,
-        attachments: Vec<AttachmentRef>,
-        written_at_ms: i64,
-    ) -> CoreResult<Response> {
-        let Some(turn) = self.turn.clone() else {
-            return self.send_written_at(text, attachments, written_at_ms);
-        };
-        let can_steer = self
+    /// Whether the running turn takes messages.
+    fn can_steer(&self) -> bool {
+        let agent_takes = self
             .core
             .harness(&self.thread.harness)
             .is_some_and(|h| h.capabilities().steer);
-        // Not sent yet (the checkpoint is being taken, or the conversation
-        // is being compacted first): it joins the prompt.
-        let joins_prompt = self.pending_start.is_some() || self.after_compact.is_some();
-        if !can_steer && !joins_prompt {
+        self.prompt_waits() || (agent_takes && self.session.as_ref().is_some_and(|session| !session.commands.is_closed()))
+    }
+
+    /// Whether the running turn's prompt is not sent yet (the checkpoint is being taken, or
+    /// the conversation is being compacted first): a message joins it.
+    fn prompt_waits(&self) -> bool {
+        self.pending_start.is_some() || self.after_compact.is_some()
+    }
+
+    /// `message` into the running turn, without stopping it: it shows in
+    /// the turn now, and the agent takes it in at its next step. With no
+    /// turn running it's an ordinary message.
+    fn steer(&mut self, message: Written) -> CoreResult<Response> {
+        let Some(turn) = self.turn.clone() else {
+            return self.send(message);
+        };
+        if !self.can_steer() {
             return Err(ErrorBody::new(
                 ErrorCode::Conflict,
                 "this agent can't take a message mid-turn; it will be sent when the turn ends",
             ));
         }
-        let mut item = self.new_item(
-            Some(turn.id.clone()),
-            ItemBody::UserMessage {
-                text: text.clone(),
-                attachments: attachments.clone(),
-            },
-            ItemStatus::Completed,
-        )?;
-        item.started_at_ms = Some(written_at_ms);
+        let mut item = self.new_item(Some(turn.id.clone()), message.body(), ItemStatus::Completed)?;
+        self.take_draft_of(&message);
+        let Written { text, attachments, at_ms, id, left_queue } = message;
+        item.started_at_ms = Some(at_ms);
         let mut events = vec![Event::ItemUpserted { item }];
         events.extend(self.moot_questions());
         self.questions.clear();
@@ -1626,7 +1713,9 @@ impl ThreadActor {
         events.push(Event::ThreadUpdated {
             thread: self.thread.clone(),
         });
+        events.extend(left_queue.then(|| self.queue_now()));
         self.core.commit(events)?;
+        self.keep_said(id);
         if let Some((prompt, images)) = self.after_compact.as_mut().or(self.pending_start.as_mut())
         {
             prompt.push_str("\n\n");
@@ -1635,20 +1724,13 @@ impl ThreadActor {
             return Ok(Response::Ok);
         }
         let (text, images) = crate::agent_input(text, attachments);
-        let sent = self.session.as_ref().is_some_and(|s| {
-            s.commands
-                .send(SessionCommand::Steer(TurnInput {
-                    text,
-                    images,
-                    handoff: None,
-                }))
-                .is_ok()
-        });
-        if !sent {
-            return Err(ErrorBody::new(
-                ErrorCode::Conflict,
-                "the agent session closed; the message wasn't sent",
-            ));
+        // An agent that ends just now fails the turn, with the message in it.
+        if let Some(session) = &self.session {
+            let _ = session.commands.send(SessionCommand::Steer(TurnInput {
+                text,
+                images,
+                handoff: None,
+            }));
         }
         Ok(Response::Ok)
     }
@@ -3499,7 +3581,7 @@ impl ThreadActor {
         let question = self.questions.remove(ix);
         let text = answer.format_answers(&question.questions());
         if !text.is_empty()
-            && let Err(err) = self.steer(text, Vec::new())
+            && let Err(err) = self.steer(Written::now(text, Vec::new(), None))
         {
             self.questions.insert(ix, question);
             return Err(err);
@@ -4137,6 +4219,14 @@ fn expired(mut question: RuntimeRequest) -> Event {
     Event::RequestUpdated { request: question }
 }
 
+/// What the client that sent the message `item` is named it.
+fn message_id(item: Item) -> Option<MessageId> {
+    match item.body {
+        ItemBody::UserMessage { message_id, .. } => message_id,
+        _ => None,
+    }
+}
+
 async fn next_event(session: &mut Option<SessionHandle>) -> Option<HarnessEvent> {
     match session {
         Some(s) => s.events.recv().await,
@@ -4307,6 +4397,9 @@ mod reply_tests {
         assert_eq!(kept.answers[1].answers, ["•••"]);
     }
 }
+
+#[cfg(test)]
+mod delivery_tests;
 
 #[cfg(test)]
 mod permission_tests {

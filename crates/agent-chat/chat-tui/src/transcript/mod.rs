@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use agent_chat_model::active::now_ms;
+use agent_chat_model::outbox::Unsent;
 use code_code_tui_kit::{text, theme};
 use loft_client::model::ThreadModel;
 use loft_protocol::{Item, ItemId, Thread, ThreadId};
@@ -231,8 +232,9 @@ impl Transcript {
     // Drawing.
 
     /// Follow the conversation `model`, which counts `revision` changes, those of how the
-    /// ones of `threads` its agent started stand included, in `area`.
-    pub fn update(&mut self, model: &ThreadModel, revision: u64, threads: &[Thread], area: Rect) {
+    /// ones of `threads` its agent started stand included, then the messages `unsent`, in
+    /// `area`.
+    pub fn update(&mut self, model: &ThreadModel, unsent: &[Unsent], revision: u64, threads: &[Thread], area: Rect) {
         self.area = area;
         if self.thread.as_ref() != Some(&model.thread.id) {
             *self = Self { thread: Some(model.thread.id.clone()), folds: std::mem::take(&mut self.folds), area, ..Self::default() };
@@ -250,7 +252,7 @@ impl Transcript {
             let block = self.placed.iter().rfind(|block| block.start <= top)?;
             Some((block.key.clone(), top - block.start))
         });
-        self.place(model, threads, area.width);
+        self.place(model, unsent, threads, area.width);
         // What shows stays where it is when rows come before it.
         if let Some((key, offset)) = shown
             && let Some(block) = self.placed.iter().find(|block| block.key == key)
@@ -259,15 +261,15 @@ impl Transcript {
         }
     }
 
-    fn place(&mut self, model: &ThreadModel, threads: &[Thread], columns: u16) {
+    fn place(&mut self, model: &ThreadModel, unsent: &[Unsent], threads: &[Thread], columns: u16) {
         let folds = &self.folds;
         let is_open = |key: &str, default: bool| folds.get(key).copied().unwrap_or(default);
-        let look = Look { model, threads, columns: columns.into(), is_open: &is_open };
+        let look = Look { model, unsent, threads, columns: columns.into(), is_open: &is_open };
         let mut cache = HashMap::new();
         let mut start = 0;
         self.placed.clear();
         self.said.clear();
-        for block in blocks(model, is_open) {
+        for block in blocks(model, unsent, is_open) {
             // The rows also depend on these, so a change of one makes them all again.
             let key = format!("{}/{columns}/{}/{}/{}", block.key, block.depth, is_open(&block.key, false), is_open(&format!("all:{}", block.key), false));
             let item = lasting_item(model, &block);
@@ -436,7 +438,7 @@ pub(crate) mod tests {
         let model = conversation("running", vec![said("1", "go"), step("2")]);
         let mut transcript = Transcript::default();
         let area = Rect::new(0, 0, 30, 12);
-        transcript.update(&model, 1, &[], area);
+        transcript.update(&model, &[], 1, &[], area);
         let (lines, hits) = drawn(&mut transcript);
         assert_eq!(lines[1], " ┃ go");
         assert_eq!(lines[4], " $ ls");
@@ -444,7 +446,7 @@ pub(crate) mod tests {
             panic!("the step takes no click");
         };
         assert!(transcript.toggle(&key, default));
-        transcript.update(&model, 1, &[], area);
+        transcript.update(&model, &[], 1, &[], area);
         assert_eq!(drawn(&mut transcript).0[4..7], [" $ ls", "   a", "   b"]);
     }
 
@@ -454,9 +456,9 @@ pub(crate) mod tests {
         message.started_at_ms = Some(1_000_000_000_000);
         message.updated_at_ms = 1_000_003_600_000;
         let mut transcript = Transcript::default();
-        transcript.update(&conversation("running", vec![message]), 1, &[], Rect::new(0, 0, 40, 12));
+        transcript.update(&conversation("running", vec![message]), &[], 1, &[], Rect::new(0, 0, 40, 12));
         let written = agent_chat_model::reports::local_time_ms(1_000_000_000_000).unwrap();
-        assert_eq!(drawn(&mut transcript).0[2], format!(" ┃ {written}"));
+        assert_eq!(drawn(&mut transcript).0[2], format!(" ┃ {written} ✓✓"));
     }
 
     #[test]
@@ -465,14 +467,14 @@ pub(crate) mod tests {
         let mut model = conversation("completed", vec![said("5", "go"), wrote("6", &long)]);
         let mut transcript = Transcript::default();
         let area = Rect::new(0, 0, 30, 10);
-        transcript.update(&model, 1, &[], area);
+        transcript.update(&model, &[], 1, &[], area);
         transcript.scroll(-20);
         let before = drawn(&mut transcript).0;
         model.items.insert(0, said("1", "earlier"));
         model.items.push(wrote("7", "more"));
         // The turn's last message is its answer now, and the long one folds: keep it open.
         transcript.toggle("work:turn", false);
-        transcript.update(&model, 2, &[], area);
+        transcript.update(&model, &[], 2, &[], area);
         let said = |lines: &[String]| -> Vec<String> { lines[1..8].iter().map(|line| line.trim_matches([' ', '▐']).to_string()).collect() };
         assert_eq!(said(&drawn(&mut transcript).0), said(&before));
     }
@@ -481,7 +483,7 @@ pub(crate) mod tests {
     fn selected_text_is_what_the_pointer_went_over() {
         let model = conversation("completed", vec![wrote("1", "one two\n\nthree")]);
         let mut transcript = Transcript::default();
-        transcript.update(&model, 1, &[], Rect::new(0, 0, 30, 10));
+        transcript.update(&model, &[], 1, &[], Rect::new(0, 0, 30, 10));
         transcript.press(Position::new(5, 0), false);
         assert_eq!(transcript.selected_text(), None);
         transcript.drag(Position::new(3, 2));
@@ -495,10 +497,36 @@ pub(crate) mod tests {
         let mut model = conversation("running", vec![wrote("1", "one")]);
         let mut transcript = Transcript::default();
         let area = Rect::new(0, 0, 30, 10);
-        transcript.update(&model, 1, &[], area);
+        transcript.update(&model, &[], 1, &[], area);
         model.items[0].body = ItemBody::AssistantMessage { text: "one two".into() };
         model.items[0].status = ItemStatus::InProgress;
-        transcript.update(&model, 2, &[], area);
+        transcript.update(&model, &[], 2, &[], area);
         assert_eq!(drawn(&mut transcript).0[0], " one two");
+    }
+
+    #[test]
+    fn a_message_not_confirmed_shows_after_the_others_with_its_checks() {
+        use agent_chat_model::outbox::{Courier, Outbox};
+        let model = conversation("completed", vec![said("1", "go"), wrote("2", "Done")]);
+        let outbox = Outbox::default();
+        outbox.write(&model.thread.id, Some(&model.thread), false, "again".into(), Vec::new(), loft_protocol::Delivery::NextTurn);
+        let mut transcript = Transcript::default();
+        let area = Rect::new(0, 0, 90, 24);
+        let mut shown = |outbox: &Outbox| {
+            transcript.update(&model, &outbox.of(&model.thread.id), outbox.revision(), &[], area);
+            let rows = drawn(&mut transcript).0;
+            let at = rows.iter().position(|row| row == " ┃ again").expect("it does not show");
+            rows[at + 1..at + 4].to_vec()
+        };
+        let written = agent_chat_model::reports::local_time_ms(outbox.of(&model.thread.id)[0].written_at_ms).unwrap();
+        let waits = shown(&outbox);
+        assert_eq!(waits[0], format!(" ┃ {written}"));
+        assert!(waits[1].contains("Not sent yet") && waits[2].contains("Edit") && waits[2].contains("Remove"), "{waits:?}");
+        let mut courier = Courier::sharing(outbox.clone());
+        let (id, _) = courier.next(std::slice::from_ref(&model.thread)).unwrap();
+        let sent = shown(&outbox);
+        assert_eq!((sent[0].as_str(), sent[1].trim()), (format!(" ┃ {written} ✓").as_str(), ""));
+        courier.answered(&id, Ok(loft_protocol::Response::Ok));
+        assert_eq!(shown(&outbox)[0], format!(" ┃ {written} ✓✓"));
     }
 }

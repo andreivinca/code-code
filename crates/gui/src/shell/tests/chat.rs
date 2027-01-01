@@ -16,7 +16,7 @@ fn a_full_disk_warns_and_the_chat_recovers_without_another_message(cx: &mut Test
           OR (NEW.type = 'item_upserted' AND json_extract(NEW.payload, '$.item.body.kind') = 'assistant_message'
               AND json_extract(NEW.payload, '$.item.status') = 'completed')
         BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;").unwrap();
-    cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Answer".into(), vec![], cx)));
+    cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Answer".into(), cx)));
     fixture.until("a warning without pressing Stop", cx, |this, cx| {
         cx.update_window(this.window, |_, window, _| window.try_find("notice").is_some()).unwrap()
     });
@@ -39,7 +39,7 @@ fn stop_resyncs_a_stale_chat_when_the_host_has_no_running_turn(cx: &mut TestAppC
     let id = fixture.new_thread(cx);
     fixture.until_both_show(&id, &fixture.app, cx);
     let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
-    cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Answer".into(), vec![], cx)));
+    cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Answer".into(), cx)));
     let state = cx.update(|cx| store.read(cx).selected_thread().unwrap());
     let finished = |_: &Fixture, cx: &mut App| {
         state.read(cx).model.as_ref().is_some_and(|model| model.last_turn().is_some_and(|turn| turn.status == TurnStatus::Completed))
@@ -150,7 +150,7 @@ fn opening_another_projects_thread_never_subscribes_or_sends_to_it(cx: &mut Test
     cx.update(|cx| {
         assert!(store.read(cx).selected.is_none());
         assert!(!store.read(cx).threads.contains_key(&foreign));
-        store.update(cx, |store, cx| store.send_message(foreign.clone(), "Wrong project".into(), Vec::new(), cx));
+        store.update(cx, |store, cx| store.send_message(foreign.clone(), "Wrong project".into(), cx));
     });
     fixture.ide.update(|ide| ide.show_chat(ix, Some(own.0.clone()))).unwrap();
     fixture.until_both_show(&own, &fixture.app, cx);
@@ -200,7 +200,7 @@ fn started_by(fixture: &Fixture, parent: &ThreadId, project: &Path, text: &str) 
     let ix = fixture.ide.read().index_of(&Fixture::owner(project)).unwrap();
     let chat = Chat::of_project(&fixture.ide.read(), ix);
     let preparing = code_code_chat::bindings::prepare(&fixture.ide, ix, code_code_core::plugin::Requester::Agent, None, Default::default()).unwrap();
-    let link = link_to(&fixture.host).unwrap();
+    let link = fixture.way.link().unwrap();
     let started = code_code_core::runtime::block_on(async {
         let new = NewThread::Project(Box::new(preparing.await.unwrap()));
         let start = Start { agent: DEFAULT_AGENT.into(), new, permission_mode: None, started_by: Some(parent.to_string()) };
@@ -277,7 +277,7 @@ fn a_thread_started_in_another_project_opens_in_that_projects_chat(cx: &mut Test
     assert_eq!(fixture.thread(&started).parent.map(|parent| parent.thread_id), Some(own.clone()));
 
     let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
-    cx.update(|cx| store.update(cx, |store, cx| store.send_message(own.clone(), format!("{START_THREAD}{started}"), Vec::new(), cx)));
+    cx.update(|cx| store.update(cx, |store, cx| store.send_message(own.clone(), format!("{START_THREAD}{started}"), cx)));
     let mut card = None;
     let state = cx.update(|cx| store.read(cx).selected_thread().unwrap());
     fixture.until("the agent started the thread", cx, |_, cx| {

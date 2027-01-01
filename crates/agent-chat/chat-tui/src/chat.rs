@@ -12,7 +12,7 @@ use agent_chat_model::recall;
 use agent_chat_model::threads::row_title;
 use code_code_tui_kit::{Hits, text, theme};
 use loft_client::model::ThreadModel;
-use loft_protocol::{Attachment, ItemBody, Thread, ThreadId, ThreadWorkspace};
+use loft_protocol::{Attachment, ItemBody, MessageId, Thread, ThreadId, ThreadWorkspace};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -129,6 +129,7 @@ impl Chat {
 
     /// Follow what the store shows now: the thread, and what its agent asks.
     fn settle(&mut self) {
+        self.store.follow_outbox();
         if self.store.selected() != self.shown.as_ref() {
             self.follow_thread();
         }
@@ -160,7 +161,7 @@ impl Chat {
             self.drafts.insert(left, typed);
         }
         if let Some(id) = &self.shown {
-            let saved = || Outgoing { text: self.store.thread(id).and_then(Thread::draft_text).unwrap_or_default().to_string(), files: Vec::new() };
+            let saved = || Outgoing { text: self.store.saved_draft(id).unwrap_or_default().to_string(), files: Vec::new() };
             let draft = self.drafts.remove(id).unwrap_or_else(saved);
             self.composer.set(draft);
         }
@@ -383,6 +384,9 @@ impl Chat {
             Action::SendQueued(queued) => self.store.send_queued(id, queued),
             Action::Dequeue(queued) => self.store.dequeue(id, queued),
             Action::EditQueued(queued) => self.edit_queued(id, queued),
+            Action::SendAgain(message) => self.store.send_again(&message),
+            Action::EditUnsent(message) => self.edit_unsent(&message),
+            Action::DropUnsent(message) => self.store.drop_unsent(&message),
             Action::ResumeAtReset(on) => self.store.resume_at_reset(id, on),
             Action::Stop if self.store.is_running(&id) => self.store.interrupt(id),
             Action::ReconnectAgent => self.store.reconnect_agent(id),
@@ -420,6 +424,14 @@ impl Chat {
         self.composer.give_back(Outgoing { text: message.text, files: Vec::new() });
         self.focus = Focus::Composer;
         self.store.dequeue(id, queued);
+    }
+
+    /// Take the message `id`, which was not sent, back into the composer.
+    fn edit_unsent(&mut self, id: &MessageId) {
+        if let Some(message) = self.store.take_to_edit(id) {
+            self.composer.give_back(message);
+            self.focus = Focus::Composer;
+        }
     }
 
     fn reply(&mut self, reply: Option<Reply>) {
@@ -692,11 +704,12 @@ impl Chat {
         let Some((model, revision)) = conversation.and_then(|conversation| Some((conversation.model.as_ref()?, conversation.revision))) else {
             return centered(painter, area, area.y + area.height / 3, "Reading the conversation…", Style::new().fg(theme::MUTED));
         };
-        if model.items.is_empty() && model.queue.is_empty() {
+        let (written, changes) = self.store.written(&thread.id);
+        if model.items.is_empty() && model.queue.is_empty() && written.is_empty() {
             return self.draw_welcome(painter, area, thread);
         }
         let older = model.older;
-        self.transcript.update(model, revision, &self.store.workspace.threads, area);
+        self.transcript.update(model, &written, revision + changes, &self.store.workspace.threads, area);
         if let Some(agent) = self.transcript.reach_wanted() {
             self.store.load_steps(&agent);
         }

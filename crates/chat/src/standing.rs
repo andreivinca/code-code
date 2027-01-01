@@ -2,15 +2,13 @@
 //! whether its agent still works, needs an answer, or ended its turn and how; whether that
 //! is news to the thread that sent the work, and what its agent is told.
 
+pub use agent_chat_model::items::FROM_CODE_CODE;
 use code_code_core::state::FollowedThread;
 use serde_json::Value;
 
 /// The most of a thread's last reply its follower is told, in characters; the rest is read
 /// with `get_chat_thread`.
 const REPLY_TOLD: usize = 4000;
-
-/// What starts every message an agent gets from code-code itself.
-pub const FROM_CODE_CODE: &str = "[code-code, not the user]";
 
 /// How a thread stands.
 #[derive(Clone, Debug, PartialEq, Eq)]

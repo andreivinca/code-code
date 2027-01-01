@@ -33,7 +33,7 @@ fn main() -> anyhow::Result<()> {
     let mut profiles = Profiles::load(&home.path().join("phone"))?;
     profiles.put(Profile { id: new_id(), name: "Scripted".into(), host: "scripted.lan".into(), port: 22, user: "me".into(), fingerprint: None })?;
     let chats = Chats::load(&home.path().join("phone"))?;
-    let setup = Setup { profiles, chats, dial: Arc::new(machine), runtime: runtime.handle().clone() };
+    let setup = Setup { profiles, chats, outbox: home.path().join("phone").join("outbox"), dial: Arc::new(machine), runtime: runtime.handle().clone() };
     gpui_kit::application().with_assets(gpui_kit_material::icons::Assets::with(Assets)).run(move |cx| {
         let bounds = Bounds::centered(None, size(px(SCREEN.0), px(SCREEN.1)), cx);
         let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..WindowOptions::default() };

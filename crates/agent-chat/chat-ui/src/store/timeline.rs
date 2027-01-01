@@ -2,6 +2,7 @@
 //! One conversation's model, timeline rows, scroll position and rendered documents.
 
 use agent_chat_model::background::LeftRunning;
+use agent_chat_model::outbox::{Outbox, Standing, Unsent, named_by};
 use agent_chat_model::turns;
 
 use super::{AppStore, is_noise, request_in, spawned_thread_id, starts_thread};
@@ -10,10 +11,14 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::{AppContext as _, Context, Entity, WeakEntity};
 use loft_client::model::ThreadModel;
 use loft_protocol::{
-    Delta, ErrorBody, Event, ItemBody, ItemId, ItemStatus, Request, Response, Snapshot, ThreadId,
+    Delta, ErrorBody, Event, ItemBody, ItemId, ItemStatus, MessageId, Request, Response, Snapshot, ThreadId,
 };
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Duration;
+
+use crate::attachments::PendingImage;
+use crate::outbox::{files_of, outbox_changed};
 
 /// Something the user said (as opposed to the agent's work).
 fn is_said(item: &loft_protocol::Item) -> bool {
@@ -142,8 +147,11 @@ pub enum Row {
     /// it was cleaned up (the next message makes a new one).
     Worktree,
     /// A message of yours waiting for the turn to end (its id in the
-    /// thread's queue): the last rows, in the order they'll go.
+    /// thread's queue), in the order they'll go.
     Queued(u64),
+    /// A message of yours the host has not confirmed: the last rows, in the
+    /// order written.
+    Unsent { id: MessageId, standing: Standing },
 }
 
 impl Row {
@@ -197,6 +205,7 @@ impl Row {
             (Row::Card(a), Row::Card(b)) => a == b,
             (Row::TurnFooter { turn_ix: a }, Row::TurnFooter { turn_ix: b }) => a == b,
             (Row::Queued(a), Row::Queued(b)) => a == b,
+            (Row::Unsent { id: a, .. }, Row::Unsent { id: b, .. }) => a == b,
             _ => false,
         }
     }
@@ -360,6 +369,11 @@ pub struct ThreadState {
     /// Turns whose "changed files" card is open (they start folded).
     pub open_diffs: HashSet<loft_protocol::TurnId>,
     store: WeakEntity<AppStore>,
+    outbox: Outbox,
+    /// Your messages the host has not confirmed, with what is attached to them.
+    unsent: Vec<(Unsent, Rc<[PendingImage]>)>,
+    /// The conversation came on the connection there is: the host tells what changes in it.
+    is_current: bool,
     /// Earlier turns have been asked for and haven't come yet.
     loading_older: bool,
     /// Subagents whose whole run has been asked for (since the snapshot).
@@ -386,7 +400,7 @@ impl ThreadState {
         true
     }
 
-    pub(super) fn new(id: ThreadId, store: WeakEntity<AppStore>, elsewhere: bool, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(id: ThreadId, store: WeakEntity<AppStore>, outbox: Outbox, elsewhere: bool, cx: &mut Context<Self>) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         // Near the top of what is here: the turns before come in.
         cx.observe(&scroller, |this: &mut Self, scroller, cx| {
@@ -407,11 +421,13 @@ impl ThreadState {
         })
         .detach();
         Self {
-            id,
             absent_turn: None,
             asked_changes: HashSet::new(),
             open_diffs: HashSet::new(),
             store,
+            unsent: outbox.of(&id).into_iter().map(|message| (message.clone(), files_of(&message))).collect(),
+            outbox,
+            is_current: false,
             model: None,
             rows: Vec::new(),
             scroller,
@@ -427,7 +443,57 @@ impl ThreadState {
             loading_older: false,
             steps_asked: HashSet::new(),
             elsewhere,
+            id,
         }
+    }
+
+    /// The connection ended: what the host does with the thread from now on is not told.
+    pub(super) fn is_cut_off(&mut self) {
+        self.is_current = false;
+    }
+
+    /// The message `id` the host has not confirmed, with what is attached to it.
+    pub(crate) fn unsent(&self, id: &MessageId) -> Option<(&Unsent, &[PendingImage])> {
+        self.unsent.iter().find(|(message, _)| message.id == *id).map(|(message, files)| (message, &**files))
+    }
+
+    /// Whether you wrote something here the host has not confirmed.
+    pub(crate) fn has_unsent(&self) -> bool {
+        !self.unsent.is_empty()
+    }
+
+    /// The outbox changed: show what it holds for this thread. One just written comes into view.
+    pub(crate) fn follow_outbox(&mut self, cx: &mut Context<Self>) {
+        if self.is_current && self.outbox.conversation_is_current(&self.id) {
+            outbox_changed(cx);
+        }
+        let last = self.unsent.last().map(|(message, _)| message.id.clone());
+        if !self.take_unsent() {
+            return;
+        }
+        self.sync_rows(None, cx);
+        if self.unsent.last().is_some_and(|(message, _)| last.is_none_or(|last| message.id > last)) {
+            self.scroller.update(cx, |s, cx| s.scroll_to_end(cx));
+        }
+        cx.notify();
+    }
+
+    /// Take what the outbox holds for this thread now; whether it is different.
+    fn take_unsent(&mut self) -> bool {
+        let now = self.outbox.of(&self.id);
+        if now.len() == self.unsent.len() && now.iter().zip(&self.unsent).all(|(message, (shown, _))| message.stands_as(shown)) {
+            return false;
+        }
+        let mut before = std::mem::take(&mut self.unsent);
+        self.unsent = now
+            .into_iter()
+            .map(|message| {
+                let files = before.iter_mut().find(|(had, _)| had.id == message.id).map(|(_, files)| files.clone());
+                let files = files.unwrap_or_else(|| files_of(&message));
+                (message, files)
+            })
+            .collect();
+        true
     }
 
     /// Whether earlier turns are still to come (a long thread comes in
@@ -681,7 +747,8 @@ impl ThreadState {
             | Row::Card(_)
             | Row::Limit
             | Row::Worktree
-            | Row::Queued(_) => false,
+            | Row::Queued(_)
+            | Row::Unsent { .. } => false,
         })
     }
 
@@ -859,6 +926,7 @@ impl ThreadState {
             rows.push(Row::Worktree);
         }
         rows.extend(model.queue.iter().map(|m| Row::Queued(m.id)));
+        rows.extend(self.unsent.iter().map(|(message, _)| Row::Unsent { id: message.id.clone(), standing: message.standing() }));
         std::mem::replace(&mut self.rows, rows)
     }
 
@@ -1263,6 +1331,11 @@ impl ThreadState {
         if let Some(model) = self.model.as_mut() {
             turns::reconcile(model, true, self.absent_turn.as_ref());
         }
+        self.is_current = true;
+        if self.model.as_ref().is_some_and(|model| self.outbox.conversation_came(model)) {
+            self.take_unsent();
+            outbox_changed(cx);
+        }
         let old = self.rebuild_rows();
         self.ensure_ticker(cx);
         self.fetch_turn_diffs(cx);
@@ -1334,8 +1407,14 @@ impl ThreadState {
             Event::ThreadUpdated { .. } => turns::reconcile(model, true, self.absent_turn.as_ref()),
             _ => {}
         }
+        // Shown here until now, it shows as the host has it from now on.
+        let from_here = self.outbox.told(named_by(&env.event));
         // A message joined the queue: bring it into view.
-        let joined = model.queue.len() > queued;
+        let joined = model.queue.len() > queued && !from_here;
+        if from_here {
+            self.take_unsent();
+            outbox_changed(cx);
+        }
         let changed = match &env.event {
             Event::ItemUpserted { item } => {
                 self.last_activity = Some(web_time::Instant::now());
@@ -1929,6 +2008,7 @@ mod steer_tests {
             ItemBody::UserMessage {
                 text: text.into(),
                 attachments: Vec::new(),
+                message_id: None,
             },
         )
     }

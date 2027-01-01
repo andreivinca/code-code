@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use agent_chat_model::active::{ActiveDot, ActiveThreads as _};
 use agent_chat_model::closing::ClosingThreads;
+use agent_chat_model::outbox::Outbox;
 use agent_chat_model::scope::ChatScope;
 use agent_chat_tui::{News, Store, Where};
 use code_code_chat::kept::KeptChat;
@@ -25,10 +26,10 @@ struct Host {
     feed: Feed,
 }
 
-/// A client of the host at `place`, which leaves out the threads `closing`, and what it is
-/// to take.
-pub(super) fn connect(place: Where, closing: ClosingThreads) -> (Store, UnboundedReceiver<News>) {
-    Store::watching(runtime::handle(), place, closing)
+/// A client of the host at `place`, which leaves out the threads `closing` and sends
+/// what of `outbox` waits for it, and what it is to take.
+pub(super) fn connect(place: Where, closing: ClosingThreads, outbox: Outbox) -> (Store, UnboundedReceiver<News>) {
+    Store::watching(runtime::handle(), place, closing, outbox)
 }
 
 impl Watch {
@@ -52,6 +53,13 @@ impl Watch {
 
     pub(super) fn machines(&self) -> impl Iterator<Item = &Option<String>> {
         self.hosts.keys()
+    }
+
+    /// Have the messages that wait for a host watched go to it.
+    pub(super) fn follow_outbox(&mut self) {
+        for host in self.hosts.values_mut() {
+            host.store.follow_outbox();
+        }
     }
 
     pub(super) fn take(&mut self, feed: u64, news: News) {

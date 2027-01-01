@@ -30,6 +30,8 @@ use code_code_remote_client::{Event, Session};
 use code_code_remote_protocol::ServerMessage;
 use serde_json::{Value, json};
 use tokio::io::DuplexStream;
+#[cfg(test)]
+use tokio::sync::watch;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 
@@ -131,6 +133,9 @@ struct State {
     /// Whether it is off: nobody reaches it.
     #[cfg(test)]
     off: bool,
+    /// Whether what its agents' host says stays on its way.
+    #[cfg(test)]
+    holds_chats: watch::Sender<bool>,
     /// Whether `list_files` knows no row by its id, as a code-code from before
     /// it took one.
     #[cfg(test)]
@@ -181,6 +186,8 @@ impl ScriptedMachine {
             omit_versions: false,
             #[cfg(test)]
             off: false,
+            #[cfg(test)]
+            holds_chats: watch::Sender::new(false),
             #[cfg(test)]
             ignore_row_ids: false,
         };
@@ -261,6 +268,12 @@ impl ScriptedMachine {
         if off {
             self.hang_up();
         }
+    }
+
+    /// What its agents' host says stays on its way from now on, or arrives again.
+    #[cfg(test)]
+    pub fn hold_chats(&self, held: bool) {
+        self.inner.lock().holds_chats.send_replace(held);
     }
 
     /// The machine doesn't know the phone's key: it lets the phone in once

@@ -62,6 +62,8 @@ pub struct Palette {
     /// The look of the borderless buttons, which show a fill only while hovered.
     pub ghost: ButtonCustomVariant,
     pub info: Hsla,
+    /// The checks of a message the agent took.
+    pub taken: Hsla,
     pub success: Hsla,
     pub warning: Hsla,
     pub warning_soft: Hsla,
@@ -135,6 +137,7 @@ impl Palette {
             accent_soft: c.primary.opacity(0.14),
             ghost: ghost(cx),
             info: c.info,
+            taken: c.blue,
             success: c.success,
             warning: c.warning,
             warning_soft: c.warning.opacity(0.10),

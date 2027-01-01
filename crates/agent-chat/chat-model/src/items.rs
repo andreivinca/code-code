@@ -2,6 +2,15 @@
 
 use loft_protocol::{Item, ItemBody, ItemStatus, ToolKind};
 
+/// What starts every message an agent gets from code-code itself.
+pub const FROM_CODE_CODE: &str = "[code-code, not the user]";
+
+/// Whether a message an agent got, `text`, is somebody's, whose checks say how far it is,
+/// rather than one code-code wrote by itself.
+pub fn is_written(text: &str) -> bool {
+    !text.starts_with(FROM_CODE_CODE)
+}
+
 /// Whether a subagent was launched in the background: its call returned at
 /// once with a receipt, and it works on by itself.
 pub fn in_background(item: &Item) -> bool {

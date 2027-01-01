@@ -251,7 +251,7 @@ impl UsagePanel {
 
     fn compact(&mut self, cx: &mut Context<Self>) {
         let id = self.thread_id.clone();
-        self.store.update(cx, |store, cx| store.send_message(id, "/compact".into(), Vec::new(), cx));
+        self.store.update(cx, |store, cx| store.send_message(id, "/compact".into(), cx));
         cx.emit(Close);
     }
 

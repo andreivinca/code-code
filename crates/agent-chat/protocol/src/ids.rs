@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/ids.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/ids.rs, and changed: it has `MessageId`.
 //! Strongly typed identifiers. App ids are UUIDv7 (time-ordered); provider
 //! ("native") ids are opaque strings owned by the harness.
 
@@ -50,6 +50,11 @@ ids_uuid!(RequestId);
 ids_uuid!(TerminalId);
 ids_uuid!(PageId);
 ids_uuid!(AutomationId);
+ids_uuid!(
+    /// Which message of the user's this is, as the client that sends it named it: it keeps
+    /// the name when the client, unsure whether it arrived, sends it again.
+    MessageId
+);
 
 /// Which harness drives a thread: `claude`, `codex`, `opencode`, `antigravity`, `kiro`, …
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

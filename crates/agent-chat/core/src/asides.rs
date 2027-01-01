@@ -85,6 +85,7 @@ impl Core {
             suggestion: None,
             handover: None,
             seen_branch: None,
+            dropped_messages: Vec::new(),
             ..about.clone()
         };
         let mut events = vec![Event::ThreadCreated {

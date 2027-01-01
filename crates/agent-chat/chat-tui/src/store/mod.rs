@@ -17,6 +17,7 @@ use agent_chat_connect::Where;
 use agent_chat_model::active::{ActiveThread, ShownBefore, dots_of, history_of};
 use agent_chat_model::closing::{Closed, Closes, ClosingThreads, close_together};
 use agent_chat_model::limits::PlanLimits;
+use agent_chat_model::outbox::{Courier, LOOK_EVERY, Outbox, named_by};
 use agent_chat_model::renaming::Renames;
 use agent_chat_model::scope::{ChatScope, CreationState, NewThreadRequest, PendingCreation};
 use agent_chat_model::threads::started_by;
@@ -53,12 +54,14 @@ pub struct Kept {
     /// The threads closing, which the program's chats and the stores watching their hosts
     /// share.
     pub closing: ClosingThreads,
+    /// What was written and not confirmed, which they share too.
+    pub outbox: Outbox,
 }
 
 impl Default for Kept {
     /// Kept for as long as the chat is open.
     fn default() -> Self {
-        Self { active: Box::new(active::KeptInMemory::default()), choices: Box::new(choice::KeptInMemory::default()), elsewhere: Box::new(Vec::new), closing: ClosingThreads::default() }
+        Self { active: Box::new(active::KeptInMemory::default()), choices: Box::new(choice::KeptInMemory::default()), elsewhere: Box::new(Vec::new), closing: ClosingThreads::default(), outbox: Outbox::default() }
     }
 }
 
@@ -127,6 +130,8 @@ pub struct Conversation {
     steps_asked: HashSet<ItemId>,
     /// The turn the host said does not run although it is recorded as running.
     absent_turn: Option<TurnId>,
+    /// It came on the connection there is: the host tells what changes in it.
+    is_current: bool,
 }
 
 impl Conversation {
@@ -181,6 +186,10 @@ pub struct Store {
     renames: Renames,
     /// The threads shown before the one shown now.
     shown_before: ShownBefore,
+    /// Sends what was written and the host has not confirmed.
+    courier: Courier,
+    /// The change of the outbox followed last.
+    outbox_seen: u64,
     unsent: HashMap<ThreadId, Vec<Outgoing>>,
     models: HashMap<HarnessId, Result<Vec<ModelInfo>, String>>,
     /// The agents whose models were asked for on this connection.
@@ -218,9 +227,21 @@ impl Store {
     }
 
     /// A store that only hears how the threads of the host at `place` stand, those `closing`
-    /// left out.
-    pub fn watching(runtime: Handle, place: Where, closing: ClosingThreads) -> (Self, UnboundedReceiver<News>) {
-        Self::open(runtime, place, None, ChatScope::Standalone, Kept { closing, ..Kept::default() })
+    /// left out, and sends what of `outbox` waits for it, with what other programs leave there
+    /// unsent.
+    pub fn watching(runtime: Handle, place: Where, closing: ClosingThreads, outbox: Outbox) -> (Self, UnboundedReceiver<News>) {
+        let (store, news) = Self::open(runtime, place, None, ChatScope::Standalone, Kept { closing, outbox, ..Kept::default() });
+        store.look_for_left();
+        (store, news)
+    }
+
+    /// Look every now and then for what other programs left unsent.
+    fn look_for_left(&self) {
+        self.run(async { tokio::time::sleep(LOOK_EVERY).await }, |store, ()| {
+            store.courier.outbox().take_left();
+            store.follow_outbox();
+            store.look_for_left();
+        });
     }
 
     fn open(runtime: Handle, place: Where, defaults: Option<ChatDefaults>, scope: ChatScope, kept: Kept) -> (Self, UnboundedReceiver<News>) {
@@ -248,6 +269,8 @@ impl Store {
             closes: Closes::sharing(kept.closing.clone()),
             renames: Renames::default(),
             shown_before: ShownBefore::default(),
+            courier: Courier::sharing(kept.outbox.clone()),
+            outbox_seen: 0,
             unsent: HashMap::new(),
             models: HashMap::new(),
             models_asked: HashSet::new(),
@@ -328,6 +351,7 @@ impl Store {
         self.subs.clear();
         self.models_asked.clear();
         self.commands.clear();
+        self.courier.connected();
         self.workspace_sub = Some(client.subscribe(Topic::Workspace));
         self.client = Some(client);
         if self.defaults.is_some() {
@@ -341,6 +365,9 @@ impl Store {
         self.knows_threads = false;
         self.closes.clear();
         self.moving.clear();
+        for conversation in self.conversations.values_mut() {
+            conversation.is_current = false;
+        }
         self.conn = ConnState::Disconnected(match &self.machine {
             Some(machine) => format!("Lost the connection to {machine}. Reconnecting…"),
             None => "Lost the connection to the chat's host. Reconnecting…".into(),
@@ -410,6 +437,7 @@ impl Store {
             ClientEvent::Snapshot { sub_id, snapshot } => self.take_conversation(sub_id, snapshot),
             ClientEvent::Event { sub_id, event } if Some(sub_id) == self.workspace_sub => self.on_workspace_event(&event),
             ClientEvent::Event { sub_id, event } => {
+                self.outbox().told(named_by(&event.event));
                 let check_idle = matches!(event.event, Event::ThreadUpdated { .. });
                 if let Some(conversation) = self.conversation_of(sub_id) {
                     conversation.change(check_idle, |model| model.apply_event(&event));
@@ -431,12 +459,15 @@ impl Store {
 
     /// The conversation subscribed to came whole; the older turns read before stay.
     fn take_conversation(&mut self, sub: u64, snapshot: Snapshot) {
-        let Some(conversation) = self.conversation_of(sub) else {
-            return;
-        };
         let Some(mut model) = ThreadModel::from_snapshot(snapshot) else {
             return;
         };
+        let outbox = self.outbox().clone();
+        let Some(conversation) = self.conversation_of(sub) else {
+            return;
+        };
+        outbox.conversation_came(&model);
+        conversation.is_current = true;
         turns::reconcile(&mut model, true, conversation.absent_turn.as_ref());
         conversation.model = Some(model);
         conversation.revision += 1;
@@ -469,6 +500,7 @@ impl Store {
             && !self.subs.values().any(|watched| watched == id)
             && let Some(client) = &self.client
         {
+            self.outbox().conversation_asked(id);
             self.subs.insert(client.subscribe(Topic::Thread(id.clone())), id.clone());
         }
     }
@@ -524,6 +556,7 @@ impl Store {
             return;
         }
         self.renames.keep(&mut self.workspace.threads);
+        self.outbox().told(named_by(&event.event));
         match &event.event {
             Event::ThreadUpdated { thread } | Event::ThreadCreated { thread } => {
                 // The conversation of the one that started it shows how it stands.
@@ -538,7 +571,10 @@ impl Store {
                     self.on_thread_updated(thread, before);
                 }
             }
-            Event::ThreadDeleted { thread_id } => self.forget_thread(thread_id),
+            Event::ThreadDeleted { thread_id } => {
+                self.outbox().forget(thread_id);
+                self.forget_thread(thread_id);
+            }
             _ => {}
         }
     }
@@ -595,7 +631,9 @@ impl Store {
         for thread in self.workspace.threads.iter().filter(|thread| thread.active_at_ms != Some(0)) {
             self.closes.told_open(&thread.id);
         }
+        self.outbox().told(self.workspace.threads.iter().flat_map(|thread| &thread.dropped_messages));
         self.knows_threads = true;
+        self.send_waiting();
         self.resume_creation();
         // One closed already when it was shown stays, to be read.
         let was_active = self.selected.as_ref().is_some_and(|id| self.is_active(id));

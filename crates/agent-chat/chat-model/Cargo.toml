@@ -10,11 +10,16 @@ publish.workspace = true
 loft-protocol.workspace = true
 loft-client.workspace = true
 agent-chat-connect.workspace = true
+code-code-storage.workspace = true
 anyhow.workspace = true
 uuid.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 web-time = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 # Unsafe code is denied, as in Agentloft's crates.
 [lints.rust]
