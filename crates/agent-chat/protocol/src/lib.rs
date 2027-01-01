@@ -310,6 +310,13 @@ pub enum Request {
         expected_revision: u64,
         branch: Option<String>,
     },
+    /// Switch the checkout a thread works in to `branch`, for its own agent, whose
+    /// turn holds that checkout: as `git switch` does without forcing anything.
+    /// Refused while another agent works there. Answers `Response::Thread`.
+    SwitchBranchInTurn {
+        thread_id: ThreadId,
+        branch: String,
+    },
     /// Have a thread made with its project's commit pinned work where `work_in`
     /// says, before its first message: a worktree of its own is made at once, or
     /// checked when it was made before. Refused when the thread is no longer at

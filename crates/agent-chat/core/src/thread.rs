@@ -297,6 +297,12 @@ pub(crate) enum ThreadCmd {
         branch: Option<String>,
         reply: Reply,
     },
+    /// Switch the checkout the thread works in to `branch`, for its own agent
+    /// (`Request::SwitchBranchInTurn`).
+    SwitchBranchInTurn {
+        branch: String,
+        reply: Reply,
+    },
     /// Internal: a checkpoint around a turn was captured (ADR-0008).
     Checkpoint {
         turn_id: TurnId,
@@ -529,6 +535,9 @@ impl ThreadActor {
                     }
                     Some(ThreadCmd::SetBranch { branch, expected, reply }) => {
                         let _ = reply.send(self.set_branch(expected, branch).await);
+                    }
+                    Some(ThreadCmd::SwitchBranchInTurn { branch, reply }) => {
+                        let _ = reply.send(self.switch_branch_in_turn(branch).await);
                     }
                     Some(cmd) => {
                         let Some(cmd) = self.as_undelivered(self.as_answer(cmd)) else {
@@ -976,7 +985,8 @@ impl ThreadActor {
             | ThreadCmd::ReconnectAgent { .. }
             | ThreadCmd::PrepareWorkspace { .. }
             | ThreadCmd::ChooseWorkspace { .. }
-            | ThreadCmd::SetBranch { .. } => {
+            | ThreadCmd::SetBranch { .. }
+            | ThreadCmd::SwitchBranchInTurn { .. } => {
                 unreachable!("handled in run loop")
             }
         }
@@ -4090,17 +4100,58 @@ impl ThreadActor {
                 refused(anyhow::anyhow!("{} is in no Git repository", folder.display()))
             })?;
         let switching = crate::checkout_gates::enter_switch(root)?;
-        let before = tokio::task::spawn_blocking(move || worktrees::switch(&folder, &origin, &to))
+        let before = tokio::task::spawn_blocking(move || worktrees::switch(&folder, Some(&origin), &to))
             .await
             .map_err(internal)?
             .map_err(refused)?;
         drop(switching);
+        self.keep_branch(&branch)?;
+        if self.thread.started_at_ms.is_some() && before.as_deref() != Some(branch.as_str()) {
+            self.tell_switched(before, &branch)?;
+        }
+        Ok(Response::Thread {
+            thread: self.thread.without_commands(),
+        })
+    }
+
+    /// Switch the checkout the thread works in to `branch`, as `git switch` does, forcing
+    /// nothing, for its own agent, whose turn holds that checkout: refused while another
+    /// agent works there. The agent asked for it, so it is told nothing.
+    async fn switch_branch_in_turn(&mut self, branch: String) -> CoreResult<Response> {
+        let dir = PathBuf::from(&self.thread.cwd);
+        let (origin, to) = (self.thread.checkout_origin.clone(), branch.clone());
+        let held = self.checkout_pass.take();
+        let (pass, switched) = tokio::task::spawn_blocking(move || {
+            let root = worktrees::checkout_root(&dir).ok_or_else(|| {
+                refused(anyhow::anyhow!("{} is in no Git repository", dir.display()))
+            })?;
+            let pass = match held {
+                Some(pass) => pass,
+                None => crate::checkout_gates::enter_turn(root.clone())?,
+            };
+            let switched = crate::checkout_gates::switch_in_turn(&pass, &root, || {
+                worktrees::switch(&dir, origin.as_ref(), &to)
+            });
+            Ok::<_, ErrorBody>((pass, switched))
+        })
+        .await
+        .map_err(internal)??;
+        self.checkout_pass = Some(pass);
+        switched?.map_err(refused)?;
+        self.keep_branch(&branch)?;
+        Ok(Response::Thread {
+            thread: self.thread.without_commands(),
+        })
+    }
+
+    /// Keep that the thread's folder is on `branch` now, by its own switch.
+    fn keep_branch(&mut self, branch: &str) -> CoreResult<()> {
         let mut candidate = self.thread.clone();
         if let ThreadWorkspace::Worktree { branch: switched, .. } = &mut candidate.workspace {
-            switched.clone_from(&branch);
+            *switched = branch.to_owned();
         }
         if self.thread.seen_branch.is_some() {
-            candidate.seen_branch = Some(branch.clone());
+            candidate.seen_branch = Some(branch.to_owned());
         }
         if candidate.workspace != self.thread.workspace {
             self.commit_thread(candidate)?;
@@ -4108,12 +4159,7 @@ impl ThreadActor {
             self.thread.seen_branch = candidate.seen_branch;
             self.save_thread()?;
         }
-        if self.thread.started_at_ms.is_some() && before.as_deref() != Some(branch.as_str()) {
-            self.tell_switched(before, &branch)?;
-        }
-        Ok(Response::Thread {
-            thread: self.thread.without_commands(),
-        })
+        Ok(())
     }
 
     /// Where the thread's branch is switched, when it can be now: its pinned origin, and

@@ -700,7 +700,8 @@ Short records of choices that are not obvious from the code. Newest last.
   the project's plugin lists and sets up its choices on the project's machine, and a person is
   asked only when there is something to choose. Closing a project reviews what is unsaved in all
   its workspaces, here or on its machine, and discards only what was reviewed. A branch switch of
-  a checkout and an agent's turn there exclude each other, each refused while the other runs.
+  a checkout and an agent's turn there exclude each other, each refused while the other runs; an
+  agent may still switch the checkout it alone works in, in its turn (`SwitchBranchInTurn`).
   Still open: the stricter clean-tree rule for switching, moving a started conversation, linking a
   checkout already listed as a project of its own (refused for now), and what to do with
   finished worktrees.

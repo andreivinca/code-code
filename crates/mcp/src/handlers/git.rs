@@ -4,8 +4,8 @@
 use std::path::{Component, Path};
 
 use anyhow::Context as _;
+use code_code_chat::branches::switch_branch_for;
 use code_code_core::Ide;
-use code_code_core::ide::switch_checkout_branch;
 use code_code_core::paths::same_path;
 use code_code_core::runtime::{self, Model};
 use code_code_core::workspace::{Command, RepoChanges, Reply, Workspace, WorkspaceState as _};
@@ -13,6 +13,7 @@ use code_code_core::git;
 use serde::Deserialize as _;
 use serde_json::{Value, json};
 
+use super::following::STARTED_BY;
 use super::{AGENTS, Target};
 use crate::ToolArgs;
 
@@ -262,10 +263,11 @@ pub(super) async fn list_branches(target: &Target) -> anyhow::Result<Value> {
     }))
 }
 
-/// `git switch` the project's checkout to another branch, as the branch menu does.
+/// `git switch` the project's checkout to another branch, as the branch menu does, also for
+/// the agent at work in it.
 pub(super) async fn switch_branch(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
     let branch = args.required_text("branch")?.to_string();
-    switch_checkout_branch(ide, &workspace, branch).await?;
+    switch_branch_for(ide, &workspace, branch, args.text(STARTED_BY).map(str::to_string)).await?;
     Ok(json!({ "branch": workspace.read().branch() }))
 }

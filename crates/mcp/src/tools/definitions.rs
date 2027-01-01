@@ -780,7 +780,7 @@ impl Tool {
             Tool::SwitchBranch => json!({
                 "name": name,
                 "title": "Switch git branch",
-                "description": "git switch the project's checkout to another branch, as the branch menu does; the files open in every project and thread workspace of that checkout reload. Rejected while any of them has unsaved changes, or with git's message when git refuses. Use switch_worktree for a branch checked out in another worktree.",
+                "description": "git switch the project's checkout to another branch, as the branch menu does; the files open in every project and thread workspace of that checkout reload. You can switch the checkout your own thread works in. Rejected while another agent works in that checkout or any of those files has unsaved changes, or with git's message when git refuses. Use switch_worktree for a branch checked out in another worktree.",
                 "inputSchema": schema(json!({ "branch": { "type": "string", "minLength": 1 }, "project": project() }), &["branch"]),
                 "annotations": { "destructiveHint": true },
             }),
