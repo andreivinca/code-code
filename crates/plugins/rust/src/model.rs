@@ -9,14 +9,14 @@ use code_code_core::explorer::{dir_id, file_id};
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProgramChoice, ProjectFolder, ProjectModel, RowAction, RowCommand,
-    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, TestReader,
+    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, TestName, TestReader,
 };
 use code_code_core::{explorer, paths};
 use serde_json::{Value, json};
 
 use crate::cargo::{Fingerprint, Package, Program, ProgramKind, Workspace};
 use crate::diagnostics::parse_diagnostic;
-use crate::test_output::CargoTestReader;
+use crate::test_output::{self, CargoTestReader};
 use crate::{codelldb, rust_analyzer, toolchain};
 
 /// Cargo's `release` profile (`--release`).
@@ -270,6 +270,10 @@ impl ProjectModel for RustProject {
 
     fn test_reader(&self) -> Option<Box<dyn TestReader>> {
         Some(Box::new(CargoTestReader::default()))
+    }
+
+    fn command_for_tests(&self, command: &str, tests: &[TestName]) -> Option<String> {
+        test_output::command_for(command, tests)
     }
 
     fn tool_dirs(&self) -> Vec<PathBuf> {

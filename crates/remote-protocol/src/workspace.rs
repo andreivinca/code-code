@@ -11,7 +11,7 @@ use code_code_core::explorer::{Node, NodeKind, kind_of};
 use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::view::{PluginTree, TextRunner};
 use code_code_core::terminal::TerminalScreen;
-use code_code_core::workspace::{DebugView, Document, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, Workspace, WorkspaceState as _};
+use code_code_core::workspace::{DebugView, Document, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, TestRunSummary, Workspace, WorkspaceState as _};
 use serde::{Deserialize, Serialize};
 
 use crate::screen::ScreenDelta;
@@ -105,6 +105,8 @@ workspace_data! {
     text_runner: Option<TextRunner>,
     running: Option<Running>,
     plugin_work: PluginWork,
+    test_runs: Vec<TestRunSummary>,
+    test_commands: Vec<String>,
 }
 
 impl WorkspaceUpdate {
@@ -228,6 +230,8 @@ impl WorkspaceData {
             text_runner: workspace.text_runner(),
             running: workspace.running().cloned(),
             plugin_work: workspace.plugin_work().clone(),
+            test_runs: workspace.test_run_summaries(),
+            test_commands: workspace.test_commands(),
         }
     }
 

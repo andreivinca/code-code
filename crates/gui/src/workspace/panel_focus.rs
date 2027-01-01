@@ -220,6 +220,7 @@ impl WorkspaceView {
             RightPanelTab::Explorer => self.explorer.state.update(cx, |tree, cx| tree.focus(window, cx)),
             RightPanelTab::Search => self.search.update(cx, |search, cx| search.focus(None, window, cx)),
             RightPanelTab::Changes => self.changes.update(cx, |changes, cx| changes.focus(window, cx)),
+            RightPanelTab::Tests => self.tests.update(cx, |tests, cx| tests.focus(window, cx)),
         }
     }
 

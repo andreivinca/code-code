@@ -18,9 +18,9 @@
 //! test result: FAILED. 1 passed; 1 failed; 0 ignored; ...
 //! ```
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use code_code_core::plugin::{TestName, TestOutcome, TestReader, TestReading};
+use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader, TestReading};
 
 /// The line between the tests and what the failed ones printed, and again before their names.
 const FAILURES: &str = "failures:";
@@ -69,7 +69,7 @@ impl TestReader for CargoTestReader {
             Part::Failures(failures) if is_result(line) => {
                 let details = std::mem::take(failures).details();
                 self.part = Part::Between;
-                details.into_iter().map(|(name, text)| TestReading::Details { test: self.test(&name), text }).collect()
+                details.into_iter().map(|(name, text)| TestReading::Details { test: self.test(&name), place: place(&text), text }).collect()
             }
             Part::Failures(failures) => {
                 failures.read(line);
@@ -117,6 +117,27 @@ impl Failures {
     }
 }
 
+/// Where the test that printed `text` panicked first.
+fn place(text: &str) -> Option<TestPlace> {
+    let at = text.lines().find_map(|line| line.split_once("panicked at ")?.1.strip_suffix(':'))?;
+    let (at, _column) = at.rsplit_once(':')?;
+    let (path, line) = at.rsplit_once(':')?;
+    Some(TestPlace { path: PathBuf::from(path), line: line.parse().ok()? })
+}
+
+/// The `cargo test` command line that runs only `tests` of those `command` did; `None` when
+/// `command` is not one, or the shell does more with it than start it.
+pub fn command_for(command: &str, tests: &[TestName]) -> Option<String> {
+    let is_plain = command.starts_with("cargo test") && !command.contains(['|', '&', ';', '<', '>', '\n', '`', '$', '#']);
+    let has_plain_names = tests.iter().all(|test| test.name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | ':')));
+    if !is_plain || !has_plain_names {
+        return None;
+    }
+    let names: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
+    let program = if command.contains(" -- ") { command.to_string() } else { format!("{command} --") };
+    Some(format!("{program} --exact {}", names.join(" ")))
+}
+
 /// What Cargo says on `line` that it runs next.
 fn group(line: &str) -> Option<String> {
     let line = line.trim_start();
@@ -153,9 +174,9 @@ fn ended(line: &str) -> Option<(&str, TestOutcome)> {
 
 #[cfg(test)]
 mod tests {
-    use code_code_core::plugin::{TestName, TestOutcome, TestReader as _, TestReading};
+    use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader as _, TestReading};
 
-    use super::CargoTestReader;
+    use super::{CargoTestReader, command_for};
 
     /// What Cargo 1.100 printed, its warnings left out.
     const OUTPUT: &str = r"   Compiling shop v0.1.0 (/w/shop)
@@ -208,7 +229,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         let mut reader = CargoTestReader::default();
         let readings: Vec<TestReading> = OUTPUT.lines().flat_map(|line| reader.read(line)).collect();
         let ended = |group: &str, name: &str, outcome| TestReading::Ended { test: test(group, name), outcome };
-        let details = |name: &str, text: &str| TestReading::Details { test: test("my_shop", name), text: text.into() };
+        let details = |name: &str, text: &str| TestReading::Details { test: test("my_shop", name), text: text.into(), place: None };
         let wanted = [
             TestReading::Expected(4),
             ended("my_shop", "cart::adds", TestOutcome::Passed),
@@ -223,6 +244,24 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             ended("my_shop (documentation)", "src/lib.rs - Cart (line 5)", TestOutcome::Passed),
         ];
         assert_eq!(readings, wanted);
+    }
+
+    #[test]
+    fn a_panic_says_where_the_test_failed() {
+        let text = "\nthread 'tests::adds' (4711) panicked at crates/cart/src/lib.rs:12:9:\nassertion `left == right` failed";
+        assert_eq!(super::place(text), Some(TestPlace { path: "crates/cart/src/lib.rs".into(), line: 12 }));
+        assert_eq!(super::place("Error: nothing there"), None);
+    }
+
+    #[test]
+    fn tests_run_again_by_name_after_what_the_command_said() {
+        let tests = [test("my_shop", "cart::adds"), test("my_shop", "cart::removes")];
+        let again = |command: &str| command_for(command, &tests);
+        assert_eq!(again("cargo test -p my-shop").as_deref(), Some("cargo test -p my-shop -- --exact cart::adds cart::removes"));
+        assert_eq!(again("cargo test -- --test-threads 2").as_deref(), Some("cargo test -- --test-threads 2 --exact cart::adds cart::removes"));
+        assert_eq!(again("cargo test | tail"), None);
+        assert_eq!(again("npm test"), None);
+        assert_eq!(command_for("cargo test", &[test("my_shop (documentation)", "src/lib.rs - Cart (line 5)")]), None);
     }
 
     #[test]

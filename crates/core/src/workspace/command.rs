@@ -10,13 +10,13 @@ use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
 use super::documents::describe_failures;
-use super::{CodePlace, DebugSection, FileView, GridEdit, RepoBranches, RepoChanges, RunState, SaveError, SearchResults, Step, SymbolReferences, TerminalAction, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
+use super::{CodePlace, DebugSection, FileView, GridEdit, RepoBranches, RepoChanges, RunState, SaveError, SearchResults, Step, SymbolReferences, TerminalAction, TestRow, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
 use crate::document;
-use crate::events::{DocumentId, FrontendId, TerminalId};
+use crate::events::{DocumentId, FrontendId, TerminalId, TestRunId};
 use crate::git::{Change, Comparison};
 use crate::plugin::view::Completion;
-use crate::plugin::{BuildScope, RowCommand};
+use crate::plugin::{BuildScope, RowCommand, TestName};
 use crate::runtime;
 use crate::search::SearchOptions;
 
@@ -157,6 +157,11 @@ pub enum Command {
     DescribeChanges { target: ViewTarget },
     ApplyChanges { target: ViewTarget },
     RefreshView { target: ViewTarget },
+    /// Answers [`Reply::Tests`]: the tests of run `id` that ended, from the one numbered `from` on.
+    Tests { id: TestRunId, from: usize },
+    /// Show the details of `test` of run `id` in a tab.
+    OpenTest { id: TestRunId, test: TestName },
+    StopTestRun { id: TestRunId },
 }
 
 impl Command {
@@ -206,6 +211,7 @@ pub enum Reply {
     Document(DocumentId),
     Words(Vec<String>),
     Completions(Vec<Completion>),
+    Tests(Vec<TestRow>),
 }
 
 /// The answer to a command, once there is one.
@@ -354,6 +360,9 @@ impl Workspace {
             Command::DescribeChanges { target } => return done(self.describe_changes(target).map(|text| Reply::Text(Some(text)))),
             Command::ApplyChanges { target } => return unit(self.apply_changes(target)),
             Command::RefreshView { target } => return unit(self.refresh_view(target)),
+            Command::Tests { id, from } => return done(self.tests_since(id, from).map(Reply::Tests)),
+            Command::OpenTest { id, test } => return unit(self.open_test(id, &test)),
+            Command::StopTestRun { id } => return unit(self.stop_test_run(id)),
             Command::ReferenceCounts { path } => {
                 let Some(request) = self.reference_counts_request(&path) else {
                     return done(Ok(Reply::ReferenceCounts(Vec::new())));

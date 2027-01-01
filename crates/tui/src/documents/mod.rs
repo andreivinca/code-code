@@ -11,7 +11,8 @@ use code_code_core::document::{self, PreviewKind};
 use code_code_core::events::DocumentId;
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::language_server::utf16_column;
-use code_code_core::workspace::{Command, Content, Document, FileView, TextSource, WorkspaceState};
+use code_code_core::plugin::TestOutcome;
+use code_code_core::workspace::{Command, Content, Document, FileView, TestReport, TextSource, WorkspaceState};
 use code_code_tui_kit::markdown;
 use code_code_tui_kit::theme;
 use lsp_types::Position as LspPosition;
@@ -34,6 +35,8 @@ enum Shown {
     Diff(Diff, u64),
     View(ViewState),
     Image,
+    /// The details of a test, scrolled as a rendered text is.
+    Test,
 }
 
 struct Tab {
@@ -64,6 +67,7 @@ impl Tab {
             Content::Diff { patch, .. } => Shown::Diff(Diff::parse(patch.as_deref().unwrap_or_default(), &document.path), document.changes().version()),
             Content::View(_) => Shown::View(ViewState::default()),
             Content::Image => Shown::Image,
+            Content::Test(_) => Shown::Test,
         };
         Self { shown, preview: ListState::default(), results: ViewState::default() }
     }
@@ -78,7 +82,7 @@ impl Tab {
                     (diff.list, *version) = (list, document.changes().version());
                 }
             }
-            (Shown::View(_), Content::View(_)) | (Shown::Image, Content::Image) => {}
+            (Shown::View(_), Content::View(_)) | (Shown::Image, Content::Image) | (Shown::Test, Content::Test(_)) => {}
             _ => *self = Self::of(document),
         }
     }
@@ -183,6 +187,7 @@ impl Documents {
             Shown::Editor(editor) => return editor.key(key),
             Shown::Diff(diff, _) => return diff.key(key),
             Shown::View(view) => view.key(key),
+            Shown::Test => return preview_key(&mut tab.preview, key),
             Shown::Image => {}
         }
         None
@@ -225,6 +230,7 @@ impl Documents {
             Shown::Editor(editor) => editor.scroll(rows),
             Shown::Diff(diff, _) => diff.list.scroll(rows),
             Shown::View(view) => view.list.scroll(rows),
+            Shown::Test => tab.preview.scroll(rows),
             Shown::Image => {}
         }
     }
@@ -308,11 +314,31 @@ impl Documents {
                     shown.draw(painter, body, has_keyboard, view);
                 }
             }
+            Shown::Test => {
+                if let Some(test) = document.test() {
+                    draw_preview(painter, body, &test_details(test), &mut tab.preview);
+                }
+            }
             Shown::Image => {
                 painter.text(body.x + 2, body.y + 1, body.width.saturating_sub(4), "An image, which a terminal cannot show.", theme::MUTED);
             }
         }
     }
+}
+
+/// The details of a test as Markdown: how it ended, where it failed and what it printed.
+fn test_details(test: &TestReport) -> String {
+    let outcome = match test.outcome {
+        TestOutcome::Passed => "passed",
+        TestOutcome::Failed => "failed",
+        TestOutcome::Ignored => "ignored",
+    };
+    let place = test.place.as_ref().map(|place| format!(" · {}:{}", place.path.display(), place.line)).unwrap_or_default();
+    let mut text = format!("**{}**\n\n{} · {outcome}{place}\n", test.test.name, test.test.group);
+    if !test.details.is_empty() {
+        text.push_str(&format!("\n```\n{}\n```\n", test.details));
+    }
+    text
 }
 
 /// What runs the text of `document`: what is selected of it, or all.

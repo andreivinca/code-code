@@ -31,7 +31,7 @@ export const tools: Groups = {
     set_run_options:
       "Choose what the run menu offers: a startup project or profile, a script, a binary, Debug or Release.",
     run_tests:
-      "Run the project’s tests, one run at a time on the machine. The agent that asks is woken with the report.",
+      "Run the project’s tests, or again the ones that failed, one run at a time on the machine. The agent that asks is woken with the report.",
     list_test_runs: "List the test runs that wait, run or ended, with how many tests passed and failed.",
     get_test_run: "Read the report of a test run: the tests that failed, with what they printed.",
     stop_test_run: "Stop a test run, or take it out of the queue.",
@@ -197,6 +197,7 @@ export const tools: Groups = {
     navigate_back: "Go back in a project’s editor history.",
     navigate_forward: "Go forward in a project’s editor history.",
     reveal_in_explorer: "Select a file in the explorer.",
+    open_test: "Show a test’s details: where it failed and what it printed.",
     move_file_tab: "Move a file’s tab.",
     set_file_view: "Show a Markdown or SVG file as its source or rendered.",
     select_view: "Show a grid’s tab.",
@@ -210,7 +211,7 @@ export const tools: Groups = {
     set_projects_panel_visibility: "Show or hide the Projects panel.",
     set_right_panel_visibility: "Show or hide the right panel.",
     select_right_panel_tab:
-      "Show Solution Explorer, Search or Changes in the right panel.",
+      "Show Solution Explorer, Search, Changes or Tests in the right panel.",
     set_changes_layout: "Lay out the changed files as a tree or as a list.",
     set_projects_view:
       "Search the Projects panel and expand or collapse its machines.",

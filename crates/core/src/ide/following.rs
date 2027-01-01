@@ -86,8 +86,12 @@ impl Ide {
             let title = self.following.titles.get(&(followed.machine.clone(), followed.thread.clone()));
             waited.entry(followed.by.clone()).or_default().push(title.cloned().unwrap_or_default());
         }
-        for awaited in &self.state.borrow().awaited_tests {
-            waited.entry(awaited.by.clone()).or_default().push(TESTS.to_string());
+        for by in self.state.borrow().awaited_tests.iter().filter_map(|awaited| awaited.by.as_ref()) {
+            let threads = waited.entry(by.clone()).or_default();
+            // They are kept in one thread, however many they are.
+            if !threads.iter().any(|title| title == TESTS) {
+                threads.push(TESTS.to_string());
+            }
         }
         waited
     }
@@ -101,7 +105,9 @@ impl Ide {
     pub fn await_tests(&mut self, awaited: AwaitedTests) {
         let by = awaited.by.clone();
         self.save_chats(|state| state.awaited_tests.push(awaited));
-        self.look_at_thread(None, &by);
+        if let Some(by) = by {
+            self.look_at_thread(None, &by);
+        }
     }
 
     /// The end of `run` was told to the agent that awaited it; saved.
@@ -111,13 +117,15 @@ impl Ide {
         };
         let by = self.state.borrow().awaited_tests[ix].by.clone();
         self.save_chats(|state| drop(state.awaited_tests.remove(ix)));
-        self.look_at_thread(None, &by);
+        if let Some(by) = by {
+            self.look_at_thread(None, &by);
+        }
     }
 
     /// Stop the test runs the agent of `thread` asked for, and those kept in it.
     pub fn stop_tests_of(&mut self, thread: &str) {
         let workspaces = self.loaded_here();
-        for awaited in self.awaited_tests().into_iter().filter(|awaited| awaited.by == thread || awaited.kept_in == thread) {
+        for awaited in self.awaited_tests().into_iter().filter(|awaited| awaited.by.as_deref() == Some(thread) || awaited.kept_in == thread) {
             for workspace in &workspaces {
                 workspace.update(|workspace| workspace.stop_test_run_named(&awaited.run));
             }
@@ -143,7 +151,7 @@ impl Ide {
     /// test runs go on.
     pub fn waits_for_its_threads(&self, thread: &str) -> bool {
         let state = self.state.borrow();
-        let runs_tests = state.awaited_tests.iter().any(|awaited| awaited.by == thread);
+        let runs_tests = state.awaited_tests.iter().any(|awaited| awaited.by.as_deref() == Some(thread));
         runs_tests || state.followed_threads.iter().any(|followed| followed.by == thread && followed.started && followed.told.is_empty())
     }
 

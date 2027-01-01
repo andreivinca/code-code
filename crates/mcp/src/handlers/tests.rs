@@ -483,6 +483,10 @@ fn a_caller_of_no_thread_runs_tests_and_waits_for_their_report() {
     let listed = call(Tool::ListTestRuns, json!({})).unwrap();
     assert_eq!((&listed["runs"][0]["run_id"], &listed["commands"]), (&asked["run_id"], &json!([])));
     assert!(call(Tool::StopTestRun, json!({})).is_err(), "it ended");
+    assert!(call(Tool::OpenTest, json!({ "test": "one" })).is_err(), "no test of that name was read");
+    assert!(call(Tool::RunTests, json!({ "again": asked["run_id"], "failed": true })).is_err(), "no test of it failed");
     let heard = call(Tool::WaitForEvents, json!({ "events": ["test_run_ended"], "since": 0, "timeout_seconds": 10 })).unwrap();
     assert_eq!((&heard["events"][0]["run_id"], &heard["events"][0]["state"]), (&asked["run_id"], &json!("failed")));
+    let again = call(Tool::RunTests, json!({ "again": asked["run_id"] })).unwrap();
+    assert!(again["run_id"] != asked["run_id"] && again["command"] == "echo one; echo two; exit 2", "{again}");
 }

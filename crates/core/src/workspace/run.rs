@@ -218,7 +218,7 @@ impl Workspace {
         self.run.pending = None;
         self.end_debugging();
         for terminal in self.terminals.iter_mut() {
-            if terminal.kind != TerminalKind::Shell {
+            if terminal.kind.is_of_run() {
                 terminal.kill();
             }
         }

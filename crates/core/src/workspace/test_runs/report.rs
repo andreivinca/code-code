@@ -1,17 +1,19 @@
 //! A test run as it stands: what was asked, how far it is, its tests and its output.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
 
 use crate::events::TestRunId;
-use crate::plugin::{TestName, TestOutcome, TestReading};
+use crate::plugin::{TestName, TestOutcome, TestPlace, TestReading};
 use crate::terminal::Exit;
 
 /// How much of a run's output is kept: its end, where tools say what failed.
 const OUTPUT_KEPT: usize = 4 * 1024 * 1024;
 
 /// How a run ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TestRunEnd {
     /// The command said that all is well.
     Passed,
@@ -24,12 +26,18 @@ pub enum TestRunEnd {
 }
 
 /// Where a run is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TestRunState {
     /// It waits for its turn in the machine's queue.
     Queued,
     Running,
     Ended(TestRunEnd),
+}
+
+impl TestRunState {
+    pub fn has_ended(&self) -> bool {
+        matches!(self, TestRunState::Ended(_))
+    }
 }
 
 /// A test of a run that ended.
@@ -39,10 +47,12 @@ pub struct TestCase {
     pub outcome: TestOutcome,
     /// What it printed, when it failed.
     pub details: String,
+    /// Where it failed, when what it printed says.
+    pub place: Option<TestPlace>,
 }
 
 /// How many tests of a run ended, each way.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestCounts {
     pub passed: usize,
     pub failed: usize,
@@ -53,6 +63,46 @@ impl TestCounts {
     pub fn ended(self) -> usize {
         self.passed + self.failed + self.ignored
     }
+}
+
+/// A test run as the lists of a workspace's runs show it, without its tests.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TestRunSummary {
+    pub id: TestRunId,
+    /// The command line it runs.
+    pub command: String,
+    pub state: TestRunState,
+    /// How many runs of the machine go before it, while it waits.
+    pub before: usize,
+    pub counts: TestCounts,
+    /// How many tests it runs, as far as the command said.
+    pub expected: usize,
+    /// When it ended, in milliseconds since the Unix epoch, and how long it ran.
+    pub ended_at_ms: Option<i64>,
+    pub took_ms: Option<u64>,
+    /// Whether some of its tests can be run again without the others.
+    pub runs_single_tests: bool,
+}
+
+/// A test as the list of a run's tests shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestRow {
+    pub test: TestName,
+    pub outcome: TestOutcome,
+}
+
+/// A test that ended, as the tab with its details shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TestReport {
+    pub run: TestRunId,
+    pub test: TestName,
+    pub outcome: TestOutcome,
+    /// What it printed, when it failed.
+    pub details: String,
+    /// Where it failed, when what it printed says; its path is absolute.
+    pub place: Option<TestPlace>,
+    /// Whether it can be run again without the others.
+    pub runs_alone: bool,
 }
 
 /// The tests of a checkout, run once with one command.
@@ -70,6 +120,11 @@ pub struct TestRun {
     output_cut: bool,
     started: Option<Instant>,
     took: Option<Duration>,
+    /// How many runs of the machine go before it.
+    before: usize,
+    ended_at_ms: Option<i64>,
+    /// The chat's thread it is kept in, if any.
+    kept_in: Option<String>,
 }
 
 impl TestRun {
@@ -85,6 +140,9 @@ impl TestRun {
             output_cut: false,
             started: None,
             took: None,
+            before: 0,
+            ended_at_ms: None,
+            kept_in: None,
         }
     }
 
@@ -152,6 +210,47 @@ impl TestRun {
         self.took.or_else(|| self.started.map(|started| started.elapsed()))
     }
 
+    /// The thread of this machine's chats it is kept in; `None` when it is in none.
+    pub fn kept_in(&self) -> Option<&str> {
+        self.kept_in.as_deref()
+    }
+
+    pub(super) fn keep_in(&mut self, thread: String) {
+        self.kept_in = Some(thread);
+    }
+
+    /// It waits for `before` others.
+    pub(super) fn wait_for(&mut self, before: usize) {
+        self.before = before;
+    }
+
+    /// Its failed tests.
+    pub fn failed(&self) -> impl Iterator<Item = &TestCase> {
+        self.cases.iter().filter(|case| case.outcome == TestOutcome::Failed)
+    }
+
+    /// It, without its tests; `runs_single_tests` says whether some of them can be run alone.
+    pub fn summary(&self, runs_single_tests: bool) -> TestRunSummary {
+        TestRunSummary {
+            id: self.id,
+            command: self.command.clone(),
+            state: self.state.clone(),
+            before: self.before,
+            counts: self.counts(),
+            expected: self.expected(),
+            ended_at_ms: self.ended_at_ms,
+            took_ms: self.took.map(|took| took.as_millis() as u64),
+            runs_single_tests,
+        }
+    }
+
+    /// The details of `test`, when it is one of its tests.
+    pub(super) fn report(&self, test: &TestName, runs_alone: bool) -> Option<TestReport> {
+        let case = self.cases.iter().rev().find(|case| case.test == *test)?;
+        let place = case.place.as_ref().map(|place| TestPlace { path: self.dir.join(&place.path), line: place.line });
+        Some(TestReport { run: self.id, test: case.test.clone(), outcome: case.outcome, details: case.details.clone(), place, runs_alone })
+    }
+
     /// Its turn came.
     pub(super) fn start(&mut self) {
         self.state = TestRunState::Running;
@@ -168,10 +267,11 @@ impl TestRun {
         for reading in readings {
             match reading {
                 TestReading::Expected(more) => self.expected += more,
-                TestReading::Ended { test, outcome } => self.cases.push(TestCase { test, outcome, details: String::new() }),
-                TestReading::Details { test, text } => {
+                TestReading::Ended { test, outcome } => self.cases.push(TestCase { test, outcome, details: String::new(), place: None }),
+                TestReading::Details { test, text, place } => {
                     if let Some(case) = self.cases.iter_mut().rev().find(|case| case.test == test) {
                         case.details = text;
+                        case.place = place;
                     }
                 }
             }
@@ -197,6 +297,7 @@ impl TestRun {
 
     pub(super) fn finish(&mut self, end: TestRunEnd) {
         self.took = self.started.map(|started| started.elapsed());
+        self.ended_at_ms = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|now| now.as_millis() as i64);
         self.state = TestRunState::Ended(end);
     }
 }

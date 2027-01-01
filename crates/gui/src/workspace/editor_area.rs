@@ -2,6 +2,7 @@
 //! the document or subagent shown under them, and the start page when none is open. Closing a tab with unsaved
 //! changes asks first.
 
+use agent_chat_ui::theme::Palette;
 use code_code_core::document;
 use code_code_core::events::DocumentId;
 use code_code_core::workspace::{Command, Document, Reply, SaveError, TabList, Unsaved};
@@ -19,6 +20,7 @@ use gpui_kit::*;
 use super::documents::{DocView, Picture};
 use super::{TabKind, TabStrip, WorkspaceView, query_bar};
 use crate::panels::find_bar::FindBar;
+use crate::panels::tests::outcome_icon;
 use crate::theme;
 use crate::ui::prompts::{self, DiskChoice, SaveChoice};
 use crate::ui::tabs::{self, TabColors};
@@ -122,6 +124,10 @@ impl WorkspaceView {
                 }
                 DocView::View(target) => el.children(self.plugin_views.at(*target)),
                 DocView::Image(picture) => el.child(self.render_picture(&path, picture, cx)),
+                DocView::Test => {
+                    let report = self.model.read().document(id).and_then(Document::test).cloned();
+                    el.children(report.map(|report| self.render_test(&report, cx)))
+                }
             })
             .into_any_element();
         match self.render_query_results(id, cx) {
@@ -176,7 +182,10 @@ impl WorkspaceView {
             let tab = tabs::tab(("doc-tab", ix), group, is_active, colors)
                 .occlude()
                 .child({
-                    let (icon, color) = icons::file_icon(&doc.title);
+                    let (icon, color) = match doc.test() {
+                        Some(test) => outcome_icon(test.outcome, &Palette::of(cx)),
+                        None => icons::file_icon(&doc.title),
+                    };
                     Icon::new(icon).xsmall().text_color(color)
                 })
                 .child(div().max_w(px(220.)).truncate().child(doc.title.clone()))

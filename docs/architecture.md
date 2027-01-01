@@ -199,7 +199,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `updates.rs` | Checking for a newer release at startup, every few hours and from ☰ > Check for Updates; what was found, which the status bar shows. Nothing is downloaded until the user asks for the update. |
 | `shell/` | `Shell`, the window's root. See below. |
 | `workspace/` | `WorkspaceView`, one engine workspace. See below. |
-| `panels/` | Self-contained panels: `search.rs` (Find in Files), `changes.rs` (git changes), `debug.rs` (draws the workspace's Debug tab state and passes clicks back), `find_bar.rs` (a document's find and replace bar, above its editor). |
+| `panels/` | Self-contained panels: `search.rs` (Find in Files), `changes.rs` (git changes), `tests.rs` (the project's test runs and their tests), `debug.rs` (draws the workspace's Debug tab state and passes clicks back), `find_bar.rs` (a document's find and replace bar, above its editor). |
 | `palettes/` | What the palettes list, each a `PaletteDelegate`: `quick_open.rs` (Go to File), `commands.rs` (Ctrl+Shift+P), `references.rs`, `implementations.rs`, `flow.rs` (a remote plugin's steps), `question.rs` (a plugin's question, such as ssh's password: the palette without a list, typed hidden for a secret). |
 | `terminal/` | `TerminalView`: draws a terminal's `TerminalScreen` and sends it keys, mouse reports (`mouse.rs`) and its size as `Command`s; `scrollbar.rs` is the scrollbar over output that lives in the engine. |
 | `ui/` | Building blocks that know nothing about projects: `palette.rs` (the Ctrl+P-style popup), `popup.rs` (its frame), `status_bar.rs`, `status_details.rs` (a whole status message, scrollable), `tabs.rs`, `sliding.rs` (lists reordered by dragging an item along them: the tabs, the project rows), `buttons.rs`, `prompts.rs` (the platform's dialogs: questions, picking files and folders), `menus.rs` (context menu entries several menus share), `panel_header.rs` (the row at the top of a panel), `tree_row.rs` (the rows of the trees: height, indent, arrow), `toasts.rs` (errors in the window's corner), `icons.rs`. |
@@ -229,7 +229,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `mod.rs`, `actions.rs`, `overlays.rs` | The view and its reconciliation with the engine; the commands and key bindings; what floats over it. |
 | `layout.rs`, `title_bar.rs`, `main_menu.rs`, `run_toolbar.rs`, `status_bar.rs` | How the window is laid out for the workspace, and the bars around it. |
 | `editor_area.rs`, `agent_tabs.rs`, `thread_notice.rs` | The document tabs and the document shown; the chats' subagents as tabs after them; what shows in their place while a thread has no workspace yet. |
-| `documents/` | What a document's tab shows: its editor, kept in step with the engine (`editors.rs`), the reference counts above its symbols (`code_lens.rs`: spacer rows the editor makes room with, and the counts drawn over them), a picture (`image_tab.rs`), Markdown (`markdown_preview.rs`), a web page (`web_page.rs`). |
+| `documents/` | What a document's tab shows: its editor, kept in step with the engine (`editors.rs`), the reference counts above its symbols (`code_lens.rs`: spacer rows the editor makes room with, and the counts drawn over them), a picture (`image_tab.rs`), the details of a test (`test_tab.rs`), Markdown (`markdown_preview.rs`), a web page (`web_page.rs`). |
 | `side_panel.rs`, `explorer/` | The right panel; the Solution Explorer and editing files in it (`edit.rs`). |
 | `terminal_panel.rs`, `terminal_tabs.rs` | The bottom panel and its tabs. |
 | `plugin_tree.rs`, `plugin_views.rs`, `query_bar.rs`, `query_results.rs` | What a project's plugin shows: its tree in place of the explorer, its views (`crates/view-ui` draws them), and a query's context and results. |
@@ -391,7 +391,7 @@ the click turns into a window move and never reaches the element.
 | `projects_width` | Width of the Projects panel. |
 | `projects_hidden` | Whether the Projects panel is hidden. |
 | `bottom_panel_height` | Height of the bottom panel (a project's terminals). |
-| `right_panel_width`, `right_panel_tab`, `right_panel_hidden` | Width of the right panel (Explorer, Search, Changes), the tab it shows (the Explorer when absent), and whether it is hidden. |
+| `right_panel_width`, `right_panel_tab`, `right_panel_hidden` | Width of the right panel (Explorer, Search, Changes, Tests), the tab it shows (the Explorer when absent), and whether it is hidden. |
 | `changes_layout` | How the Changes panel lays out the changed files: `tree` or `list`. |
 | `machines` | The other machines added, each as its remote plugin saved it (for `code-code`: `host`, and `program` when given). |
 | `lead_width`, `lead_hidden`, `lead_machine` | Width of the Lead panel, whether it is hidden, and the machine added whose Lead it shows (this machine's when absent). |

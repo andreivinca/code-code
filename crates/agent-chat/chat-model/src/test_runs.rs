@@ -1,12 +1,15 @@
 //! What is said of a test run, the same in every interface.
 
-use loft_protocol::{FailedTest, TestProgress, TestRun, TestRunState};
+use loft_protocol::{FailedTest, TestProgress, TestRun, TestRunState, ThreadTests};
 
 use crate::items::human_duration;
 
+/// What the machine a run is on is called when it is the one asked from.
+pub const THIS_MACHINE: &str = "this machine";
+
 /// Where the run goes on, for people.
 pub fn place(run: &TestProgress) -> &str {
-    run.place.as_deref().unwrap_or("this machine")
+    run.place.as_deref().unwrap_or(THIS_MACHINE)
 }
 
 /// How the run stands, in one line: `Running · 212 of 840`, `Failed · 3 of 840 · 1m 20s`.
@@ -23,6 +26,22 @@ pub fn headline(run: &TestRun) -> String {
     let took = run.took_ms.filter(|_| state.has_ended()).map(|ms| human_duration(ms as i64));
     let parts = [Some(said(state).to_string()), count, took];
     parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// The machine the run of `tests` that goes on is on, or the last one was; `None` when it is
+/// the project's own.
+pub fn other_machine(tests: &ThreadTests) -> Option<&str> {
+    tests.under_way.first().or(tests.last.as_ref())?.place.as_deref()
+}
+
+/// How far the run of `tests` that goes on is, for the row of their thread: `212/840`, or
+/// its state while no test is counted; `None` when none goes on.
+pub fn short_progress(tests: &ThreadTests) -> Option<String> {
+    let run = tests.under_way.first()?;
+    Some(match run.state {
+        TestRunState::Running if run.expected > 0 => format!("{}/{}", run.passed + run.failed + run.ignored, run.expected),
+        state => said(state).to_lowercase(),
+    })
 }
 
 fn said(state: TestRunState) -> &'static str {
@@ -49,7 +68,24 @@ pub fn full_name(test: &FailedTest) -> String {
 mod tests {
     use loft_protocol::{TestProgress, TestRun, TestRunState};
 
-    use super::headline;
+    use loft_protocol::ThreadTests;
+
+    use super::{headline, other_machine, short_progress};
+
+    #[test]
+    fn a_threads_row_says_how_far_its_first_run_is() {
+        let run = |id: &str, state, passed| TestProgress { run_id: id.into(), place: None, state, passed, failed: 1, ignored: 1, expected: 40 };
+        let mut tests = ThreadTests::default();
+        assert_eq!(short_progress(&tests), None);
+        tests.note(run("1", TestRunState::Queued, 0));
+        assert_eq!(short_progress(&tests).as_deref(), Some("queued"));
+        tests.note(run("1", TestRunState::Running, 10));
+        tests.note(run("2", TestRunState::Queued, 0));
+        assert_eq!(short_progress(&tests).as_deref(), Some("12/40"));
+        assert_eq!(other_machine(&tests), None);
+        tests.note(TestProgress { place: Some("testbox".into()), ..run("1", TestRunState::Running, 11) });
+        assert_eq!(other_machine(&tests), Some("testbox"));
+    }
 
     #[test]
     fn a_headline_says_how_the_run_stands() {

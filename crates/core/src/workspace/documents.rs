@@ -326,7 +326,7 @@ impl Workspace {
             match doc.content {
                 Content::Diff { .. } => self.reload_diff(ix),
                 Content::Image => self.image_changed(ix),
-                Content::Text { .. } | Content::View(_) => {}
+                Content::Text { .. } | Content::View(_) | Content::Test(_) => {}
             }
         }
         for ix in 0..self.docs.len() {

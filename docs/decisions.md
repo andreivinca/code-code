@@ -1006,7 +1006,9 @@ Short records of choices that are not obvious from the code. Newest last.
   project's plugin reads the tests from what the command prints. The runs an agent asks for go to one thread under its
   own (`Request::OpenTests`), each as an item that follows it to its report, with no agent
   working there. The agent ends its turn and is woken once, with the report. The engine saves who waits for
-  which run, so after a restart it can tell them that it was interrupted.
+  which run, so after a restart it can tell them that it was interrupted. Windows get a run's
+  state and counts with the workspace, and ask for its tests from where they left off, and for the details of one
+  when it opens, so a run of thousands of tests stays light to follow.
 - **Alternatives:** a thread whose agent runs the tests spends tokens on watching, and its words in
   place of the result. A terminal tab shows the output but not the tests, and is gone with the
   workspace. Keeping the reports in the asking thread would fill its conversation.

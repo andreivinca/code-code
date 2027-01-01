@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use agent_chat_ui::active::{ActiveDot, DOT_SIZE, dot as thread_dot};
+use agent_chat_ui::active::{ActiveDot, DOT_SIZE, mark as thread_mark, tests_progress};
 use agent_chat_ui::chat::{Family, families};
 use agent_chat_ui::renaming::ThreadMenu as _;
 use agent_chat_ui::store::request_in;
@@ -213,6 +213,7 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, room: DotRoom, s
     let (threads, close_owner) = (tree.threads.clone(), owner.clone());
     let (renamer, renamed_owner, renamed_id) = (tree.threads.clone(), ThreadOwner::Project(owner.clone()), thread.id.clone());
     let menu_title = thread.title.clone();
+    let (mark, tests) = (thread_mark(&thread, &palette), tests_progress(&thread, &palette));
     let close_id = thread.id;
     let id = close_id.0.clone();
     let chosen = tree.is_chosen(&Choice::Thread(ix, close_id.clone()));
@@ -240,8 +241,9 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, room: DotRoom, s
             (false, true) => el.bg(hover),
             (false, false) => el.hover(|s| s.bg(hover)),
         })
-        .child(h_flex().w(room.width).mr(room.after).flex_none().justify_center().child(thread_dot(thread.state, &palette)))
+        .child(h_flex().w(room.width).mr(room.after).flex_none().justify_center().child(mark))
         .child(div().flex_1().min_w_0().mr_1().truncate().child(thread.title))
+        .children(tests)
         .child(div().flex_none().invisible().group_hover(THREAD_GROUP, |s| s.visible()).child(close))
         .on_click(move |_, _, cx| {
             let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&owner, id.clone(), cx));

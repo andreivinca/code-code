@@ -138,7 +138,7 @@ impl WorkspaceView {
             return self.plugin_tree.key(key);
         }
         match tab {
-            RightPanelTab::Explorer => self.explorer.key(key),
+            RightPanelTab::Explorer | RightPanelTab::Tests => self.explorer.key(key),
             RightPanelTab::Search => self.search.key(key),
             RightPanelTab::Changes => self.changes.key(key),
         }
@@ -213,7 +213,7 @@ impl WorkspaceView {
             return self.plugin_tree.list.scroll(rows);
         }
         match tab {
-            RightPanelTab::Explorer => self.explorer.list.scroll(rows),
+            RightPanelTab::Explorer | RightPanelTab::Tests => self.explorer.list.scroll(rows),
             RightPanelTab::Search => self.search.list.scroll(rows),
             RightPanelTab::Changes => self.changes.list.scroll(rows),
         }
@@ -255,7 +255,11 @@ impl WorkspaceView {
                 return self.plugin_tree.draw(painter, area, has_keyboard, tree, state.text_runner().is_some());
             }
         }
-        let shown = window.right_panel_tab();
+        // The terminal has no Tests tab: the explorer shows in its place.
+        let shown = match window.right_panel_tab() {
+            RightPanelTab::Tests => RightPanelTab::Explorer,
+            tab => tab,
+        };
         let changes = match self.changes.count() {
             0 => " Changes ".to_string(),
             count => format!(" Changes {count} "),
@@ -271,7 +275,7 @@ impl WorkspaceView {
         }
         let body = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
         match shown {
-            RightPanelTab::Explorer => self.explorer.draw(painter, body, has_keyboard, &*self.handle.read()),
+            RightPanelTab::Explorer | RightPanelTab::Tests => self.explorer.draw(painter, body, has_keyboard, &*self.handle.read()),
             RightPanelTab::Search => self.search.draw(painter, body, has_keyboard),
             RightPanelTab::Changes => self.changes.draw(painter, body, has_keyboard, window.changes_layout),
         }

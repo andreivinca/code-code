@@ -27,6 +27,15 @@ pub(super) enum Heard {
     Ended(Exit),
 }
 
+impl Heard {
+    pub(super) fn line(&self) -> Option<&str> {
+        match self {
+            Heard::Line(line) => Some(line),
+            Heard::Ended(_) => None,
+        }
+    }
+}
+
 /// The process while it runs. Dropping it ends it, with all it started.
 pub(super) struct TestProcess {
     pid: u32,

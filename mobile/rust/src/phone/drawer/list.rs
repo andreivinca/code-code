@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use agent_chat_ui::active::{DOT_SIZE, dot};
+use agent_chat_ui::active::{DOT_SIZE, mark};
 use agent_chat_ui::brand::agent_logo;
 use agent_chat_ui::chat::{Family, ThreadSearch, families};
 use agent_chat_ui::renaming::ThreadMenu as _;
@@ -128,7 +128,7 @@ impl ThreadList {
             .py_0().pl(ROW_INSET).pr(px(4.)).gap(px(12.))
             .rounded_full()
             .bg(gpui_kit::transparent_black())
-            .child(dot(state, p))
+            .child(mark(&row.thread, p))
             .children(agent_logo(&row.thread.harness, LOGO_SIZE, p))
             .child(v_flex().min_w_0().flex_1().gap(px(2.))
                 .child(div().id(part(row, "drawer-title")).test_support().truncate().text_size(px(14.)).when(row.thread.state.lead, |title| title.text_color(p.lead)).child(title.clone()))

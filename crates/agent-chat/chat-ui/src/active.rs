@@ -8,13 +8,14 @@ use std::rc::Rc;
 
 pub use agent_chat_model::active::{ActiveDot, ActiveThread, ActiveThreads, DotState, KeptInMemory, ThreadSet, is_working, shown_dots};
 use agent_chat_model::active::{dots_of, history_of, is_closed, is_worked_in, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
+use agent_chat_model::test_runs::{other_machine, short_progress};
 use agent_chat_model::threads::{closing_as_idle, started_by};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _};
-use gpui_kit::{AnyElement, Context, Hsla, IntoElement as _, ParentElement as _, Pixels, Styled as _, div, px};
-use loft_protocol::{Project, Thread, ThreadActivity, ThreadId, ThreadStatus};
+use gpui_kit::{AnyElement, Context, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, px};
+use loft_protocol::{Project, TestRunState, Thread, ThreadActivity, ThreadId, ThreadStatus};
 
-use crate::assets::CROWN_FILLING;
+use crate::assets::{CROWN_FILLING, FLASK_BESIDE_COMPUTER};
 use crate::project_threads::ChatScope;
 use crate::spinner::WaitingRing;
 use crate::store::AppStore;
@@ -22,6 +23,10 @@ use crate::theme::Palette;
 
 /// The width of a dot, and of the border of one that has it, in pixels.
 pub const DOT_SIZE: f32 = 8.;
+/// The size of the flask of a thread of test runs.
+const FLASK_SIZE: f32 = 14.;
+/// The size of the computer at the flask's corner.
+const COMPUTER_SIZE: f32 = 8.;
 const DOT_BORDER: f32 = 1.;
 
 impl AppStore {
@@ -76,6 +81,37 @@ pub fn dot(state: DotState, p: &Palette) -> AnyElement {
         return bordered(p.lead).children(filled_dot(state, DOT_SIZE - 2. * DOT_BORDER, p)).into_any_element();
     }
     filled_dot(state, DOT_SIZE, p).unwrap_or_else(|| bordered(p.muted_foreground).into_any_element())
+}
+
+/// What a thread's row starts with: its dot, or, for a thread of test runs, a flask in the
+/// color of the run that goes on, or of how the last one ended, with a small computer at its
+/// corner when that run is on another machine than the project.
+pub fn mark(thread: &ActiveDot, p: &Palette) -> AnyElement {
+    let Some(tests) = &thread.tests else {
+        return dot(thread.state, p);
+    };
+    let color = match &tests.last {
+        _ if !tests.under_way.is_empty() => p.accent,
+        Some(last) if matches!(last.state, TestRunState::Failed | TestRunState::NotStarted) => p.danger,
+        _ => p.muted_foreground,
+    };
+    let computer = other_machine(tests).map(|_| Icon::new(IconName::Monitor).absolute().bottom(px(-2.)).right(px(-4.)).with_size(px(COMPUTER_SIZE)).text_color(p.foreground));
+    let flask = match computer {
+        Some(_) => Icon::empty().path(FLASK_BESIDE_COMPUTER),
+        None => Icon::new(IconName::FlaskConical),
+    };
+    let flask = flask.with_size(px(FLASK_SIZE)).text_color(color);
+    // Wider than the room of a dot, which the rows of other threads keep.
+    div().flex_none().size(px(DOT_SIZE)).flex().items_center().justify_center()
+        .child(div().relative().flex_none().size(px(FLASK_SIZE)).child(flask).children(computer))
+        .into_any_element()
+}
+
+/// How far the test run of `thread` that goes on is; `None` when it has none.
+pub fn tests_progress(thread: &ActiveDot, p: &Palette) -> Option<AnyElement> {
+    let progress = short_progress(thread.tests.as_ref()?)?;
+    let row = div().id(SharedString::from(format!("tests-progress-{}", thread.id.0))).aria_label(progress.clone()).test_support();
+    Some(row.flex_none().text_xs().text_color(p.accent).child(progress).into_any_element())
 }
 
 /// The status of `state` as a filled dot of `size`; `None` when there is none to tell.

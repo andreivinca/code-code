@@ -16,7 +16,7 @@ use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::view::{PluginTree, TextRunner};
 use code_code_core::plugin::remote::{Connection, ThreadTarget};
 use code_code_core::terminal::TerminalScreen;
-use code_code_core::workspace::{Command, Content, DebugView, Document, FileView, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, TextSource, WorkspaceState};
+use code_code_core::workspace::{Command, Content, DebugView, Document, FileView, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, TestRunSummary, TextSource, WorkspaceState};
 use code_code_remote_protocol::text::TextDelta;
 use code_code_remote_protocol::{WorkspaceData, WorkspaceUpdate};
 use smol::channel::{Receiver, Sender, bounded};
@@ -269,7 +269,7 @@ impl Replica {
             Content::Text { text, .. } if doc.is_scratch() => {
                 Some(Command::NewText { text: text.clone(), context: doc.context().map(str::to_string), run: false })
             }
-            Content::Text { .. } | Content::View(_) | Content::Image => None,
+            Content::Text { .. } | Content::View(_) | Content::Image | Content::Test(_) => None,
         });
         files.into_iter().chain(tabs).collect()
     }
@@ -661,6 +661,14 @@ impl WorkspaceState for Replica {
 
     fn plugin_work(&self) -> &PluginWork {
         &self.data.plugin_work
+    }
+
+    fn test_runs_shown(&self) -> Vec<TestRunSummary> {
+        self.data.test_runs.clone()
+    }
+
+    fn test_commands_shown(&self) -> Vec<String> {
+        self.data.test_commands.clone()
     }
 }
 

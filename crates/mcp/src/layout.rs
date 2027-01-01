@@ -74,7 +74,7 @@ async fn run(ide: &Model<Ide>, name: &str, args: &ToolArgs) -> anyhow::Result<Va
         }
         SELECT_RIGHT_PANEL_TAB => {
             let name = args.required_text("tab")?.trim();
-            let tab: RightPanelTab = serde_json::from_value(Value::from(name)).map_err(|_| anyhow::anyhow!("Unknown tab {name}; use explorer, search or changes"))?;
+            let tab: RightPanelTab = serde_json::from_value(Value::from(name)).map_err(|_| anyhow::anyhow!("Unknown tab {name}; use explorer, search, changes or tests"))?;
             ide.update(|ide| ide.change_window(|window| window.show_right_panel_tab(tab)));
             Ok(json!({ "tab": ide.read().window().right_panel_tab() }))
         }
@@ -170,10 +170,10 @@ pub(crate) fn definitions() -> Vec<Value> {
         json!({
             "name": SELECT_RIGHT_PANEL_TAB,
             "title": "Select the right panel's tab",
-            "description": "Show the Solution Explorer, Search or Changes (in a git repository) in the window's right panel, showing the panel too, as clicking the tab does. Remembered. Returns the tab.",
+            "description": "Show the Solution Explorer, Search, Changes (in a git repository) or Tests (the project's test runs) in the window's right panel, showing the panel too, as clicking the tab does. Remembered. Returns the tab.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "tab": { "type": "string", "enum": ["explorer", "search", "changes"] } },
+                "properties": { "tab": { "type": "string", "enum": ["explorer", "search", "changes", "tests"] } },
                 "required": ["tab"],
             },
             "annotations": annotations,

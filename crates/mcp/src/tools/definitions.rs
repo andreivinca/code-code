@@ -50,6 +50,9 @@ impl Tool {
                 "inputSchema": schema(json!({
                     "project": project(),
                     "command": { "type": "string", "description": "The command line, run in the system's shell, e.g. to run only some tests. Default: the usual one of the project's kind (cargo test --workspace --no-fail-fast); a kind without one needs it." },
+                    "again": { "type": "string", "description": "A run (run_id) to run again with its own command, in place of command." },
+                    "failed": { "type": "boolean", "description": "With again: only its tests that failed (default false).", "default": false },
+                    "test": { "type": "string", "description": "With again: only its test of this name, as failures names it." },
                 }), &[]),
             }),
             Tool::ListTestRuns => json!({
@@ -80,6 +83,16 @@ impl Tool {
                     "project": project(),
                     "run_id": { "type": "string", "description": "The run, as run_tests or list_test_runs names it. Default: the last one asked for." },
                 }), &[]),
+            }),
+            Tool::OpenTest => json!({
+                "name": name,
+                "title": "Open test",
+                "description": "UI tool: show the details of a test of a run in an editor tab: how it ended, where it failed and what it printed. To read them yourself, use get_test_run.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "test": { "type": "string", "description": "The test's name, as get_test_run's failures name it." },
+                    "run_id": { "type": "string", "description": "The run, as run_tests or list_test_runs names it. Default: the last one asked for." },
+                }), &["test"]),
             }),
             Tool::GetBuildErrors => json!({
                 "name": name,

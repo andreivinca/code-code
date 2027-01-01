@@ -1,7 +1,9 @@
 //! The card of a test run in the thread that is for them: how it stands, what it runs, and
 //! its report once it ended.
 
-use agent_chat_model::test_runs::{full_name, headline, place};
+pub use agent_chat_model::reports::local_time_ms;
+pub use agent_chat_model::test_runs::{THIS_MACHINE, headline};
+use agent_chat_model::test_runs::{full_name, place};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -35,7 +37,7 @@ pub(crate) fn render(run: &TestRun, p: &Palette) -> AnyElement {
 }
 
 /// What says at a glance how the run stands.
-fn mark(state: TestRunState, p: &Palette) -> AnyElement {
+pub fn mark(state: TestRunState, p: &Palette) -> AnyElement {
     let (icon, color) = match state {
         TestRunState::Running => return Spinner::new().into_any_element(),
         TestRunState::Queued => (IconName::Clock, p.muted_foreground),

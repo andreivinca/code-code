@@ -48,6 +48,7 @@ impl Shell {
     /// Show the project `project` with its chat in the Chat panel, open at `thread`;
     /// remembered.
     pub fn show_chat_thread(&mut self, project: &ProjectRef, thread: String, cx: &mut Context<Self>) {
+        self.threads.read(cx).show_tests_of(project, &ThreadId(thread.clone()), cx);
         if let Err(error) = self.ide.update(|ide| ide.index_of(project).and_then(|ix| ide.show_chat(Some(ix), Some(thread)))) {
             self.show_error("Could not show the thread", &format!("{error:#}"), cx);
         }

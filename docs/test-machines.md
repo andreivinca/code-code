@@ -114,14 +114,14 @@ threads that test at the same moment wait for each other, in place of loading th
 │R │ 0.0.41
 └──┘
  ● Fix the login form
- └ ⚗ Tests · testbox           ◐ 212/840
+ └ ⚗ Tests                       212/840
 ```
 
 - **One for each thread that starts runs, under it**, as the side questions of a thread have one
   (D-45). Every later run of that thread goes there, on any machine. Runs started with no thread shown
   go to one right under the project.
-- **Marked:** the test flask in place of a thread's dot, where it runs (`testbox`, `this machine`, or
-  `2 machines`), and how far it is.
+- **Marked:** the test flask in place of a thread's dot, with a small computer at its corner when the
+  run is on another machine (its tooltip names it), and how far it is.
 - **Its conversation is the runs:** for each, a card with where, the command, the version and the
   state, which becomes the **report** when it ends: passed or failed, how many of each, how long it
   took, and each failed test with its message. Reports are kept with the thread, so older runs stay
