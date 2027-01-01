@@ -876,8 +876,8 @@ fn render_item_spaced(
                     .gap_1()
                     .items_center()
                     .child(div().text_xs().text_color(p.faint_foreground).child(time))
-                    .when(is_written(sent), |d| {
-                        d.children(render_checks(Checks::Blue, item.id.as_str(), p))
+                    .when_some(Checks::of(item, sent), |d, checks| {
+                        d.children(render_checks(checks, item.id.as_str(), p))
                     })
             });
             let (under_text, under_attachments) = if text.is_empty() {

@@ -276,7 +276,7 @@ mod tests {
         assert_eq!(prompt, format!("{}\n\nWhy a mutex?", opening_note(&aside).unwrap()));
         assert_eq!(host.kept(&about).status, ThreadStatus::Running);
 
-        let interrupted = Request::Interrupt { thread_id: about.id.clone() };
+        let interrupted = Request::Interrupt { thread_id: about.id.clone(), send_held: false };
         host.ask(interrupted).await.unwrap();
         assert!(matches!(working.commands.recv().await, Some(SessionCommand::Interrupt | SessionCommand::Query { .. })));
         assert_eq!(host.kept(&aside).status, ThreadStatus::Running);

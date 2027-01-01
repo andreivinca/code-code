@@ -1126,6 +1126,7 @@ pub enum ItemBody {
         delivery: Option<HandoffDelivery>,
         text: String,
     },
+    /// Its item is in progress until the agent has it, and failed when its turn ended before.
     UserMessage {
         text: String,
         /// Images sent with the message.

@@ -421,6 +421,11 @@ pub enum Request {
     /// started (and theirs).
     Interrupt {
         thread_id: ThreadId,
+        /// Stop only the compaction the running turn began with, when its message still waits
+        /// for that: the message goes to the agent as it is. Asked again before the compaction
+        /// ended, it stops the turn.
+        #[serde(default)]
+        send_held: bool,
     },
     /// Close an idle agent session. The next message resumes the conversation
     /// in a new process with fresh MCP connections.

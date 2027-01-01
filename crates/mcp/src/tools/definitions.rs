@@ -915,7 +915,7 @@ impl Tool {
             Tool::StopChat => json!({
                 "name": name,
                 "title": "Stop a chat's agent",
-                "description": "Stop what the agent of a thread of the project's chat is doing, as the Chat panel's stop button does: the thread `thread` names, else the thread that changed last, which may be another task's. The thread and its workspace stay.",
+                "description": "Stop what the agent of a thread of the project's chat is doing, as the Chat panel's stop button does: the thread `thread` names, else the thread that changed last, which may be another task's. A message that waits for the conversation to be compacted first doesn't go to the agent. The thread and its workspace stay.",
                 "inputSchema": schema(json!({ "thread": chat_thread(), "project": project() }), &[]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),

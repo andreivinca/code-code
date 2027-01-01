@@ -157,9 +157,9 @@ impl Look<'_> {
         match &item.body {
             ItemBody::UserMessage { text, attachments, .. } => {
                 let time = Row::of(theme::MUTED, time_written(item).unwrap_or_default());
-                let end = match is_written(text) {
-                    true => time.checks(Checks::Blue),
-                    false => time,
+                let end = match Checks::of(item, text) {
+                    Some(checks) => time.checks(checks),
+                    None => time,
                 };
                 self.said(&item.id.0, text, attachments.iter().map(|file| file.name.as_str()), end)
             }

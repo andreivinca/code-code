@@ -22,7 +22,7 @@ impl Harness for Agent {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { steer: self.steer, ..Capabilities::default() }
+        Capabilities { steer: self.steer, compact: true, ..Capabilities::default() }
     }
 
     fn open_session(&self, _: SessionConfig) -> anyhow::Result<SessionHandle> {
@@ -44,6 +44,8 @@ struct Kept {
 fn host(dir: &Path, steer: bool) -> (Arc<Core>, mpsc::UnboundedReceiver<SessionEnds>) {
     let mut opts = crate::CoreOptions { chats_dir: PathBuf::from(dir), attachments_dir: dir.join("attachments"), ..Default::default() };
     opts.config.titles.generate = false;
+    opts.config.threads.compact_when_idle = true;
+    opts.config.threads.compact_idle_minutes = 0;
     let (tx, opened) = mpsc::unbounded_channel();
     let store = Store::open(&dir.join("host.db")).unwrap();
     (Core::new(store, vec![Arc::new(Agent { steer, opened: tx })], opts), opened)
@@ -93,6 +95,37 @@ impl Kept {
         session
     }
 
+    /// The agent at rest after a first turn that left enough in its context for the next
+    /// message to compact it.
+    async fn worth_compacting(&mut self) -> SessionEnds {
+        self.deliver("first", Delivery::NextTurn).await;
+        let agent = self.agent().await;
+        agent.emit(HarnessEvent::SessionReady { native_session_id: "session".into(), model: None, slash_commands: Vec::new(), models: Vec::new() });
+        agent.emit(HarnessEvent::ContextUsed(loft_protocol::ContextUse { tokens: 1_000_000, window: None }));
+        agent.emit(completed());
+        self.until_stands("first", ThreadStatus::Idle, ItemStatus::Completed).await;
+        agent
+    }
+
+    async fn stop(&self, send_held: bool) {
+        self.core.handle(Request::Interrupt { thread_id: self.id.clone(), send_held }).await.unwrap();
+    }
+
+    /// Wait until the thread is `thread` and its message `name` is `message`.
+    async fn until_stands(&self, name: &str, thread: ThreadStatus, message: ItemStatus) {
+        let mut stands = None;
+        for _ in 0..500 {
+            let (now, items) = self.core.with_store(|store| Ok((store.thread(&self.id)?.unwrap().status, store.items(&self.id)?))).unwrap();
+            let item = items.into_iter().find(|item| message_id(item.clone()) == Some(MessageId(name.into())));
+            stands = Some((now, item.map(|item| item.status)));
+            if stands == Some((thread, Some(message))) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{name} stands {stands:?}, not {thread:?} and {message:?}");
+    }
+
     /// The names of the messages in the conversation, then of those in the queue.
     fn holds(&self) -> (Vec<String>, Vec<String>) {
         let (items, queue) = self.core.with_store(|store| Ok((store.items(&self.id)?, store.queue(&self.id)?))).unwrap();
@@ -117,6 +150,14 @@ async fn turn_starts(session: &mut SessionEnds) -> String {
 
 fn completed() -> HarnessEvent {
     HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None }
+}
+
+fn stopped() -> HarnessEvent {
+    HarnessEvent::TurnCompleted { status: TurnStatus::Interrupted, usage: None, error: None }
+}
+
+async fn is_stopped(session: &mut SessionEnds) {
+    while !matches!(next(&mut session.commands).await, SessionCommand::Interrupt) {}
 }
 
 #[tokio::test]
@@ -233,4 +274,71 @@ async fn a_message_leaves_no_draft_of_it_in_the_thread() {
         assert_eq!(thread.draft.as_deref(), left, "{name}");
     }
     drop(agent);
+}
+
+#[tokio::test]
+async fn stopping_the_compaction_sends_the_message_it_held() {
+    let mut kept = Kept::new(true).await;
+    let mut agent = kept.worth_compacting().await;
+    kept.deliver("held", Delivery::NextTurn).await;
+    assert_eq!(turn_starts(&mut agent).await, "/compact");
+    kept.deliver("joined", Delivery::Steer).await;
+    for name in ["held", "joined"] {
+        kept.until_stands(name, ThreadStatus::Running, ItemStatus::InProgress).await;
+    }
+
+    kept.stop(true).await;
+    is_stopped(&mut agent).await;
+    agent.emit(stopped());
+    assert_eq!(turn_starts(&mut agent).await, "held\n\njoined");
+    for name in ["held", "joined"] {
+        kept.until_stands(name, ThreadStatus::Running, ItemStatus::Completed).await;
+    }
+
+    kept.stop(true).await;
+    is_stopped(&mut agent).await;
+    agent.emit(stopped());
+    kept.until_stands("held", ThreadStatus::Idle, ItemStatus::Completed).await;
+}
+
+#[tokio::test]
+async fn a_stop_before_the_agent_compacts_sends_the_message() {
+    let mut kept = Kept::new(true).await;
+    let mut agent = kept.worth_compacting().await;
+    kept.deliver("held", Delivery::NextTurn).await;
+    kept.stop(true).await;
+    if turn_starts(&mut agent).await == "/compact" {
+        is_stopped(&mut agent).await;
+        agent.emit(stopped());
+        assert_eq!(turn_starts(&mut agent).await, "held");
+    }
+    kept.until_stands("held", ThreadStatus::Running, ItemStatus::Completed).await;
+}
+
+#[tokio::test]
+async fn stopping_the_turn_while_it_compacts_keeps_the_message_from_the_agent() {
+    for stops in [&[false][..], &[true, true]] {
+        let mut kept = Kept::new(true).await;
+        let mut agent = kept.worth_compacting().await;
+        kept.deliver("held", Delivery::NextTurn).await;
+        assert_eq!(turn_starts(&mut agent).await, "/compact");
+        for send_held in stops {
+            kept.stop(*send_held).await;
+            is_stopped(&mut agent).await;
+        }
+        agent.emit(completed());
+        kept.until_stands("held", ThreadStatus::Idle, ItemStatus::Failed).await;
+    }
+}
+
+#[tokio::test]
+async fn a_message_held_when_the_host_ends_never_reached_the_agent() {
+    let mut kept = Kept::new(true).await;
+    let mut agent = kept.worth_compacting().await;
+    kept.deliver("held", Delivery::NextTurn).await;
+    assert_eq!(turn_starts(&mut agent).await, "/compact");
+    drop(agent);
+    let kept = kept.restarted().await;
+    kept.core.recover().unwrap();
+    kept.until_stands("held", ThreadStatus::Idle, ItemStatus::Failed).await;
 }

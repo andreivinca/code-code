@@ -1,4 +1,4 @@
-use loft_protocol::{Item, ItemId, ItemStatus, QueuedMessage};
+use loft_protocol::{ItemId, QueuedMessage};
 use serde_json::json;
 
 use super::*;
@@ -466,21 +466,35 @@ fn no_order_of_events_loses_or_doubles_a_message() {
     }
 }
 
-#[test]
-fn what_an_item_says_names_its_message() {
-    let id = MessageId::new();
-    let item = Item {
+/// The message `id` in the conversation.
+fn said(id: &MessageId, status: ItemStatus) -> Item {
+    Item {
         id: ItemId::new(),
         thread_id: ThreadId("t".into()),
         turn_id: None,
         parent_id: None,
         ordinal: 1,
         body: ItemBody::UserMessage { text: "one".into(), attachments: Vec::new(), message_id: Some(id.clone()) },
-        status: ItemStatus::Completed,
+        status,
         started_at_ms: None,
         updated_at_ms: 0,
-    };
-    assert_eq!(named_by(&Event::ItemUpserted { item }), [&id]);
+    }
+}
+
+#[test]
+fn what_an_item_says_names_its_message() {
+    let id = MessageId::new();
+    assert_eq!(named_by(&Event::ItemUpserted { item: said(&id, ItemStatus::Completed) }), [&id]);
+}
+
+#[test]
+fn only_a_message_the_agent_has_shows_blue_checks() {
+    let id = MessageId::new();
+    for (status, checks) in [(ItemStatus::InProgress, Checks::Two), (ItemStatus::Failed, Checks::Two), (ItemStatus::Completed, Checks::Blue)] {
+        assert_eq!(Checks::of(&said(&id, status), "one"), Some(checks));
+    }
+    let own = format!("{} A thread finished.", crate::items::FROM_CODE_CODE);
+    assert_eq!(Checks::of(&said(&id, ItemStatus::Completed), &own), None);
 }
 
 #[test]

@@ -905,7 +905,10 @@ impl Core {
         let now = now_ms();
         let mut events = Vec::new();
         for mut item in items {
-            item.status = ItemStatus::Completed;
+            item.status = match item.body {
+                loft_protocol::ItemBody::UserMessage { .. } => ItemStatus::Failed,
+                _ => ItemStatus::Completed,
+            };
             item.updated_at_ms = now;
             events.push(Event::ItemUpserted { item });
         }
@@ -1266,7 +1269,7 @@ impl Core {
                 self.thread_call(&thread_id, |reply| ThreadCmd::ResumeAtReset { on, reply })
                     .await
             }
-            Request::Interrupt { thread_id } => self.interrupt(&thread_id).await,
+            Request::Interrupt { thread_id, send_held } => self.interrupt(&thread_id, send_held).await,
             Request::ReconnectAgent { thread_id } => {
                 self.thread_call(&thread_id, |reply| ThreadCmd::ReconnectAgent { reply }).await
             }
@@ -1600,9 +1603,10 @@ impl Core {
     /// Stop a thread's running turn, and the turns of the threads its agent
     /// started (and theirs): stopping an orchestrator stops its workers.
     /// Not the ones it started as threads of their own (`detached`).
-    pub(crate) async fn interrupt(self: &Arc<Self>, thread_id: &ThreadId) -> CoreResult<Response> {
+    /// `send_held` is about the thread itself (see `Request::Interrupt`).
+    pub(crate) async fn interrupt(self: &Arc<Self>, thread_id: &ThreadId, send_held: bool) -> CoreResult<Response> {
         let own = self
-            .thread_call(thread_id, |reply| ThreadCmd::Interrupt { reply })
+            .thread_call(thread_id, |reply| ThreadCmd::Interrupt { send_held, reply })
             .await;
         let threads = self.with_store(|s| s.threads())?;
         let mut stopped = false;
@@ -1621,7 +1625,7 @@ impl Core {
                     ThreadStatus::Running | ThreadStatus::WaitingApproval
                 ) {
                     stopped |= self
-                        .thread_call(&child.id, |reply| ThreadCmd::Interrupt { reply })
+                        .thread_call(&child.id, |reply| ThreadCmd::Interrupt { send_held: false, reply })
                         .await
                         .is_ok();
                 }

@@ -233,7 +233,9 @@ Open a nested folder separately to use its own Makefile.
   agent it was written while it still worked, before you saw how its turn ended.
   A message shows as soon as you send it, on this computer or a remote machine, and its checks say
   how far it is: none while it is still here, one grey once it was sent, two grey once the machine
-  has it and it waits in the queue, two blue once the agent took it. Without a connection it waits
+  has it and it waits in the queue, two blue once the agent took it. In a conversation that is compacted
+  first because it sat idle, the message keeps two grey checks meanwhile: **Stop** then stops only the
+  compacting, and the message goes as it is; press it again to stop the agent. Without a connection it waits
   here, also after a restart of code-code, and goes by itself, in the order you wrote, when the
   machine is back; until then you can edit or remove it under its text. One the machine refuses stays,
   with the reason and **Send again**. When the connection ends just as a message goes to a machine whose

@@ -535,6 +535,6 @@ fn a_lead_tells_how_its_own_threads_stand(cx: &mut TestAppContext) {
     let lead = lead_thread(&fixture, "Plan the work");
     ask_host(&fixture, loft_protocol::Request::SendMessage { thread_id: lead.clone(), text: "Wait for interrupt".into(), attachments: Vec::new() });
     fixture.until("the Lead's agent working", cx, |this, cx| told(this, cx) == Some("working"));
-    ask_host(&fixture, loft_protocol::Request::Interrupt { thread_id: lead });
+    ask_host(&fixture, loft_protocol::Request::Interrupt { thread_id: lead, send_held: false });
     fixture.until("the Lead's answer unread", cx, |this, cx| told(this, cx) == Some("unread"));
 }

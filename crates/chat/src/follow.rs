@@ -463,7 +463,7 @@ impl Watcher {
             runtime::spawn(async move {
                 let link = opening.await?;
                 run(async move {
-                    connect(link).await?.request(Request::Interrupt { thread_id: ThreadId(followed.thread) }).await?;
+                    connect(link).await?.request(Request::Interrupt { thread_id: ThreadId(followed.thread), send_held: false }).await?;
                     Ok(())
                 })
                 .await

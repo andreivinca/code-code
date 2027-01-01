@@ -262,7 +262,7 @@ fn a_thread_says_what_it_waits_for_until_its_agent_is_woken() {
         let of_lead = listed.as_array().unwrap().iter().find(|thread| thread["thread_id"] == lead.as_str()).unwrap();
         assert_eq!(of_lead["waits_for_threads"], json!([HANG]));
 
-        fixture.request(Request::Interrupt { thread_id: ThreadId(child) }).await;
+        fixture.request(Request::Interrupt { thread_id: ThreadId(child), send_held: false }).await;
         fixture.rests_after(&lead, 2).await;
         fixture.until("it waits no more", &lead, waits_for(json!([]))).await;
     });
@@ -276,7 +276,7 @@ fn an_agent_is_told_of_a_failure_and_of_a_stop_by_the_user() {
         let woken = fixture.rests_after(&lead, 2).await;
         assert!(said(&woken).contains("failed: no credit"), "{woken:#}");
         let child = fixture.start(HANG, Some(&lead)).await;
-        fixture.request(Request::Interrupt { thread_id: ThreadId(child) }).await;
+        fixture.request(Request::Interrupt { thread_id: ThreadId(child), send_held: false }).await;
         let woken = fixture.rests_after(&lead, 3).await;
         assert!(said(&woken).contains("was stopped before it was done"), "{woken:#}");
         assert_eq!(fixture.follows(), 0);
@@ -309,7 +309,7 @@ fn an_agent_waiting_or_done_reading_is_not_told_again() {
         fixture.rests_after(&lead, 1).await;
         let child = fixture.start(HANG, Some(&lead)).await;
         let attention = Attention::new(&fixture.ide, Attended { by: lead.clone(), machine: None, thread: child.clone() });
-        fixture.request(Request::Interrupt { thread_id: ThreadId(child.clone()) }).await;
+        fixture.request(Request::Interrupt { thread_id: ThreadId(child.clone()), send_held: false }).await;
         let outcome = fixture.rests_after(&child, 1).await;
         runtime::sleep(A_WHILE).await;
         assert_eq!(fixture.read(&lead).await["turns"], 1, "its own wait answers it");
@@ -321,7 +321,7 @@ fn an_agent_waiting_or_done_reading_is_not_told_again() {
 
         let child = fixture.start(HANG, Some(&lead)).await;
         let attention = Attention::new(&fixture.ide, Attended { by: lead.clone(), machine: None, thread: child.clone() });
-        fixture.request(Request::Interrupt { thread_id: ThreadId(child.clone()) }).await;
+        fixture.request(Request::Interrupt { thread_id: ThreadId(child.clone()), send_held: false }).await;
         fixture.rests_after(&child, 1).await;
         runtime::sleep(A_WHILE).await;
         drop(attention);
@@ -343,7 +343,7 @@ fn work_is_done_once_the_threads_started_for_it_are() {
         runtime::sleep(A_WHILE).await;
         assert_eq!(fixture.read(&lead).await["turns"], 1, "the child waits for its own thread");
 
-        fixture.request(Request::Interrupt { thread_id: ThreadId(grandchild) }).await;
+        fixture.request(Request::Interrupt { thread_id: ThreadId(grandchild), send_held: false }).await;
         let woken = fixture.rests_after(&child, 3).await;
         assert!(said(&woken).contains("was stopped"), "{woken:#}");
         fixture.rests_after(&lead, 2).await;
@@ -356,7 +356,7 @@ fn a_stopped_agent_is_left_alone_and_so_is_a_closed_one() {
     play(|fixture| async move {
         let lead = fixture.start(HANG, None).await;
         let child = fixture.start(HANG, Some(&lead)).await;
-        fixture.request(Request::Interrupt { thread_id: ThreadId(lead.clone()) }).await;
+        fixture.request(Request::Interrupt { thread_id: ThreadId(lead.clone()), send_held: false }).await;
         fixture.rests_after(&child, 1).await;
         runtime::sleep(A_WHILE).await;
         assert_eq!((fixture.follows(), fixture.read(&lead).await["turns"].as_u64()), (0, Some(1)));

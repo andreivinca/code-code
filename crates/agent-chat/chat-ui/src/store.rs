@@ -1710,7 +1710,7 @@ impl AppStore {
         let stopping = self.threads.get(&thread_id)
             .and_then(|state| state.read(cx).model.as_ref()?.running_turn())
             .map(|turn| turn.id.clone());
-        self.request_result(Request::Interrupt { thread_id: thread_id.clone() }, cx, move |store, result, cx| {
+        self.request_result(Request::Interrupt { thread_id: thread_id.clone(), send_held: true }, cx, move |store, result, cx| {
             let Err(error) = result else { return };
             if error.code == loft_protocol::ErrorCode::Conflict && error.message == "no running turn"
                 && let Some(stopping) = stopping

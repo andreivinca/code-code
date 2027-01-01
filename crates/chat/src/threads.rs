@@ -315,7 +315,7 @@ pub async fn stop(link: ChatLink, chat: Chat, thread: Option<String>) -> anyhow:
     runtime::run(async move {
         let client = connect(link).await?;
         let thread_id = thread_or_latest(&client, &chat, thread).await?;
-        client.request(Request::Interrupt { thread_id: thread_id.clone() }).await?;
+        client.request(Request::Interrupt { thread_id: thread_id.clone(), send_held: false }).await?;
         Ok(json!({ "thread_id": thread_id, "stopped": true }))
     })
     .await

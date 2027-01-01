@@ -15,10 +15,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use loft_client::model::ThreadModel;
-use loft_protocol::{Attachment, Delivery, ErrorBody, ErrorCode, Event, ItemBody, MessageId, Request, Response, Thread, ThreadId, ThreadWorkspace};
+use loft_protocol::{Attachment, Delivery, ErrorBody, ErrorCode, Event, Item, ItemBody, ItemStatus, MessageId, Request, Response, Thread, ThreadId, ThreadWorkspace};
 use serde::{Deserialize, Serialize};
 
 use crate::active::now_ms;
+use crate::items::is_written;
 use disk::{Disk, Found};
 
 /// How often a program looks for what another that ended left unsent ([`Outbox::take_left`]).
@@ -38,6 +39,15 @@ pub enum Checks {
 }
 
 impl Checks {
+    /// Those of the message `item` of a conversation, which says `text`; `None` for one that
+    /// code-code wrote by itself.
+    pub fn of(item: &Item, text: &str) -> Option<Self> {
+        is_written(text).then_some(match item.status {
+            ItemStatus::Completed => Self::Blue,
+            ItemStatus::InProgress | ItemStatus::Failed | ItemStatus::Declined => Self::Two,
+        })
+    }
+
     /// What they say, for people.
     pub fn label(self) -> &'static str {
         match self {

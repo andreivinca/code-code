@@ -62,6 +62,14 @@ impl Written {
     }
 }
 
+/// The user's message, held while the conversation is compacted first.
+struct Held {
+    text: String,
+    attachments: Vec<AttachmentRef>,
+    /// The agent was told to stop compacting.
+    stopping: bool,
+}
+
 pub(crate) enum ThreadCmd {
     /// The agent asks to do something that deletes or lasts beyond its
     /// turn (`Core::ask_agent`): ask the person; `decided` gets their
@@ -91,6 +99,8 @@ pub(crate) enum ThreadCmd {
         reply: Reply,
     },
     Interrupt {
+        /// See `Request::Interrupt`.
+        send_held: bool,
         reply: Reply,
     },
     ReconnectAgent {
@@ -333,6 +343,7 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         self_tx: tx.downgrade(),
         pending_start: None,
         after_compact: None,
+        undelivered: Vec::new(),
         session_model: None,
         codex_mode: None,
         pending_note: crate::asides::opening_note(&thread),
@@ -390,7 +401,9 @@ struct ThreadActor {
     pending_start: Option<(String, Vec<AttachmentRef>)>,
     /// The user's message, held while the conversation is compacted first
     /// (it had sat idle): it goes out, in the same turn, once that's done.
-    after_compact: Option<(String, Vec<AttachmentRef>)>,
+    after_compact: Option<Held>,
+    /// The user's messages of the running turn that the agent does not have yet.
+    undelivered: Vec<Item>,
     /// The model the running session said it uses (recorded on each turn).
     session_model: Option<String>,
     /// The last policy sent to Codex. Turns it starts on its own inherit it.
@@ -646,17 +659,8 @@ impl ThreadActor {
                     tracing::error!(thread = %self.thread.id, %err, "failed to keep a turn's effort");
                 }
             }
-            ThreadCmd::Interrupt { reply } if self.pending_start.is_some() => {
-                // The prompt never reached the agent; just end the turn.
-                self.pending_start = None;
-                if self.setup_asked.take().is_some() {
-                    let _ =
-                        self.resolve_request(Self::SETUP_REQUEST, Some(DecisionKind::DenyAndStop));
-                }
-                let res = self
-                    .finish_turn(TurnStatus::Interrupted, None, None)
-                    .map(|_| Response::Ok);
-                let _ = reply.send(res);
+            ThreadCmd::Interrupt { send_held, reply } => {
+                let _ = reply.send(self.interrupt(send_held));
             }
             ThreadCmd::Checkpoint {
                 turn_id,
@@ -752,17 +756,6 @@ impl ThreadActor {
                 reply,
             } => {
                 let _ = reply.send(self.show_view(title, html, make));
-            }
-            ThreadCmd::Interrupt { reply } => {
-                let res = match (&self.session, &self.turn) {
-                    (Some(s), Some(_)) => {
-                        let _ = s.commands.send(SessionCommand::Interrupt);
-                        Ok(Response::Ok)
-                    }
-                    _ if !self.unsaved.is_empty() => self.flush_output().map(|_| Response::Ok),
-                    _ => Err(ErrorBody::new(ErrorCode::Conflict, "no running turn")),
-                };
-                let _ = reply.send(res);
             }
             ThreadCmd::AgentInfo { kind, reply } => {
                 // Starts the agent if it isn't running (it answers at once).
@@ -1574,7 +1567,7 @@ impl ThreadActor {
             thread_id: self.thread.id.clone(),
             turn_id: Some(turn.id.clone()),
             ordinal: next_ord,
-            status: ItemStatus::Completed,
+            status: ItemStatus::InProgress,
             body,
             updated_at_ms: now,
             parent_id: None,
@@ -1625,7 +1618,7 @@ impl ThreadActor {
         self.suggest_after = None;
         let mut events = vec![Event::TurnStarted { turn: turn.clone() }];
         events.extend(handoff_item.map(|item| Event::ItemUpserted { item }));
-        events.push(Event::ItemUpserted { item: user_item });
+        events.push(Event::ItemUpserted { item: user_item.clone() });
         events.extend(renewed.map(|item| Event::ItemUpserted { item }));
         events.extend(self.moot_questions());
         events.push(Event::ThreadUpdated {
@@ -1639,6 +1632,7 @@ impl ThreadActor {
         self.keep_said(id);
         self.questions.clear();
         self.turn = Some(turn.clone());
+        self.undelivered = vec![user_item];
         let text = if written_while_working && !is_slash_command(&text) {
             format!("{text}\n\n{}", written_while_working_note(written_at_ms, now))
         } else {
@@ -1659,7 +1653,7 @@ impl ThreadActor {
                 )?;
                 self.core
                     .commit(vec![Event::ItemUpserted { item: notice }])?;
-                self.after_compact = Some((text, attachments));
+                self.after_compact = Some(Held { text, attachments, stopping: false });
                 ("/compact".to_owned(), Vec::new())
             }
             None => (text, attachments),
@@ -1699,6 +1693,59 @@ impl ThreadActor {
         self.pending_start.is_some() || self.after_compact.is_some()
     }
 
+    /// Stop the running turn, or with `send_held` only the compaction its message still waits
+    /// for, unless that is being stopped already.
+    fn interrupt(&mut self, send_held: bool) -> CoreResult<Response> {
+        let held = self.after_compact.take();
+        if send_held
+            && self.setup_asked.is_none()
+            && let Some(held) = held.filter(|held| !held.stopping)
+        {
+            return self.stop_compaction(held);
+        }
+        if self.pending_start.take().is_some() {
+            // The prompt never reached the agent; just end the turn.
+            if self.setup_asked.take().is_some() {
+                let _ = self.resolve_request(Self::SETUP_REQUEST, Some(DecisionKind::DenyAndStop));
+            }
+            return self.finish_turn(TurnStatus::Interrupted, None, None).map(|_| Response::Ok);
+        }
+        match (&self.session, &self.turn) {
+            (Some(s), Some(_)) => {
+                let _ = s.commands.send(SessionCommand::Interrupt);
+                Ok(Response::Ok)
+            }
+            _ if !self.unsaved.is_empty() => self.flush_output().map(|_| Response::Ok),
+            _ => Err(ErrorBody::new(ErrorCode::Conflict, "no running turn")),
+        }
+    }
+
+    /// Have `held` go to the agent without the compaction it waits for: in its place when the
+    /// agent was not asked for it yet, else once the agent stopped compacting.
+    fn stop_compaction(&mut self, held: Held) -> CoreResult<Response> {
+        if let Some(prompt) = &mut self.pending_start {
+            *prompt = (held.text, held.attachments);
+            self.say_compaction_stopped()?;
+            return Ok(Response::Ok);
+        }
+        self.after_compact = Some(Held { stopping: true, ..held });
+        if let Some(session) = &self.session {
+            let _ = session.commands.send(SessionCommand::Interrupt);
+        }
+        Ok(Response::Ok)
+    }
+
+    fn say_compaction_stopped(&self) -> CoreResult<()> {
+        self.say(loft_protocol::NoticeLevel::Info, "Sending the message without compacting first".into())
+    }
+
+    /// Say `text` in the running turn.
+    fn say(&self, level: loft_protocol::NoticeLevel, text: String) -> CoreResult<()> {
+        let item = self.new_item(self.turn_id(), ItemBody::Notice { level, text }, ItemStatus::Completed)?;
+        self.core.commit(vec![Event::ItemUpserted { item }])?;
+        Ok(())
+    }
+
     /// `message` into the running turn, without stopping it: it shows in
     /// the turn now, and the agent takes it in at its next step. With no
     /// turn running it's an ordinary message.
@@ -1712,11 +1759,17 @@ impl ThreadActor {
                 "this agent can't take a message mid-turn; it will be sent when the turn ends",
             ));
         }
-        let mut item = self.new_item(Some(turn.id.clone()), message.body(), ItemStatus::Completed)?;
+        let waits = self.prompt_waits();
+        let status = if waits {
+            ItemStatus::InProgress
+        } else {
+            ItemStatus::Completed
+        };
+        let mut item = self.new_item(Some(turn.id.clone()), message.body(), status)?;
         self.take_draft_of(&message);
         let Written { text, attachments, at_ms, id, left_queue } = message;
         item.started_at_ms = Some(at_ms);
-        let mut events = vec![Event::ItemUpserted { item }];
+        let mut events = vec![Event::ItemUpserted { item: item.clone() }];
         events.extend(self.moot_questions());
         self.questions.clear();
         self.stop_waiting();
@@ -1727,8 +1780,12 @@ impl ThreadActor {
         events.extend(left_queue.then(|| self.queue_now()));
         self.core.commit(events)?;
         self.keep_said(id);
-        if let Some((prompt, images)) = self.after_compact.as_mut().or(self.pending_start.as_mut())
-        {
+        if waits {
+            self.undelivered.push(item);
+        }
+        let held = self.after_compact.as_mut().map(|held| (&mut held.text, &mut held.attachments));
+        let pending = self.pending_start.as_mut().map(|(text, attachments)| (text, attachments));
+        if let Some((prompt, images)) = held.or(pending) {
             prompt.push_str("\n\n");
             prompt.push_str(&text);
             images.extend(attachments);
@@ -2146,7 +2203,17 @@ impl ThreadActor {
                 None,
                 Some("The agent session closed before the turn started.".into()),
             );
+        } else if self.after_compact.is_none() {
+            let delivered = self.end_undelivered(ItemStatus::Completed);
+            if let Err(err) = self.core.commit(delivered) {
+                tracing::error!(thread = %self.thread.id, %err, "failed to record that the agent has the message");
+            }
         }
+    }
+
+    /// The messages the agent did not have yet no longer wait: each is `status` from now on.
+    fn end_undelivered(&mut self, status: ItemStatus) -> Vec<Event> {
+        self.undelivered.drain(..).map(|item| Event::ItemUpserted { item: Item { status, ..item } }).collect()
     }
 
     /// Why a message now should compact the conversation first, if it
@@ -2188,23 +2255,19 @@ impl ThreadActor {
         &mut self,
         status: TurnStatus,
         error: Option<String>,
-        text: String,
-        attachments: Vec<AttachmentRef>,
+        held: Held,
     ) -> CoreResult<()> {
-        if status != TurnStatus::Completed {
-            let why = error.unwrap_or_else(|| "the agent didn't say why".into());
-            let item = self.new_item(
-                self.turn_id(),
-                ItemBody::Notice {
-                    level: loft_protocol::NoticeLevel::Warning,
-                    text: format!("Couldn't compact ({why}); sending the message as it is"),
-                },
-                ItemStatus::Completed,
-            )?;
-            self.core.commit(vec![Event::ItemUpserted { item }])?;
+        match status {
+            TurnStatus::Completed => {}
+            TurnStatus::Interrupted => self.say_compaction_stopped()?,
+            TurnStatus::Running | TurnStatus::Failed => {
+                let why = error.unwrap_or_else(|| "the agent didn't say why".into());
+                let text = format!("Couldn't compact ({why}); sending the message as it is");
+                self.say(loft_protocol::NoticeLevel::Warning, text)?;
+            }
         }
         let note = self.pending_note.take();
-        self.start_prompt(text, attachments, note);
+        self.start_prompt(held.text, held.attachments, note);
         Ok(())
     }
 
@@ -2932,17 +2995,14 @@ impl ThreadActor {
                 self.resolve_request(&native_id, None)?;
             }
             // The compaction ahead of a held message is done: on with it.
-            HarnessEvent::TurnCompleted { status, error, .. }
-                if status != TurnStatus::Interrupted && self.after_compact.is_some() =>
-            {
-                let (text, attachments) = self.after_compact.take().unwrap_or_default();
-                self.after_compaction(status, error, text, attachments)?;
-            }
             HarnessEvent::TurnCompleted {
                 status,
                 usage,
                 error,
-            } => self.finish_turn(status, usage, error)?,
+            } => match self.after_compact.take() {
+                Some(held) => self.after_compaction(status, error, held)?,
+                None => self.finish_turn(status, usage, error)?,
+            },
             HarnessEvent::LimitReached(hit) => self.limit_hit = Some(hit),
             HarnessEvent::PromptSuggestion(text) => {
                 if let Some(text) = crate::suggestions::clean(&text) {
@@ -3164,6 +3224,7 @@ impl ThreadActor {
         }
         self.pending_start = None;
         self.after_compact = None;
+        events.extend(self.end_undelivered(ItemStatus::Failed));
         self.pending_handoff_ctx = None;
         let was_turn_started = std::mem::take(&mut self.turn_started);
         let deferred_handoff = std::mem::take(&mut self.turn_deferred_handoff);
@@ -4981,7 +5042,7 @@ mod spawned_tests {
         let outcome = agents.json(Request::ThreadOutcome { thread_id: child.clone(), from: None }).await;
         assert_eq!(outcome["spawned_by"], lead.as_str());
 
-        agents.core.handle(Request::Interrupt { thread_id: lead }).await.unwrap();
+        agents.core.handle(Request::Interrupt { thread_id: lead, send_held: false }).await.unwrap();
         assert!(matches!(next(&mut working.commands).await, SessionCommand::Interrupt));
         assert!(left_alone(&mut apart.commands).await);
     }

@@ -185,7 +185,7 @@ impl Store {
     /// Stop the turn of the thread `id` that runs.
     pub fn interrupt(&self, id: ThreadId) {
         let running = self.conversation(&id).and_then(|conversation| conversation.model.as_ref()?.running_turn()).map(|turn| turn.id.clone());
-        self.request_result(Request::Interrupt { thread_id: id.clone() }, move |store, result| {
+        self.request_result(Request::Interrupt { thread_id: id.clone(), send_held: true }, move |store, result| {
             let Err(error) = result else {
                 return;
             };

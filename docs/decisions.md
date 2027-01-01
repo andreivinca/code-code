@@ -975,6 +975,8 @@ Short records of choices that are not obvious from the code. Newest last.
   without its name; if the connection then ends before the answer, the user is asked rather than risk a double.
   A refusal is not retried by itself. One message of a thread is on its way at a time, which keeps the
   order. What a code-code that is closed left unsent goes as soon as another runs on that device.
+  A message in the conversation is not with the agent yet while its item is in progress (the worktree is being
+  set up, the conversation compacted), and never got there when its item failed: its checks stay grey.
 
 ## D-49 The code-code that wakes agents tells the host which of them wait
 
