@@ -162,8 +162,33 @@ impl Store {
         });
     }
 
-    pub fn rename_thread(&self, thread_id: ThreadId, title: String) {
-        self.request(Request::RenameThread { thread_id, title });
+    /// Call the thread `thread_id` `title`; the user is told when that fails.
+    pub fn rename_thread(&mut self, thread_id: ThreadId, title: String) {
+        self.starts_renaming(&thread_id, &title);
+        self.request_result(Request::RenameThread { thread_id: thread_id.clone(), title }, move |store, result| {
+            store.answered_rename(&thread_id, result.is_ok());
+            if let Err(error) = result {
+                store.fail(error.message);
+            }
+        });
+    }
+
+    /// The program showing the chat asks for thread `id` to be called `title`
+    /// ([`Self::renaming`]), which it is here from now on. The program says how that ended
+    /// with [`Self::answered_rename`].
+    pub fn starts_renaming(&mut self, id: &ThreadId, title: &str) {
+        self.renames.start(&mut self.workspace.threads, id, title);
+    }
+
+    /// Ask the host to call thread `thread_id` `title`; the future says why it did not.
+    pub fn renaming(&self, thread_id: ThreadId, title: String) -> impl Future<Output = Result<(), String>> + Send + use<> {
+        let answer = self.answer_to(Request::RenameThread { thread_id, title });
+        async move { answer.await.map(drop).map_err(|error| error.message) }
+    }
+
+    /// The rename of thread `id` is over: the host took the title, or it has the one before.
+    pub fn answered_rename(&mut self, id: &ThreadId, taken: bool) {
+        self.renames.answered(&mut self.workspace.threads, id, taken);
     }
 
     /// Go on in a new thread for `harness` that knows this one's conversation, up to the

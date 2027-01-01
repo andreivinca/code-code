@@ -7,6 +7,7 @@ use super::{Family, Listing, families, no_match, now_ms, row_title, short_durati
 use crate::active::{DOT_SIZE, dot};
 use crate::brand::agent_logo;
 use crate::press::ClaimsPress as _;
+use crate::renaming::{ThreadMenu as _, ThreadRename};
 use crate::spinner::Spinner;
 use crate::chat::ChatView;
 use crate::theme::{Palette, relative_time};
@@ -166,13 +167,15 @@ impl ChatView {
             .children(close)
             .claims_press();
         let content = code_code_touch_kit::group_row(content, ix, count);
-        code_code_touch_kit::pressable(
+        let rename = ThreadRename::new(self.store.clone(), thread.id.clone());
+        let row = code_code_touch_kit::pressable(
             SharedString::from(format!("thread-{}", thread.id)),
             content,
             ROW_HEIGHT,
             p.foreground,
             cx.listener(move |this, _, _, cx| this.open_listed(id.clone(), cx)),
-        )
+        );
+        div().id(SharedString::from(format!("thread-menu-{}", thread.id))).child(row).thread_menu(row_title(thread), p.phone, move |window, cx| rename.clone().ask(window, cx))
     }
 
     /// The button of an active thread's row that closes the thread.

@@ -8,6 +8,7 @@ use ratatui::layout::Rect;
 
 use crate::app::Action;
 use crate::chats::{Chats, ThreadRow};
+use crate::overlays::MenuOf;
 use crate::ui::Painter;
 
 const MAX_WIDTH: u16 = 90;
@@ -42,7 +43,7 @@ impl ThreadList {
         if has_idle && !self.list.is_searching() {
             rows.push(Choice::new("Close idle", Action::CloseIdleThreads).under(ACTIVE).marked(("×", theme::MUTED)));
         }
-        let closed = closed.into_iter().map(|row| Choice::new(row.dot.title, Action::ShowThread(row.of, row.dot.id)).detail(row.owner).under(CLOSED));
+        let closed = closed.into_iter().map(|row| thread_row(&row).detail(row.owner).under(CLOSED));
         rows.extend(self.list.first_found(closed.collect(), Action::LoadMoreThreads));
         if rows.is_empty() {
             rows.push(Choice::says("No threads found"));
@@ -83,13 +84,19 @@ impl ThreadList {
     }
 }
 
+/// The row of a thread, with its menu.
+fn thread_row(row: &ThreadRow) -> Choice {
+    let menu = MenuOf::Thread(row.of.clone(), row.dot.id.clone());
+    Choice::new(&row.dot.title, Action::ShowThread(row.of.clone(), row.dot.id.clone())).with_menu(move |at| Action::ShowMenu(menu.clone(), at))
+}
+
 fn active_row(row: ThreadRow) -> Choice {
     let detail = match row.dot.state.word() {
         Some(word) => format!("{word} · {}", row.owner),
-        None => row.owner,
+        None => row.owner.clone(),
     };
     let close = Action::CloseThread(row.of.clone(), row.dot.id.clone());
-    Choice::new(row.dot.title, Action::ShowThread(row.of, row.dot.id)).detail(detail).under(ACTIVE).marked(dot_of(row.dot.state)).deletes(close)
+    thread_row(&row).detail(detail).under(ACTIVE).marked(dot_of(row.dot.state)).deletes(close)
 }
 
 #[cfg(test)]
@@ -102,7 +109,7 @@ mod tests {
 
     use super::*;
     use crate::chats::ChatOf;
-    use crate::ui::Hits;
+    use crate::ui::{Hits, Target};
 
     fn row(title: &str) -> ThreadRow {
         let thread: Thread = serde_json::from_value(serde_json::json!({
@@ -137,6 +144,22 @@ mod tests {
         threads.load_more();
         let lines = drawn(&mut threads, 8);
         assert!(at(&lines, "Closed 7").is_some() && at(&lines, "Load more").is_none(), "{lines:#?}");
+    }
+
+    #[test]
+    fn the_right_button_opens_the_menu_of_an_active_and_of_a_closed_thread() {
+        let area = Rect::new(0, 0, 40, 30);
+        let mut buffer = Buffer::empty(area);
+        let mut hits = Hits::default();
+        let mut painter = Painter { buffer: &mut buffer, hits: &mut hits, pointer: Position::new(99, 99), caret: None };
+        let mut threads = ThreadList::new();
+        let choices = threads.rows(vec![row("Active one")], vec![row("Closed one")]);
+        threads.list.draw(&mut painter, area, &choices, true);
+        for title in ["Active one", "Closed one"] {
+            let places = hits.places(|target| matches!(target, Target::Does(Action::ShowThread(_, id)) if id.0 == title));
+            let menu = hits.menu(places[0]);
+            assert!(matches!(menu, Some(Target::Does(Action::ShowMenu(MenuOf::Thread(_, id), _))) if id.0 == title), "{title}");
+        }
     }
 
     #[test]

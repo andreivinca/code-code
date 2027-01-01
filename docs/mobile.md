@@ -167,6 +167,8 @@ Projects does so for the same machines. Tap the dots to open the drawer. In the 
 match the dots from left to right, followed by the threads counted in +N. A thread an agent
 started is on a branch under the thread that started it instead, as a project is under its machine; so it is
 on the list of threads of its project. It stands alone when that thread is not in the same list.
+A long press on a thread, in the drawer or in a chat's own list, offers **Rename**, for closed threads
+too and without opening the chat.
 The + button starts a conversation in the current project or Lead chat.
 Both stand at the right end of the header, with Artifacts. At its left end is the name of
 the project, or of the machine behind the Lead's crown, cut short when there is no room.

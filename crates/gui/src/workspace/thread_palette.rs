@@ -160,6 +160,10 @@ impl ThreadSwitch for ThreadPalette {
         self.threads.update(cx, ProjectThreads::close_idle);
         cx.notify();
     }
+
+    fn rename(&mut self, owner: &ThreadOwner, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.threads.update(cx, |threads, cx| threads.rename(owner, id, window, cx));
+    }
 }
 
 impl Render for ThreadPalette {

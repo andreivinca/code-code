@@ -719,7 +719,7 @@ impl ChatView {
             Command::Effort => self.open_model_picker(thread_id, SheetPage::Effort, window, cx),
             Command::Mode => self.open_model_picker(thread_id, SheetPage::Permissions, window, cx),
             Command::Usage => self.open_usage(thread_id, &harness, window, cx),
-            Command::Rename(title) => self.store.update(cx, |store, cx| store.rename_thread(id, title, cx)),
+            Command::Rename(title) => self.store.update(cx, |store, cx| store.rename_as_typed(&id, title, cx)),
             Command::Aside(question) => {
                 let images = self.attachments.remove(thread_id).unwrap_or_default();
                 let question = crate::store::Outgoing::new(question, images);

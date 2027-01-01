@@ -16,6 +16,7 @@ pub mod items;
 pub mod limits;
 pub mod names;
 pub mod recall;
+pub mod renaming;
 pub mod reports;
 pub mod scope;
 pub mod spawned;

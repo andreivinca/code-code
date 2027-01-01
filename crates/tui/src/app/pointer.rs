@@ -155,9 +155,15 @@ impl App {
             self.perform(action);
             return;
         }
-        if !self.is_covered() {
+        if !self.is_covered() && !self.press_right_in_chat() {
             self.paste_at_pointer();
         }
+    }
+
+    /// Whether what the chat at the pointer shows there has a menu, which opens.
+    fn press_right_in_chat(&mut self) -> bool {
+        let chat = self.panel_at_pointer().and_then(|panel| self.chats.chat_in(panel));
+        chat.is_some_and(|chat| chat.press_right(self.pointer))
     }
 
     /// Paste what was copied here last where the pointer is, in the panels of text.

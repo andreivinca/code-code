@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, DispatchPhase, Div, FocusHandle, FontWeight, HitboxBehavior, InteractiveElement, IntoElement,
     LongPressEvent, MouseButton, ParentElement, Pixels, Point, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
-    StatefulInteractiveElement as _, Styled, TestSupportExt as _, TouchPhase, WeakFocusHandle, Window, canvas, div, px,
+    StatefulInteractiveElement as _, Styled, TestSupportExt as _, TouchPhase, WeakFocusHandle, Window, canvas, deferred, div, px,
 };
 
 use super::sheet_style::{
@@ -101,6 +101,10 @@ struct ActiveSheet {
     focus: FocusHandle,
 }
 
+/// Where a sheet is drawn among what is over the page: above a drawer, which can open one,
+/// and below the popups, the banners and the dialogs, which can open over it.
+const SHEET_PRIORITY: usize = 50;
+
 #[derive(Default)]
 struct SheetLayer(Option<ActiveSheet>);
 
@@ -112,7 +116,7 @@ impl RootPlugin for SheetLayer {
 
 impl Render for SheetLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.0.as_ref().map_or_else(|| div().into_any_element(), |active| (active.build)(&active.focus, window, cx))
+        div().children(self.0.as_ref().map(|active| deferred((active.build)(&active.focus, window, cx)).with_priority(SHEET_PRIORITY)))
     }
 }
 

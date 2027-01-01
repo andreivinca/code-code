@@ -340,6 +340,7 @@ mod tests {
         ThreadWorkspace, WorkIn,
     };
 
+    use crate::thread::ThreadCmd;
     use crate::worktrees::tests::Fixture;
     use crate::{Core, CoreOptions, CoreResult};
 
@@ -637,6 +638,29 @@ mod tests {
         host.idle(&thread.id).await;
         assert_eq!(host.agent.cwds.lock().unwrap().len(), 2);
         assert_eq!(host.stored(&thread.id).await.native_session_id, before.native_session_id);
+    }
+
+    #[tokio::test]
+    async fn the_title_a_user_gave_is_not_replaced_by_one_made_for_the_thread() {
+        let host = Host::new().await;
+        let rename = |id: &ThreadId, title: &str| Request::RenameThread { thread_id: id.clone(), title: title.into() };
+        let generated = |placeholder: &str| ThreadCmd::GeneratedTitle { placeholder: placeholder.into(), title: "Generated".into() };
+        let before = host.project_thread(host.binding(REUSE_ORIGINAL, "before")).await.unwrap().id;
+        host.core.handle(rename(&before, " Mine ")).await.unwrap();
+        host.send(&before, "hello").await.unwrap();
+        host.idle(&before).await;
+        assert_eq!(host.stored(&before).await.title, "Mine");
+
+        let after = host.project_thread(host.binding(REUSE_ORIGINAL, "after")).await.unwrap().id;
+        host.send(&after, "hello").await.unwrap();
+        host.idle(&after).await;
+        let placeholder = host.stored(&after).await.title;
+        host.core.handle(rename(&after, "Mine too")).await.unwrap();
+        assert!(host.core.thread_handle(&after).unwrap().send(generated(&placeholder)).is_ok());
+        assert_eq!(host.core.handle(rename(&after, "")).await.unwrap_err().code, ErrorCode::BadRequest);
+        host.send(&after, "again").await.unwrap();
+        host.idle(&after).await;
+        assert_eq!(host.stored(&after).await.title, "Mine too");
     }
 
     #[tokio::test]

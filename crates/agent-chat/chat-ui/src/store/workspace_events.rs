@@ -44,6 +44,7 @@ impl AppStore {
         if !self.workspace.apply_event(event) {
             return;
         }
+        self.renames.keep(&mut self.workspace.threads);
         self.sync_request_subs();
         match &event.event {
             Event::ThreadUpdated { thread } | Event::ThreadCreated { thread } => {

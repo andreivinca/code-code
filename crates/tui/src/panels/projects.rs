@@ -389,7 +389,8 @@ impl Project {
 
 impl Thread {
     fn draw(&self, painter: &mut Painter, line: Rect, at: Rect, selected: bool) {
-        painter.hits.add(line, Action::ShowThread(self.of.clone(), self.dot.id.clone()));
+        let menu = Action::ShowMenu(MenuOf::Thread(self.of.clone(), self.dot.id.clone()), Position { x: at.x + 3, y: line.y + 1 });
+        painter.hits.add_with_menu(line, Action::ShowThread(self.of.clone(), self.dot.id.clone()), menu);
         let (mark, color) = dot(self.dot.state.status, self.dot.state.unread());
         let start = at.x + 3;
         let dot_at = start + painter.text(start, at.y, line.right().saturating_sub(start + 3), &self.branch, theme::FAINT);

@@ -8,6 +8,7 @@ use agent_chat_model::active::ShownBefore;
 use agent_chat_model::asides;
 use agent_chat_model::closing::Closes;
 use agent_chat_model::defaults::HostDefaults;
+use agent_chat_model::renaming::Renames;
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity, Window};
 use loft_client::model::WorkspaceModel;
 use loft_client::{Client, ClientEvent};
@@ -231,6 +232,8 @@ pub struct AppStore {
     pub(crate) moving: HashSet<ThreadId>,
     /// The closes asked of the host that have not come back yet, in the order asked.
     pub(crate) closes: Closes,
+    /// The titles given to threads that the host has not answered for yet.
+    pub(crate) renames: Renames,
     /// What shows in place of a thread the chat showed, while that one closes.
     pub(crate) stand_in: Option<StandIn>,
     /// The threads shown before the one shown now.
@@ -392,6 +395,7 @@ impl AppStore {
             selection: Selection::Immediate,
             moving: Default::default(),
             closes: closes_of_program(cx),
+            renames: Renames::default(),
             stand_in: None,
             shown_before: ShownBefore::default(),
             commands: HashMap::new(),
@@ -793,6 +797,7 @@ impl AppStore {
             ClientEvent::Snapshot { sub_id, snapshot } => {
                 if Some(sub_id) == self.ws_sub {
                     self.workspace.apply_snapshot(snapshot);
+                    self.renames.keep(&mut self.workspace.threads);
                     self.on_workspace_snapshot(cx);
                     self.sync_request_subs();
                     self.refresh_selection(cx);
@@ -1449,15 +1454,6 @@ impl AppStore {
             if let Err(err) = result {
                 store.fail(err.message, cx);
                 store.give_back(aside, question, cx);
-            }
-        });
-    }
-
-    pub fn rename_thread(&mut self, thread_id: ThreadId, title: String, cx: &mut Context<Self>) {
-        let body = Request::RenameThread { thread_id, title };
-        self.request_result(body, cx, |store, result, cx| {
-            if let Err(err) = result {
-                store.notify_result(Err(err), cx);
             }
         });
     }

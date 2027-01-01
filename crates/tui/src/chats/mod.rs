@@ -14,7 +14,7 @@ use std::time::Duration;
 use agent_chat_model::active::{ActiveDot, DotState, ThreadSet};
 use agent_chat_model::closing::ClosingThreads;
 use agent_chat_model::scope::{ChatScope, CreationState};
-use agent_chat_model::threads::closing_as_idle;
+use agent_chat_model::threads::{closing_as_idle, row_title};
 use agent_chat_tui::{Chat, News, Store, StoreEvent};
 use code_code_chat::kept::KeptChat;
 use code_code_chat::link::Opener;
@@ -443,10 +443,9 @@ impl Chats {
         idle.into_iter().map(|row| (row.of, row.dot.id)).collect()
     }
 
-    /// What the active thread `id` of the chat of `of` is titled.
-    pub fn title_of(&self, of: &ChatOf, id: &ThreadId) -> String {
-        let row = self.active_threads().into_iter().find(|row| row.of == *of && row.dot.id == *id);
-        row.map(|row| row.dot.title).unwrap_or_default()
+    /// What the thread `id` of the chat of `of` is titled.
+    pub fn title_of(&mut self, of: &ChatOf, id: &ThreadId) -> String {
+        self.stores_of(of).find_map(|store| store.thread(id).map(|thread| row_title(thread).to_owned())).unwrap_or_default()
     }
 
     /// Have the chat of the Lead of `machine` show `thread`, as soon as it opens.
@@ -463,14 +462,14 @@ impl Chats {
     /// The user closes the thread `id` of the chat of `of`, open here or not: nothing shows
     /// it any more, nor those that close with it, until [`Self::answered_close`].
     pub fn starts_closing(&mut self, of: &ChatOf, id: &ThreadId) {
-        if let Some(store) = self.closing_stores(of).next() {
+        if let Some(store) = self.stores_of(of).next() {
             store.starts_closing(id);
         }
     }
 
-    /// The clients the close of a thread of the chat of `of` may have started in
-    /// ([`Self::starts_closing`]): the chat may have opened here since.
-    fn closing_stores(&mut self, of: &ChatOf) -> impl Iterator<Item = &mut Store> {
+    /// The clients that list the threads of the chat of `of`: that of the chat, when it is
+    /// open here, and the one that watches its machine.
+    fn stores_of(&mut self, of: &ChatOf) -> impl Iterator<Item = &mut Store> {
         let chat = self.open.get_mut(of).map(|open| &mut open.chat.store);
         chat.into_iter().chain(self.watch.store_mut(of.machine()))
     }
@@ -478,16 +477,35 @@ impl Chats {
     /// Whether the thread `id` of the chat of `of`, whose close started, was not opened again
     /// since.
     pub fn close_is_wanted(&mut self, of: &ChatOf, id: &ThreadId) -> bool {
-        self.closing_stores(of).any(|store| store.close_is_wanted(id))
+        self.stores_of(of).any(|store| store.close_is_wanted(id))
     }
 
     /// The close of the thread `id` of the chat of `of` is over: it `closed`, or stays open.
     pub fn answered_close(&mut self, of: &ChatOf, id: &ThreadId, closed: bool) {
-        for store in self.closing_stores(of) {
+        for store in self.stores_of(of) {
             store.answered_close(id, closed);
         }
         if closed {
             self.stand_in.take_if(|stand_in| stand_in.of == *of);
+        }
+    }
+
+    /// Ask the machine of the chat of `of` to call its thread `id` `title`, which it is from
+    /// now on in every list, until [`Self::answered_rename`]; the future says why the machine
+    /// did not. `None` when that is not watched.
+    pub fn rename_thread(&mut self, of: &ChatOf, id: &ThreadId, title: String) -> Option<impl Future<Output = Result<(), String>> + use<>> {
+        let renaming = self.watch.store_mut(of.machine())?.renaming(id.clone(), title.clone());
+        for store in self.stores_of(of) {
+            store.starts_renaming(id, &title);
+        }
+        Some(renaming)
+    }
+
+    /// The rename of the thread `id` of the chat of `of` is over: its host took the title, or
+    /// it has the one before.
+    pub fn answered_rename(&mut self, of: &ChatOf, id: &ThreadId, taken: bool) {
+        for store in self.stores_of(of) {
+            store.answered_rename(id, taken);
         }
     }
 

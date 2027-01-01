@@ -943,15 +943,15 @@ impl Tool {
             }),
             Tool::SetChatThread => json!({
                 "name": name,
-                "title": "Set up a chat thread",
-                "description": "Change a thread of the project's chat as the Chat panel's pickers and title do: its agent (switched between turns, the context handed over), model, reasoning effort, permission mode, title, and whether it carries on by itself when its agent's usage limit resets; and, for a thread the user started with + in a Git project and not sent yet, whether it works in the project's checkout (local), a worktree of its own (worktree) or a worktree of the repository made before (worktree with worktree_path), and the branch it works on (branch), as the menu in the thread's top row sets them. What is not given stays; \"default\" puts the model, effort or permission mode back to the agent's default. list_chat_models gives an agent's models and the efforts each accepts. Returns thread_id.",
+                "title": "Rename or set up a chat thread",
+                "description": "Rename a thread of the project's chat with `title`, open or closed, or change what it runs with as the Chat panel's pickers do: its agent (switched between turns, the context handed over), model, reasoning effort, permission mode, and whether it carries on by itself when its agent's usage limit resets; and, for a thread the user started with + in a Git project and not sent yet, whether it works in the project's checkout (local), a worktree of its own (worktree) or a worktree of the repository made before (worktree with worktree_path), and the branch it works on (branch), as the menu in the thread's top row sets them. What is not given stays; \"default\" puts the model, effort or permission mode back to the agent's default. list_chat_models gives an agent's models and the efforts each accepts. Returns thread_id.",
                 "inputSchema": schema(json!({
                     "thread": chat_thread(),
                     "agent": { "type": "string", "description": "Switch the thread to this agent: claude, codex, opencode, antigravity, kiro, copilot." },
                     "model": chat_model(),
                     "effort": chat_effort(),
                     "permission_mode": chat_permission_mode(),
-                    "title": { "type": "string", "description": "The thread's new title." },
+                    "title": { "type": "string", "description": "Rename the thread to this. A title given this way is not replaced by one made from its messages." },
                     "resume_at_reset": { "type": "boolean", "description": "For a thread its agent's usage limit stopped: carry on by itself when the limit resets." },
                     "workspace": { "type": "string", "enum": ["local", "worktree"], "description": "For a thread the user started with + in a Git project, before its first message: work in the project's checkout (local) or in a Git worktree of its own (worktree), made at once from the commit pinned when the thread was made. Its worktree, once made, stays when it moves back to local, and is used again when it moves there again. Refused once the thread has sent a message." },
                     "worktree_path": { "type": "string", "description": "With workspace=worktree: work in this worktree of the project's repository, made before, on the branch it has, in place of a worktree of its own; its root as list_worktrees gives it, other than the project's own checkout. Nothing in it is switched." },

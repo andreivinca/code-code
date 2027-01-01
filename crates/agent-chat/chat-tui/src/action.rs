@@ -3,6 +3,7 @@
 use agent_chat_model::choice::Pick;
 use agent_chat_model::limits::EarlyReset;
 use loft_protocol::{DecisionKind, HarnessId, ItemId, ThreadId, TurnId, WorkIn};
+use ratatui::layout::Position;
 
 /// What a list open over the conversation chooses.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +60,8 @@ pub enum Action {
     Reopen,
     CloseThread(ThreadId),
     CloseIdle,
+    /// Open the menu of the thread at this place of the screen.
+    ShowThreadMenu(ThreadId, Position),
     NewThread,
     Pick(Pick),
     /// Have the thread run with this model of another agent.

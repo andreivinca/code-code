@@ -13,12 +13,14 @@ use code_code_core::plugin::remote::Opening;
 use code_code_core::plugin::view::ItemAction;
 use code_code_core::workspace::Command;
 use code_code_tui_kit::theme;
+use loft_protocol::ThreadId;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 
 use super::{Flow, Wanted};
 use crate::app::{Action, App};
+use crate::chats::ChatOf;
 use crate::panels::plugin_tree;
 use crate::ui::{ListState, Painter, text};
 
@@ -35,6 +37,8 @@ pub enum MenuOf {
     Project(usize),
     /// The machine added with this name.
     Machine(String),
+    /// The thread of the chat of a project or a Lead.
+    Thread(ChatOf, ThreadId),
     Document(DocumentId),
     /// A row of the explorer.
     Row(String),
@@ -95,6 +99,7 @@ impl Menu {
             MenuOf::Open(machine) => open_items(&app.ide().read(), machine.as_deref()),
             MenuOf::Project(ix) => project_items(app, *ix),
             MenuOf::Machine(name) => machine_items(app, name),
+            MenuOf::Thread(of, id) => vec![Item::choice("Rename", Action::RenameThread(of.clone(), id.clone()))],
             MenuOf::Document(id) => document_items(app, *id),
             MenuOf::Row(id) => row_items(app, id),
             MenuOf::Item(id) => tree_items(app, id),

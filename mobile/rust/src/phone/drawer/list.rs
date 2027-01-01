@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use agent_chat_ui::active::{DOT_SIZE, dot};
 use agent_chat_ui::brand::agent_logo;
 use agent_chat_ui::chat::{Family, ThreadSearch, families};
+use agent_chat_ui::renaming::ThreadMenu as _;
 use agent_chat_ui::spinner::Spinner;
 use agent_chat_ui::theme::Palette;
 use code_code_touch_kit::{BRANCH_LINE, Branch, TOUCH_TARGET, tree};
@@ -145,13 +146,14 @@ impl ThreadList {
         } else {
             gpui_kit::transparent_black()
         };
-        h_flex().flex_none().items_center().rounded_full().bg(background).child(open).child(close).into_any_element()
+        let content = h_flex().flex_none().items_center().rounded_full().bg(background).child(open).child(close);
+        self.with_menu(row, content)
     }
 
     /// The row of a thread active no longer, and the chat it is of.
     fn closed_row(&self, row: &Row, p: &Palette) -> AnyElement {
         let (title, chat, key) = (SharedString::from(&row.thread.title), SharedString::from(&row.chat.title), row.key.clone());
-        TileScale::Compact.button(part(row, "closed-threads"), [true; 4])
+        let content = TileScale::Compact.button(part(row, "closed-threads"), [true; 4])
             .accessibility_label(title.clone()).aria_description(chat.clone())
             .h(ROW_HEIGHT).flex_none().py_0().px(ROW_INSET).gap(px(12.)).rounded_full()
             .bg(gpui_kit::transparent_black())
@@ -160,8 +162,16 @@ impl ThreadList {
             .child(v_flex().min_w_0().flex_1().gap(px(2.))
                 .child(div().truncate().text_size(px(14.)).when(row.thread.state.lead, |title| title.text_color(p.lead)).child(title))
                 .child(div().truncate().text_size(px(12.)).text_color(p.muted_foreground).child(chat)))
-            .on_click(self.on_click(move |phone, window, cx| phone.select_thread(&key, window, cx)))
-            .into_any_element()
+            .on_click(self.on_click(move |phone, window, cx| phone.select_thread(&key, window, cx)));
+        self.with_menu(row, content)
+    }
+
+    /// `content`, all that `row` shows, which a long press opens the thread's menu on.
+    fn with_menu(&self, row: &Row, content: impl IntoElement) -> AnyElement {
+        let (phone, key) = (self.0.downgrade(), row.key.clone());
+        div().id(part(row, "drawer-thread-menu")).flex_none().child(content).thread_menu(row.thread.title.clone(), true, move |window, cx| {
+            let _ = phone.update(cx, |phone, cx| phone.rename_drawer_thread(&key, window, cx));
+        })
     }
 
     /// The button that lists more of the threads active no longer.

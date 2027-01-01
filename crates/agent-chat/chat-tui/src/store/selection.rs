@@ -639,6 +639,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_renamed_thread_has_its_title_at_once_and_the_one_before_when_that_fails() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let nowhere = agent_chat_connect::Where::Here { host_bin: "/nowhere/agent-chat-host".into() };
+        let (mut store, mut news) = Store::watching(runtime.handle().clone(), nowhere, Default::default());
+        store.workspace.threads = vec![thread("Old", |_| {})];
+        let id = ThreadId("Old".into());
+        let title = |store: &Store| store.thread(&id).unwrap().title.clone();
+        store.rename_thread(id.clone(), "New".into());
+        assert_eq!(title(&store), "New");
+        while title(&store) == "New" {
+            store.take(runtime.block_on(news.recv()).unwrap());
+        }
+        assert_eq!(title(&store), "Old");
+        let told = store.take_events();
+        assert!(matches!(told.as_slice(), [.., StoreEvent::Notify { error: true, .. }]), "{told:?}");
+    }
+
+    #[test]
     fn the_program_showing_the_chat_closes_its_threads() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let open = |thread: &mut Thread| {

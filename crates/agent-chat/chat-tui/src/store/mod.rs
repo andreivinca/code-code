@@ -17,12 +17,14 @@ use agent_chat_connect::Where;
 use agent_chat_model::active::{ActiveThread, ShownBefore, dots_of, history_of};
 use agent_chat_model::closing::{Closed, Closes, ClosingThreads, close_together};
 use agent_chat_model::limits::PlanLimits;
+use agent_chat_model::renaming::Renames;
 use agent_chat_model::scope::{ChatScope, CreationState, NewThreadRequest, PendingCreation};
 use agent_chat_model::threads::started_by;
 use agent_chat_model::{active, choice, turns};
 use loft_client::model::{ThreadModel, WorkspaceModel};
 use loft_client::{Client, ClientEvent};
 use loft_protocol::{ErrorBody, ErrorCode, Event, EventEnvelope, HarnessId, HarnessStatus, ItemId, ItemsPage, ModelInfo, Project, ProjectId, Request, Response, SlashCommandInfo, Snapshot, Thread, ThreadId, ThreadStatus, Topic, TurnId};
+use ratatui::layout::Position;
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -70,6 +72,8 @@ pub enum StoreEvent {
     CloseThread(ThreadId),
     /// Close these threads, one after the other, leaving open those something still runs of.
     CloseIdle(Vec<ThreadId>),
+    /// Open the menu of the thread at this place of the screen.
+    ShowThreadMenu(ThreadId, Position),
     /// The thread asked for changed, or where it works did: show its workspace.
     SelectWorkspace(ThreadId),
     /// Ask the user how the new thread is made, and answer [`Store::start_configured`].
@@ -173,6 +177,8 @@ pub struct Store {
     unmoved: HashMap<ThreadId, String>,
     /// The closes asked of the host that have not come back yet, in the order asked.
     closes: Closes,
+    /// The titles given to threads that the host has not answered for yet.
+    renames: Renames,
     /// The threads shown before the one shown now.
     shown_before: ShownBefore,
     unsent: HashMap<ThreadId, Vec<Outgoing>>,
@@ -240,6 +246,7 @@ impl Store {
             moving: HashSet::new(),
             unmoved: HashMap::new(),
             closes: Closes::sharing(kept.closing.clone()),
+            renames: Renames::default(),
             shown_before: ShownBefore::default(),
             unsent: HashMap::new(),
             models: HashMap::new(),
@@ -370,14 +377,18 @@ impl Store {
 
     /// Ask the host for `body`, then run `then` with its answer or why there is none.
     fn request_result(&self, body: Request, then: impl FnOnce(&mut Self, Result<Response, ErrorBody>) + Send + 'static) {
+        self.run(self.answer_to(body), then);
+    }
+
+    /// What the host answers to `body`, or why it does not.
+    fn answer_to(&self, body: Request) -> impl Future<Output = Result<Response, ErrorBody>> + Send + use<> {
         let client = self.client.clone();
-        let asking = async move {
+        async move {
             match client {
                 Some(client) => client.request(body).await,
                 None => Err(ErrorBody::new(ErrorCode::Internal, "The chat's host is not connected")),
             }
-        };
-        self.run(asking, then);
+        }
     }
 
     /// Ask the host for `body`; the user is told when it fails.
@@ -393,6 +404,7 @@ impl Store {
         match event {
             ClientEvent::Snapshot { sub_id, snapshot } if Some(sub_id) == self.workspace_sub => {
                 self.workspace.apply_snapshot(snapshot);
+                self.renames.keep(&mut self.workspace.threads);
                 self.on_threads_listed();
             }
             ClientEvent::Snapshot { sub_id, snapshot } => self.take_conversation(sub_id, snapshot),
@@ -511,6 +523,7 @@ impl Store {
         if !self.workspace.apply_event(event) {
             return;
         }
+        self.renames.keep(&mut self.workspace.threads);
         match &event.event {
             Event::ThreadUpdated { thread } | Event::ThreadCreated { thread } => {
                 // The conversation of the one that started it shows how it stands.

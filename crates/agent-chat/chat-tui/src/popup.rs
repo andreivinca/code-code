@@ -126,7 +126,10 @@ impl Popup {
             ThreadWorkspace::Worktree { branch, .. } => branch.clone(),
             _ => harness_name(&thread.harness).to_string(),
         };
-        let row = |thread: &Thread| Choice::new(row_title(thread), Action::SelectThread(thread.id.clone())).detail(detail(thread));
+        let row = |thread: &Thread| {
+            let id = thread.id.clone();
+            Choice::new(row_title(thread), Action::SelectThread(id.clone())).detail(detail(thread)).with_menu(move |at| Action::ShowThreadMenu(id.clone(), at))
+        };
         let has_idle = active.iter().any(|(_, thread)| store.selected() != Some(&thread.id) && !is_working(thread.status));
         let is_active = |thread: &Thread| active.iter().any(|(entry, _)| entry.id == thread.id);
         let mut closed: Vec<&Thread> = store.listed_threads().filter(|thread| in_history(thread) && !is_active(thread)).collect();

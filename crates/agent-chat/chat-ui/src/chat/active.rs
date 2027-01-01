@@ -23,6 +23,7 @@ use crate::active::{ActiveDot, DOT_SIZE, DotState, ThreadSet, dot, shown_dots};
 use crate::brand::agent_logo;
 use crate::closing::{ThreadClose, close_idle};
 use crate::press::ClaimsPress as _;
+use crate::renaming::{ThreadMenu as _, ThreadRename};
 use crate::spinner::Spinner;
 use crate::theme::Palette;
 
@@ -406,6 +407,8 @@ pub trait ThreadSwitch: Sized + 'static {
     fn select(&mut self, owner: &Self::Owner, id: ThreadId, cx: &mut Context<Self>);
     fn close(&mut self, owner: &Self::Owner, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>);
     fn close_idle(&mut self, cx: &mut Context<Self>);
+    /// Ask in `window` for a new title of the thread `id` of `owner`, closed or not.
+    fn rename(&mut self, owner: &Self::Owner, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>);
     /// Whether a thread another one started is on a branch under it, rather than where the
     /// order of [`rows`](Self::rows) puts it.
     fn is_tree(&self) -> bool {
@@ -554,8 +557,12 @@ pub trait ThreadSwitch: Sized + 'static {
     fn render_switch_row(&self, row: SwitchRow<Self::Owner>, closed: bool, selected: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let height = row.height();
         let SwitchRow { dot: dot_of, owner, project, key } = row;
-        let close_owner = owner.clone();
-        let (open_id, close_id) = (dot_of.id.clone(), dot_of.id.clone());
+        let (close_owner, renamed_owner) = (owner.clone(), owner.clone());
+        let (open_id, close_id, renamed_id) = (dot_of.id.clone(), dot_of.id.clone(), dot_of.id.clone());
+        let (list, title) = (cx.entity().downgrade(), dot_of.title.clone());
+        let rename = move |window: &mut Window, cx: &mut App| {
+            let _ = list.update(cx, |list, cx| list.rename(&renamed_owner, &renamed_id, window, cx));
+        };
         let word = dot_of.state.word().map(|word| {
             let label = div().flex_none().text_xs().child(word);
             match dot_of.state.status {
@@ -607,7 +614,10 @@ pub trait ThreadSwitch: Sized + 'static {
         content.claims_press().on_click(cx.listener(move |this, _, _, cx| {
             this.select(&owner, open_id.clone(), cx);
             cx.notify();
-        })).test_support().into_any_element()
+        }))
+        // The list the pointer opened would close with the menu once the pointer is over that.
+        .on_mouse_down(gpui_kit::MouseButton::Right, cx.listener(|this, _, _, cx| this.pin_list(cx)))
+        .test_support().thread_menu(title, p.phone, rename)
     }
 }
 
@@ -662,6 +672,10 @@ impl ThreadSwitch for ChatView {
         let idle = self.store.read(cx).idle_threads();
         let threads = idle.into_iter().map(|id| ThreadClose::of_chat(self.store.clone(), id, cx)).collect();
         close_idle(threads, cx);
+    }
+
+    fn rename(&mut self, _: &(), id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        ThreadRename::new(self.store.clone(), id.clone()).ask(window, cx);
     }
 }
 

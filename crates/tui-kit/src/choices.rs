@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::Color;
 
 use crate::{ListState, Painter, TextField, text, theme};
@@ -29,6 +29,8 @@ pub struct Choice<A> {
     action: Option<A>,
     /// What Delete does to it.
     delete: Option<A>,
+    /// What the right button does to it, which opens a menu at the place given.
+    menu: Option<Box<dyn Fn(Position) -> A>>,
     /// It is what is chosen now.
     is_chosen: bool,
     /// It only says something: it stays whatever is searched.
@@ -42,7 +44,7 @@ impl<A> Choice<A> {
 
     /// A row that only says something.
     pub fn says(label: impl Into<String>) -> Self {
-        Self { section: "".into(), branch: String::new(), mark: (" ", theme::MUTED), label: label.into(), detail: String::new(), action: None, delete: None, is_chosen: false, is_note: true }
+        Self { section: "".into(), branch: String::new(), mark: (" ", theme::MUTED), label: label.into(), detail: String::new(), action: None, delete: None, menu: None, is_chosen: false, is_note: true }
     }
 
     pub fn under(self, section: impl Into<Cow<'static, str>>) -> Self {
@@ -70,6 +72,10 @@ impl<A> Choice<A> {
 
     pub fn deletes(self, delete: A) -> Self {
         Self { delete: Some(delete), ..self }
+    }
+
+    pub fn with_menu(self, menu: impl Fn(Position) -> A + 'static) -> Self {
+        Self { menu: Some(Box::new(menu)), ..self }
     }
 
     /// It, to be chosen only when it `can`.
@@ -258,7 +264,10 @@ impl<A: Clone> Choice<A> {
         let mut color = theme::MUTED;
         if let Some(action) = &self.action {
             color = theme::FOREGROUND;
-            painter.hits.add(row, action.clone());
+            match &self.menu {
+                Some(menu) => painter.hits.add_with_menu(row, action.clone(), menu(Position { x: row.x + 3, y: row.y + 1 })),
+                None => painter.hits.add(row, action.clone()),
+            }
             if selected {
                 painter.select_row(row);
             } else if painter.is_hovered(row) {

@@ -397,3 +397,24 @@ fn what_happens_in_watched_threads_is_logged() {
         }
     });
 }
+
+#[test]
+fn any_thread_of_the_chat_is_renamed_even_closed_and_not_the_last() {
+    play(|fixture| async move {
+        let closed = fixture.start("first", None).await;
+        fixture.rests_after(&closed, 1).await;
+        fixture.request(Request::SetThreadActive { thread_id: ThreadId(closed.clone()), activity: ThreadActivity::Close, stop: false }).await;
+        let latest = fixture.start("second", None).await;
+        fixture.rests_after(&latest, 1).await;
+
+        let rename = async |title: &str| {
+            let link = fixture.link().await;
+            crate::control::configure(link, fixture.chat.clone(), Some(closed.clone()), Settings::default(), Some(title.to_owned()), None, None).await
+        };
+        rename("Release notes").await.unwrap();
+        assert!(rename(" ").await.is_err(), "a thread has a title");
+        let listed = threads::list(fixture.link().await, fixture.chat.clone()).await.unwrap();
+        let told: Vec<_> = listed.as_array().unwrap().iter().map(|thread| (thread["thread_id"].as_str().unwrap(), thread["title"].as_str().unwrap(), thread["active"].as_bool().unwrap())).collect();
+        assert!(told.contains(&(&closed, "Release notes", false)) && told.contains(&(&latest, "second", true)), "{told:?}");
+    });
+}

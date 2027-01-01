@@ -613,6 +613,53 @@ fn the_drawer_closes_background_and_visible_threads_without_leaving_the_list(cx:
     }
 }
 
+/// Long press `row`, of the thread called `before`, and have it called `title`.
+#[track_caller]
+fn rename_from(fixture: &Fixture, row: ElementId, before: &str, title: &str, cx: &mut TestAppContext) {
+    fixture.long_press(row, cx);
+    fixture.wait("sheet-title", false, cx);
+    cx.update_window(fixture.window, |_, window, _| assert_eq!(window.find("sheet-title").label(), Some(before))).unwrap();
+    fixture.tap_label("Rename", cx);
+    fixture.wait("thread-title", false, cx);
+    fixture.type_text(title, cx);
+    fixture.tap("ok", cx);
+    fixture.wait("thread-title", true, cx);
+}
+
+#[gpui_kit::test]
+fn a_long_press_renames_a_thread_in_the_drawer_and_in_the_chat_s_list(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let host = fixture.machine.host();
+    let home = fixture.machine.home().to_string_lossy().into_owned();
+    let id = fixture.runtime.block_on(host.draft_thread(home.clone(), None, "Plan")).unwrap();
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    let set = |activity| {
+        fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive { thread_id: id.clone(), activity, stop: false })).unwrap();
+    };
+    let key = |list: &'static str| ElementId::NamedChild(ElementId::from(list).into(), format!("{}/{}", fixture.profile.id, id).into());
+    let titled = |title: &str| fixture.threads_in(&home).iter().any(|thread| thread.id == id && thread.title == title);
+    set(loft_protocol::ThreadActivity::Open);
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait(key("active-threads"), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let opened = fixture.machine.calls("OpenChat");
+    rename_from(&fixture, key("active-threads"), "Plan", "While active", cx);
+    fixture.wait_until("the active thread is renamed", || titled("While active"), cx);
+    set(loft_protocol::ThreadActivity::Close);
+    rename_from(&fixture, key("closed-threads"), "While active", "Once closed", cx);
+    fixture.wait_until("the closed thread is renamed", || titled("Once closed"), cx);
+    assert!(fixture.drawer_open(cx));
+    assert_eq!(fixture.machine.calls("OpenChat"), opened);
+
+    assert!(fixture.back(cx), "the drawer lost the keys to the dialog");
+    assert!(!fixture.drawer_open(cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("thread-drawer-panel", true, cx);
+    fixture.tap(fixture.of_machine("lead-of-{id}"), cx);
+    rename_from(&fixture, SharedString::from(format!("thread-{id}")).into(), "Once closed", "From the list", cx);
+    fixture.wait_until("the listed thread is renamed", || titled("From the list"), cx);
+}
+
 #[gpui_kit::test]
 fn the_drawer_asks_before_closing_a_thread_whose_agent_is_at_work(cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);

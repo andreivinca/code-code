@@ -12,6 +12,7 @@ use std::rc::Rc;
 use agent_chat_ui::active::{ActiveDot, shown_dots};
 use agent_chat_ui::chat::ThreadSearch;
 use agent_chat_ui::closing::ThreadClose;
+use agent_chat_ui::renaming::ThreadRename;
 use code_code_core::machine_name::through_all;
 use gpui_kit::base::Sheet;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
@@ -110,6 +111,11 @@ impl Drawer {
     /// The active thread `key`, while it is one.
     fn active_thread(&self, key: &SharedString) -> Option<&Row> {
         self.active.iter().flat_map(|section| &section.rows).find(|row| &row.key == key)
+    }
+
+    /// The thread `key`, active or closed, while it is listed.
+    fn thread(&self, key: &SharedString) -> Option<&Row> {
+        self.active_thread(key).or_else(|| self.closed.iter().find(|row| &row.key == key))
     }
 
     /// Forget what it listed, once it slid away.
@@ -229,7 +235,7 @@ impl Phone {
             return;
         }
         // A host update may have removed the thread since the press began.
-        let Some(row) = self.drawer.active_thread(key).or_else(|| self.drawer.closed.iter().find(|row| &row.key == key)) else {
+        let Some(row) = self.drawer.thread(key) else {
             return;
         };
         self.show_thread(row.chat.place.clone(), row.thread.id.clone(), window, cx);
@@ -249,6 +255,17 @@ impl Phone {
         {
             let closer = ChatCloser::new(machine.downgrade(), row.chat.project());
             ThreadClose::new(store, Rc::new(closer), row.thread.id.clone()).ask(window, cx);
+        }
+    }
+
+    /// Ask for a new title of the thread `key`, active or closed; the watch of its machine
+    /// renames it without opening its chat.
+    fn rename_drawer_thread(&mut self, key: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.drawer.thread(key) else {
+            return;
+        };
+        if let Some(store) = self.agents.read(cx).store(row.machine()) {
+            ThreadRename::new(store.clone(), row.thread.id.clone()).ask(window, cx);
         }
     }
 

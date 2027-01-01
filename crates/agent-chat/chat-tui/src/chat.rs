@@ -291,7 +291,7 @@ impl Chat {
 
     pub fn perform(&mut self, action: Action) {
         // What was chosen from a list closes it, except closing threads one after another.
-        let stays = matches!(action, Action::Nothing | Action::StopTask(_) | Action::CloseThread(_) | Action::CloseIdle | Action::LoadMore);
+        let stays = matches!(action, Action::Nothing | Action::StopTask(_) | Action::CloseThread(_) | Action::CloseIdle | Action::ShowThreadMenu(..) | Action::LoadMore);
         if !stays {
             self.popup = None;
         }
@@ -326,6 +326,7 @@ impl Chat {
             }
             Action::CloseThread(id) => self.store.ask(StoreEvent::CloseThread(id)),
             Action::CloseIdle => self.store.close_idle(),
+            Action::ShowThreadMenu(id, at) => self.store.ask(StoreEvent::ShowThreadMenu(id, at)),
             Action::NewThread => self.store.new_thread(),
             Action::Send => self.send(Delivery::Queued),
             Action::Detach(ix) => self.composer.detach(ix),
@@ -486,6 +487,14 @@ impl Chat {
             _ => {}
         }
         self.settle();
+    }
+
+    /// Press the right button at `position`; whether what is there has a menu, which opens.
+    pub fn press_right(&mut self, position: Position) -> bool {
+        let menu = self.hits.menu(position);
+        let has_menu = menu.is_some();
+        self.perform(menu.unwrap_or(Action::Nothing));
+        has_menu
     }
 
     fn press(&mut self, position: Position, clicks: u8) {

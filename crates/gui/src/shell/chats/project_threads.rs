@@ -12,6 +12,7 @@ use agent_chat_ui::active::{ActiveDot, ActiveThreads as _, DotState, ThreadSet};
 use agent_chat_ui::chat::{ChatView, SwitchRow};
 use agent_chat_ui::closing::{ThreadClose, close_idle, closing_as_idle};
 use agent_chat_ui::project_threads::ChatScope;
+use agent_chat_ui::renaming::ThreadRename;
 use agent_chat_ui::store::AppStore;
 use code_code_chat::kept::KeptChat;
 use code_code_chat::link::Opener;
@@ -417,6 +418,14 @@ impl ProjectThreads {
         let idle = closing_as_idle(self.rows(ThreadSet::Active, cx), |row| (&row.dot.id, row.dot.started_by.as_ref()), |row| row.dot.state.can_close_as_idle());
         let threads = idle.into_iter().filter_map(|row| self.closing(&row.owner, &row.dot.id, cx)).collect();
         close_idle(threads, cx);
+    }
+
+    /// Ask in `window` for a new title of the thread `id` of the chat of `owner`, open in this
+    /// window or not: its host is watched.
+    pub fn rename(&mut self, owner: &ThreadOwner, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(store) = self.agents.store(owner.machine()) {
+            ThreadRename::new(store.clone(), id.clone()).ask(window, cx);
+        }
     }
 
     /// Start a new thread in the chat shown last, else in that of the project shown.

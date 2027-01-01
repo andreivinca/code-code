@@ -44,6 +44,7 @@ mod panel_keys;
 mod program;
 mod project_picker;
 mod projects_panel;
+mod renaming;
 mod thread_switch;
 mod thread_workspaces;
 

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_chat_model::closing::Question;
+use agent_chat_model::renaming::new_title;
 use agent_chat_tui::{Action as ChatAction, PopupOf, StoreEvent};
 use code_code_chat::branches;
 use code_code_core::Ide;
@@ -18,7 +19,7 @@ use loft_protocol::ThreadId;
 use super::{App, Message};
 use crate::chats::{ChatOf, Chats, shown_thread};
 use crate::layout::Panel;
-use crate::overlays::Prompt;
+use crate::overlays::{MenuOf, Prompt};
 
 /// What of a thread's workspace a chat asks to show.
 #[derive(Clone)]
@@ -66,6 +67,7 @@ impl App {
                 let left = threads.into_iter().filter(|id| Some(id) != shown.as_ref());
                 self.close_idle_threads(left.map(|id| (of.clone(), id)).collect());
             }
+            StoreEvent::ShowThreadMenu(id, at) => self.show_menu(MenuOf::Thread(of, id), at),
             StoreEvent::SelectWorkspace(id) => {
                 if let ChatOf::Project(project) = of {
                     self.show_thread_workspace(project, id);
@@ -222,6 +224,31 @@ impl App {
                     app.closing(of, id, true, |_, _, _, _| {});
                 }
             }));
+        });
+    }
+
+    /// Ask for a new title of the thread `id` of the chat of `of`, open here or not.
+    pub(super) fn ask_for_new_title(&mut self, of: ChatOf, id: ThreadId) {
+        let current = self.chats.title_of(&of, &id);
+        let question = format!("Rename {current}");
+        self.ask(Prompt::text(question, &current.clone(), move |app, typed| {
+            if let Some(title) = new_title(&current, &typed) {
+                app.rename_thread(of, id, title);
+            }
+        }));
+    }
+
+    /// Call the thread `id` of the chat of `of` `title`, which the lists show at once; it has
+    /// its title of before again when its host does not take that.
+    fn rename_thread(&mut self, of: ChatOf, id: ThreadId, title: String) {
+        let Some(renaming) = self.chats.rename_thread(&of, &id, title) else {
+            return self.tell("Could not rename the thread", "Its machine is not connected.");
+        };
+        self.after(renaming, move |app, answer| {
+            app.chats.answered_rename(&of, &id, answer.is_ok());
+            if let Err(error) = answer {
+                app.tell("Could not rename the thread", error);
+            }
         });
     }
 

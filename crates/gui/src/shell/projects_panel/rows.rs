@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use agent_chat_ui::active::{ActiveDot, DOT_SIZE, dot as thread_dot};
 use agent_chat_ui::chat::{Family, families};
+use agent_chat_ui::renaming::ThreadMenu as _;
 use agent_chat_ui::store::request_in;
 use agent_chat_ui::theme::Palette;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -210,6 +211,8 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, room: DotRoom, s
     let active_bg = theme.list_active;
     let tooltip = thread_tooltip(tree.threads, owner, &thread);
     let (threads, close_owner) = (tree.threads.clone(), owner.clone());
+    let (renamer, renamed_owner, renamed_id) = (tree.threads.clone(), ThreadOwner::Project(owner.clone()), thread.id.clone());
+    let menu_title = thread.title.clone();
     let close_id = thread.id;
     let id = close_id.0.clone();
     let chosen = tree.is_chosen(&Choice::Thread(ix, close_id.clone()));
@@ -244,7 +247,7 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, room: DotRoom, s
             let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&owner, id.clone(), cx));
         })
         .test_support()
-        .into_any_element()
+        .thread_menu(menu_title, palette.phone, move |window, cx| renamer.update(cx, |threads, cx| threads.rename(&renamed_owner, &renamed_id, window, cx)))
 }
 
 /// The button that starts a thread in the chat of the project `owner` at `ix`, shown while

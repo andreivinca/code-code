@@ -40,6 +40,7 @@ pub mod project_threads;
 // uses stay, so taking a newer version stays a copy.
 #[allow(dead_code)]
 mod press;
+pub mod renaming;
 mod shell_highlight;
 pub mod spinner;
 // Copied from Agentloft with little or no change: the parts only its full app

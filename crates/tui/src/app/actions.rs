@@ -82,6 +82,7 @@ pub enum Action {
     ShowLead(Option<String>),
     ShowThread(ChatOf, ThreadId),
     CloseThread(ChatOf, ThreadId),
+    RenameThread(ChatOf, ThreadId),
     /// Start a thread in the chat of the project.
     NewThread(ProjectRef),
     NewThreadInShown,
@@ -321,6 +322,7 @@ impl App {
                 self.show_thread(of, id);
             }
             Action::CloseThread(of, id) => self.close_thread(of, id),
+            Action::RenameThread(of, id) => self.ask_for_new_title(of, id),
             Action::NewThread(project) => self.new_thread(project),
             Action::NewThreadInShown => {
                 if let Some(project) = self.project_shown() {
@@ -536,7 +538,7 @@ impl App {
     }
 
     /// Show `menu`'s choices at `at`, unless it has none.
-    fn show_menu(&mut self, of: MenuOf, at: Position) {
+    pub(super) fn show_menu(&mut self, of: MenuOf, at: Position) {
         let menu = Menu::of(self, &of, at);
         if !menu.is_empty() {
             self.overlay = Some(Overlay::Menu(menu));

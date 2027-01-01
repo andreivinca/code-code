@@ -127,7 +127,7 @@ export const tools: Groups = {
     close_chat_thread:
       "Close a thread with its agent, the threads it started and what runs in its own worktree, saying what still runs first.",
     set_chat_thread:
-      "Change a thread’s agent, model, effort, permission mode, title or workspace.",
+      "Rename a thread, or change its agent, model, effort, permission mode or workspace.",
     list_chat_models: "List the models and reasoning efforts an agent offers.",
     answer_chat_request:
       "Answer an approval, a question or a plan an agent waits on.",

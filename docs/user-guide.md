@@ -153,6 +153,8 @@ Open a nested folder separately to use its own Makefile.
   by title, project or machine. Below the active threads, **Load more** shows six more
   closed threads at a time. Select one to read it: it stays closed, with the project's own files,
   and **Reopen** in place of the composer opens it again.
+  A right click on a thread, here, in the Projects panel or in the Lead's list, renames it, whether it is open or
+  closed and on whichever machine. It keeps the name you gave: none is made for it from its messages any more.
   Hold **Ctrl** and press **Tab** to cycle through active threads, in the order you last used them, or **Shift+Tab** to go
   backwards. Release **Ctrl** to open the highlighted thread or press **Escape** to cancel.
   Choose a thread to switch to its project and workspace. If Chat is hidden, it stays hidden,
@@ -216,7 +218,7 @@ Open a nested folder separately to use its own Makefile.
   runs. Codex also leaves running the command it waited for when you stop its turn. A queued message's pencil puts it back in the composer to edit.
   The chat's own commands are the same in the window, on the phone and in the terminal: `/new` starts a thread, `/threads` lists them,
   `/model`, `/effort` and `/mode` choose how the agent runs, `/usage`, `/diff` and `/artifacts` show what
-  their buttons do, `/rename` and a name names the thread, `/reconnect` starts the agent again on the next message.
+  their buttons do, `/rename` and a name names the thread (as a right click on it in a list does, or a long press on the phone), `/reconnect` starts the agent again on the next message.
   `/btw` and a question asks it on the side: it goes to a thread of its own, listed under this one,
   which starts as a fork that knows the conversation so far, while the agent here goes on undisturbed. Every
   other `/btw` from the same thread goes to that same side thread, and `/btw` alone only shows it. It
@@ -730,7 +732,8 @@ copied may not reach the clipboard from the older console window.
   **Load more** shows older closed threads, Delete or × closes an
   active one, which leaves the list at once and comes back when something of it still runs, to ask
   first, and **Close idle** closes all that
-  are neither shown nor at work and run nothing. **+** starts a
+  are neither shown nor at work and run nothing. A right click on a thread, in any list that has it,
+  renames it. **+** starts a
   thread in the project shown. How many agents work is said before the dots.
 - **Projects:** each project's active threads hang under it, those an agent started under the one
   that started them, and a machine's projects under the
