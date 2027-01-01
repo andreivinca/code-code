@@ -50,6 +50,9 @@ impl Ide {
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future as _;
+    use std::pin::pin;
+    use std::task::{Context, Waker};
     use std::time::{Duration, Instant};
 
     use crate::ide::thread_workspaces::tests::{edit, id_of, in_checkout, opened, own_workspace, repository};
@@ -88,6 +91,28 @@ mod tests {
         let again = own_workspace(&ide, &binding).unwrap();
         assert_ne!(id_of(&again), id_of(&own));
         assert_eq!(again.read().dirty_count(), 0);
+    }
+
+    #[test]
+    fn a_workspace_asked_for_before_it_was_closed_stays_closed() {
+        let scratch = Scratch::new("close-while-opening");
+        let (app, checkout) = repository(&scratch);
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, path) = opened(&ide, &app);
+        let owner = ide.read().projects()[ix].reference();
+        let binding = in_checkout("t1", &path, &checkout, 1);
+        own_workspace(&ide, &binding).unwrap();
+        let loaded = ide.read().loaded_here().len();
+
+        let mut opening = pin!(Ide::thread_workspace(&ide, binding.clone()));
+        assert!(opening.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        ide.update(|ide| ide.close_thread_workspace(&owner, "t1"));
+        let Err(error) = runtime::block_on(opening) else {
+            panic!("the workspace opened again");
+        };
+        assert!(error.to_string().contains("closed meanwhile"), "{error:#}");
+        assert_eq!(ide.read().loaded_here().len(), loaded - 1);
+        own_workspace(&ide, &binding).unwrap();
     }
 
     #[test]

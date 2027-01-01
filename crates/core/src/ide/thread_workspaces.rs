@@ -121,6 +121,8 @@ struct PreparedTarget {
     generation: u64,
     key: WorkspaceKey,
     binding: Option<ThreadBinding>,
+    /// Whether the thread's workspace was open when it was asked for.
+    was_open: bool,
 }
 
 /// A request checked on the engine's thread; what is left to read off it.
@@ -128,6 +130,8 @@ struct Plan {
     owner: ProjectRef,
     generation: u64,
     binding: Option<ThreadBinding>,
+    /// Whether the thread's workspace is open already.
+    is_open: bool,
     inspect: Inspect,
 }
 
@@ -170,9 +174,9 @@ impl Ide {
     /// project's workspaces were said before, a checkout inspected off the engine's
     /// thread, then all checked again as it is installed.
     pub async fn resolve_workspace(ide: &Model<Ide>, request: WorkspaceRequest) -> anyhow::Result<ResolvedWorkspace> {
-        let Plan { owner, generation, binding, inspect } = ide.update(|ide| ide.plan(request))?;
+        let Plan { owner, generation, binding, is_open, inspect } = ide.update(|ide| ide.plan(request))?;
         let key = runtime::background(move || inspect.key()).await?;
-        ide.update(|ide| ide.resolve_prepared(PreparedTarget { owner, generation, key, binding }))
+        ide.update(|ide| ide.resolve_prepared(PreparedTarget { owner, generation, key, binding, was_open: is_open }))
     }
 
     /// The workspace the thread of `binding` works in, of the project of this machine it
@@ -188,16 +192,19 @@ impl Ide {
 
     /// Install `prepared`: when its project is still the one it was prepared for and the
     /// thread's binding is still the newest heard of, the workspace it names, opened the
-    /// first time, then kept as long as the project is open. Nothing is shown.
+    /// first time, then kept as long as the project is open. One that was open when it was
+    /// asked for and closed since stays closed. Nothing is shown.
     fn resolve_prepared(&mut self, prepared: PreparedTarget) -> anyhow::Result<ResolvedWorkspace> {
-        let PreparedTarget { owner, generation, key, binding } = prepared;
+        let PreparedTarget { owner, generation, key, binding, was_open } = prepared;
         let ix = self.index_of(&owner)?;
         anyhow::ensure!(self.projects[ix].generation == generation, "{} was closed meanwhile", owner.path.display());
         let Some(binding) = binding else {
             let handle = self.original_handle(ix)?;
             return Ok(ResolvedWorkspace { owner, thread: None, revision: None, key: WorkspaceKey::Original, handle });
         };
-        self.projects[ix].registry.check_assignment(&key, &binding)?;
+        let registry = &self.projects[ix].registry;
+        registry.check_assignment(&key, &binding)?;
+        anyhow::ensure!(!was_open || registry.assignment(&binding.thread).is_some(), "Thread {}'s workspace was closed meanwhile", binding.thread);
         let handle = match &key {
             WorkspaceKey::Original => self.original_handle(ix)?,
             key => match self.projects[ix].registry.child(key) {
@@ -237,7 +244,7 @@ impl Ide {
             WorkspaceRequest::Original(owner) => {
                 let ix = self.index_of(&owner)?;
                 let generation = self.projects[ix].generation;
-                return Ok(Plan { owner, generation, binding: None, inspect: Inspect::Known(WorkspaceKey::Original) });
+                return Ok(Plan { owner, generation, binding: None, is_open: false, inspect: Inspect::Known(WorkspaceKey::Original) });
             }
             WorkspaceRequest::Bound { owner, binding } => (owner, *binding),
         };
@@ -259,7 +266,8 @@ impl Ide {
             }
         };
         let generation = project.generation;
-        Ok(Plan { owner, generation, binding: Some(binding), inspect })
+        let is_open = project.registry.assignment(&binding.thread).is_some();
+        Ok(Plan { owner, generation, binding: Some(binding), is_open, inspect })
     }
 
     /// The original workspace of the project at `ix` as frontends hold it, loaded if
