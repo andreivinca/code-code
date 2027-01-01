@@ -26,7 +26,7 @@ use code_code_core::plugin::{Capabilities, FOLDER_KIND};
 use code_code_core::plugin::icons::KindLook;
 #[cfg(test)]
 use code_code_core::plugin::remote::MachineChange;
-use code_code_core::plugin::remote::{RemoteProjectInfo, ReviewedClose, UnsavedDocument};
+use code_code_core::plugin::remote::{Blocked, Caller, CallerChange, Callers, Connected, RemoteProjectInfo, ReviewedClose, UnsavedDocument};
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session};
 use code_code_remote_protocol::ServerMessage;
@@ -46,6 +46,12 @@ use crate::profiles::Profile;
 use serve::say;
 use server::Server;
 use terminals::Shell;
+
+/// The computer, as its code-code names it.
+const COMPUTER: &str = "me@scripted";
+
+/// The computer connected to it besides the phone.
+pub(crate) const LAPTOP: &str = "me@laptop";
 
 /// The fingerprint of the machine's host key, trusted on the first connection.
 pub const FINGERPRINT: &str = "SHA256:c2NyaXB0ZWQgbWFjaGluZSBob3N0IGtleQ";
@@ -95,6 +101,10 @@ struct State {
     machines: Vec<(String, ScriptedMachine)>,
     /// The connections watching the machines added, each by what goes to it.
     machine_watchers: Vec<mpsc::UnboundedSender<Value>>,
+    /// Who connects to it, as it says: a laptop, for the phone to find.
+    callers: Callers,
+    /// The connections watching that, each by what goes to it.
+    caller_watchers: Vec<mpsc::UnboundedSender<Value>>,
     /// Whether the project runs.
     running: bool,
     /// Whether it runs under the debugger.
@@ -170,6 +180,8 @@ impl ScriptedMachine {
             watchers: Vec::new(),
             machines: Vec::new(),
             machine_watchers: Vec::new(),
+            callers: callers(),
+            caller_watchers: Vec::new(),
             running: false,
             tells_phone: false,
             debugging: false,
@@ -263,6 +275,7 @@ impl ScriptedMachine {
         state.connections.abort_all();
         state.watchers.clear();
         state.machine_watchers.clear();
+        state.caller_watchers.clear();
     }
 
     /// The machine is turned off, ending every connection to it, or on again.
@@ -405,7 +418,7 @@ impl ScriptedMachine {
 
     /// A connection to its code-code, without SSH.
     pub async fn connect(&self) -> Result<(Session, mpsc::UnboundedReceiver<Event>)> {
-        Session::connect(self.open(), "phone").await
+        Session::connect(self.open(), &self.own()).await
     }
 
     /// The byte stream of a new connection to its code-code.
@@ -477,6 +490,21 @@ impl State {
         }
     }
 
+    /// Do what `change` says about the laptop that connects to it, and tell those who watch.
+    fn change_callers(&mut self, change: CallerChange) {
+        let Callers { connected, blocked, .. } = &mut self.callers;
+        match change {
+            CallerChange::Remove(name) => connected.retain(|client| client.caller.key() != name),
+            CallerChange::Block(name) => {
+                let kept_out = connected.extract_if(.., |client| client.caller.key() == name);
+                blocked.extend(kept_out.map(|client| Blocked { caller: client.caller, since_ms: client.since_ms }));
+            }
+            CallerChange::Unblock(name) => blocked.retain(|blocked| blocked.caller.key() != name),
+        }
+        let callers = ServerMessage::Callers(self.callers.clone());
+        self.caller_watchers.retain(|watcher| watcher.send(json!(callers)).is_ok());
+    }
+
     /// Take the project at `path` off the list.
     fn close(&mut self, path: &Path) {
         self.projects.retain(|project| project.path != path);
@@ -484,7 +512,17 @@ impl State {
     }
 }
 
+/// Who connects to a scripted machine from the start: a laptop.
+fn callers() -> Callers {
+    let named = |computer: &str| Caller { identity: Some(computer.to_owned()), ..Caller::named(computer) };
+    Callers { own: named(COMPUTER), connected: vec![Connected { caller: named(LAPTOP), through: None, since_ms: 0 }], blocked: Vec::new() }
+}
+
 impl Dial for ScriptedMachine {
+    fn own(&self) -> Caller {
+        Caller { phone: true, ..Caller::named("phone") }
+    }
+
     /// The scripted machine, whatever the profile's address; its host key is
     /// [`FINGERPRINT`] until it changes, trusted on the first connection as a
     /// real machine's is.

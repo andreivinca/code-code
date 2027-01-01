@@ -22,6 +22,7 @@ use crate::chat::ChatLink;
 use crate::core_seat::CoreSeat;
 use crate::events::{Events, FrontendId, WorkspaceId};
 use crate::ide::{ProjectRef, ThreadBinding};
+pub use crate::plugin::callers::{Blocked, Caller, CallerChange, Callers, Connected, Dismissal};
 pub use crate::plugin::machine_load::{LoadBar, LoadRefresh, MachineLoad, Usage};
 use crate::plugin::view::{Form, FormValues};
 use crate::plugin::{PreparedThread, ThreadChoices};
@@ -70,6 +71,12 @@ pub trait RemotePlugin {
     /// connected to, and started when none runs, once the UI connects it. `None` for a
     /// plugin that reaches other machines only.
     fn core(&self, _events: &Events) -> Option<Rc<dyn Core>> {
+        None
+    }
+
+    /// This code-code, as it says it is to the machines it connects to; `None` for a plugin
+    /// that says nothing of it.
+    fn own_caller(&self) -> Option<Caller> {
         None
     }
 
@@ -170,6 +177,17 @@ pub trait RemoteMachine {
 
     /// Whether the user is to see that it measures itself again ([`Self::refresh_load`]).
     fn is_refreshing_load(&self) -> bool;
+
+    /// Who connects to it, as it last said ([`Event::CallersChanged`](crate::events::Event::CallersChanged));
+    /// `None` while not connected, until it has said, or when its code-code is too old to say.
+    fn callers(&self) -> Option<Callers>;
+
+    /// Have it do what `change` says about one that connects to it.
+    fn change_callers(&self, change: CallerChange) -> LocalFuture<anyhow::Result<()>>;
+
+    /// Says each time it removed this machine from those that connect to it: this one is to
+    /// take it out of those it added. Asked once, when the engine takes the machine.
+    fn removals(&self) -> Receiver<()>;
 
     /// Connect, unless connected or connecting; its projects come in [`Self::projects`].
     fn connect(&self);

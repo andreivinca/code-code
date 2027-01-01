@@ -172,6 +172,8 @@ impl Shell {
                 self.projects.update(cx, |_, cx| cx.notify());
             }
             Event::MachineLoadChanged => self.projects.update(cx, |_, cx| cx.notify()),
+            Event::CallersChanged => cx.notify(),
+            Event::ClientDismissed { .. } => {}
             Event::DiskChanged { workspace, structure } => {
                 if let Some(view) = self.views.get(&workspace).cloned() {
                     view.update(cx, |view, cx| view.on_disk_changed(structure, cx));

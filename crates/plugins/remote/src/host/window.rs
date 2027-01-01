@@ -62,7 +62,7 @@ mod tests {
     use code_code_core::ide::{ProjectRef, ProjectsView, WorkspaceRequest};
     use code_code_core::machine_name::HERE;
     use code_code_core::plugin::Plugins;
-    use code_code_core::plugin::remote::{AgentTools, Connection, Flow as _, FlowAnswer, FlowStep, Found, MachineChange, Window};
+    use code_code_core::plugin::remote::{AgentTools, Caller, CallerChange, Connection, Flow as _, FlowAnswer, FlowStep, Found, MachineChange, Window};
     use code_code_core::runtime::{self, LocalFuture, Model};
     use code_code_core::state::AppState;
     use code_code_core::testing::Scratch;
@@ -319,7 +319,7 @@ mod tests {
         let events = there.ide.read().events().subscribe();
         let (client, _answers) = session_in_process(&there.ide, there.tools());
         runtime::block_on(async {
-            client.send(protocol::hello("me@here")).await.unwrap();
+            client.send(protocol::hello(&Caller::named("me@here"))).await.unwrap();
             let attaching = ClientMessage::Request { id: 1, request: calls::attach_window(Vec::new()).split().0 };
             client.send(protocol::encode(&attaching).unwrap()).await.unwrap();
             until("the window is attached", || there.ide.read().window_in_front().is_some()).await;
@@ -356,6 +356,100 @@ mod tests {
 
             there.ide.read().request_stop(false).unwrap();
             while !matches!(events.recv().await.unwrap(), Event::StopRequested) {}
+        });
+    }
+
+    /// The engine of the code-code `own`, with the machine there added as `workpc` once it is
+    /// connected; with its connections.
+    async fn parent_of(there: &There, own: &Caller) -> (Model<Ide>, Hosts) {
+        let plugin = RemoteCodeCodePlugin::of(own.clone());
+        let hosts = plugin.hosts.clone();
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), vec![Box::new(plugin)]));
+        ide.update(|ide| ide.change_machines(MachineChange::Add { plugin: PLUGIN.into(), saved: json!({ "host": "workpc" }) })).unwrap();
+        connect_parent(there, own, &ide, &hosts);
+        until("the parent is connected", || parents(&there.ide).contains(&own.computer)).await;
+        (ide, hosts)
+    }
+
+    /// Have `ide`, of the code-code `own`, connect to the machine there, added as `workpc`.
+    fn connect_parent(there: &There, own: &Caller, ide: &Model<Ide>, hosts: &Hosts) {
+        let events = ide.read().events().clone();
+        hosts.reach_by("workpc", there.connected_by(own, "workpc", there.tools(), events));
+        ide.read().machine("workpc").unwrap().connect();
+    }
+
+    fn parents(ide: &Model<Ide>) -> Vec<String> {
+        ide.read().callers().unwrap().parents().iter().map(|parent| parent.caller.computer.clone()).collect()
+    }
+
+    fn laptop() -> Caller {
+        Caller { identity: Some("laptop".into()), ..Caller::named("me@laptop") }
+    }
+
+    #[test]
+    fn a_parent_that_is_removed_takes_the_machine_out_of_its_list() {
+        let there = There::new("parent-removed");
+        runtime::block_on(async {
+            let (ide, hosts) = parent_of(&there, &laptop()).await;
+            let events = ide.read().events().subscribe();
+            let removing = there.ide.update(|ide| ide.change_callers(CallerChange::Remove("me@laptop".into())));
+            removing.await.unwrap();
+            until("the machine left the parent's list", || names(&ide).is_empty() && parents(&there.ide).is_empty()).await;
+            let told = std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event, Event::Error { message, .. } if message.contains("workpc removed this machine")));
+            assert!(told, "the parent's user was not told why");
+            assert!(hosts.added_machine("workpc").is_none());
+        });
+    }
+
+    #[test]
+    fn a_blocked_parent_is_kept_out_until_it_is_unblocked() {
+        let there = There::new("parent-blocked");
+        runtime::block_on(async {
+            let (ide, hosts) = parent_of(&there, &laptop()).await;
+            let kept_out = || matches!(ide.read().machine("workpc").unwrap().connection(), Connection::Offline(reason) if reason.contains("blocked this machine"));
+            let blocking = there.ide.update(|ide| ide.change_callers(CallerChange::Block("me@laptop".into())));
+            blocking.await.unwrap();
+            until("the parent is disconnected", || kept_out() && parents(&there.ide).is_empty()).await;
+            assert!(hosts.get_unless_left("workpc", ide.read().events()).stays_ended(), "it connects again by itself");
+
+            let renamed = Caller { computer: "me@new-name".into(), ..laptop() };
+            connect_parent(&there, &renamed, &ide, &hosts);
+            until("the parent is refused", kept_out).await;
+            assert_eq!((parents(&there.ide), names(&ide)), (Vec::new(), vec!["workpc".to_string()]));
+
+            let unblocking = there.ide.update(|ide| ide.change_callers(CallerChange::Unblock("laptop".into())));
+            unblocking.await.unwrap();
+            connect_parent(&there, &laptop(), &ide, &hosts);
+            until("the parent is let in", || parents(&there.ide) == ["me@laptop"]).await;
+        });
+    }
+
+    #[test]
+    fn a_parent_that_does_not_say_who_it_is_can_only_be_blocked_by_its_name() {
+        let there = There::new("parent-old");
+        runtime::block_on(async {
+            let (ide, _hosts) = parent_of(&there, &Caller::named("me@old")).await;
+            let removing = there.ide.update(|ide| ide.change_callers(CallerChange::Remove("me@old".into())));
+            assert!(removing.await.is_err());
+            assert_eq!((parents(&there.ide), names(&ide)), (vec!["me@old".to_string()], vec!["workpc".to_string()]));
+            let blocking = there.ide.update(|ide| ide.change_callers(CallerChange::Block("me@old".into())));
+            blocking.await.unwrap();
+            until("the parent is disconnected", || parents(&there.ide).is_empty()).await;
+        });
+    }
+
+    #[test]
+    fn a_ui_shows_and_changes_who_connects_to_its_engine() {
+        let there = There::new("ui-parents");
+        let ui = ui_of(&there);
+        runtime::block_on(async {
+            ui.update(|ide| ide.restore(None)).unwrap();
+            let (_parent, _hosts) = parent_of(&there, &laptop()).await;
+            until("the UI knows the parent", || ui.read().callers().is_some_and(|callers| callers.parents().iter().any(|parent| parent.caller == laptop()))).await;
+            let blocking = ui.update(|ide| ide.change_callers(CallerChange::Block("laptop".into())));
+            blocking.await.unwrap();
+            let blocked = |ide: &Model<Ide>| ide.read().callers().is_some_and(|callers| callers.blocked.iter().any(|blocked| blocked.caller == laptop()));
+            until("it is blocked in the engine and in the UI", || blocked(&there.ide) && blocked(&ui)).await;
         });
     }
 }

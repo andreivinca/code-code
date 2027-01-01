@@ -7,7 +7,7 @@ use code_code_core::events::{Event, FrontendId};
 use code_code_core::paths;
 use code_code_core::ide::{BindingState, ProjectRef, ThreadBinding, WorkspaceKey};
 use code_code_core::plugin::fixture::{self, NotebookPlugin};
-use code_code_core::plugin::remote::{AgentTools, ReviewedClose, UnsavedDocument};
+use code_code_core::plugin::remote::{AgentTools, Caller, ReviewedClose, UnsavedDocument};
 use code_code_core::plugin::{PreparedThread, Provisioning, ThreadChoices};
 use code_code_core::runtime::{self, LocalFuture, Model};
 use code_code_core::testing::Scratch;
@@ -415,7 +415,7 @@ fn a_client_hears_that_a_tool_closed_a_workspace_before_the_answer_of_the_tool()
     let ask = |id, request| client.try_send(protocol::encode(&ClientMessage::Request { id, request }).unwrap()).unwrap();
     let hear = async || protocol::decode::<ServerMessage>(heard.recv().await.unwrap()).unwrap();
     runtime::block_on(async {
-        client.send(protocol::hello("me@here")).await.unwrap();
+        client.send(protocol::hello(&Caller::named("me@here"))).await.unwrap();
         ask(1, Request::AttachThread { project_path: dir.clone(), thread_id: binding.thread.clone(), expected_revision: binding.revision });
         let attached = loop {
             if let ServerMessage::Response { id: 1, result } = hear().await {
@@ -445,7 +445,7 @@ fn what_a_terminal_copies_goes_only_to_the_windows_of_its_machine() {
     ide.update(|ide| ide.open_project(dir.clone())).unwrap();
     let connect = async |requests: Vec<Request>| {
         let (client, heard) = session_in_process(&ide, Rc::new(Threads(Vec::new())));
-        client.send(protocol::hello("me@here")).await.unwrap();
+        client.send(protocol::hello(&Caller::named("me@here"))).await.unwrap();
         for (id, request) in (1..).zip(requests) {
             client.send(protocol::encode(&ClientMessage::Request { id, request }).unwrap()).await.unwrap();
             loop {
@@ -482,12 +482,12 @@ fn what_a_terminal_copies_goes_only_to_the_windows_of_its_machine() {
 fn a_client_is_known_by_its_computer_while_it_is_connected() {
     let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
     let mut session = Session::new(ide.downgrade(), smol::channel::unbounded().0, Rc::new(NoTools), Hosts::default());
-    let known = || ide.read().clients().iter().map(|client| client.computer.clone()).collect::<Vec<_>>();
+    let known = || ide.read().callers().unwrap().connected.into_iter().map(|connected| (connected.caller.computer, connected.through)).collect::<Vec<_>>();
     assert!(known().is_empty());
-    session.welcome(Hello { peer: Peer::this(), computer: "me@laptop".into() });
-    assert_eq!(known(), [Some("me@laptop".to_string())]);
-    session.welcome(Hello { peer: Peer::this(), computer: String::new() });
-    assert_eq!(known(), [None], "a client that names no computer");
+    session.welcome(Hello { peer: Peer::this(), caller: Caller::named("me@laptop"), through: None });
+    assert_eq!(known(), [("me@laptop".to_string(), None)]);
+    session.welcome(Hello { peer: Peer::this(), caller: Caller::named("me@laptop"), through: Some("me@workpc".into()) });
+    assert_eq!(known(), [("me@laptop".to_string(), Some("me@workpc".to_string()))], "the last thing it said of itself counts");
     session.leave();
     assert!(known().is_empty());
 }

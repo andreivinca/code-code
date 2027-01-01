@@ -1,6 +1,8 @@
 //! What is remembered of how the window shows the engine: which of its panels show, how
 //! wide they are, and what the right panel shows.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// How the window shows the engine. Each change says whether it changed anything; saving
@@ -47,6 +49,10 @@ pub struct WindowState {
     /// How the Changes panel lays out the changed files.
     #[serde(default)]
     pub changes_layout: ChangesLayout,
+    /// Where the user put the circles of the network's graph, by what each stands for: a
+    /// machine's place in the graph, a project's from its machine.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub network_places: BTreeMap<String, (f32, f32)>,
 }
 
 /// How the Changes panel lays out the changed files.

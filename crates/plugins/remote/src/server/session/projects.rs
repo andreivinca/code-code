@@ -1,4 +1,4 @@
-//! This machine's projects and machines as a client asks for them: their lists, and
+//! This machine's projects, machines and who connects to it as a client asks for them: their lists, and
 //! opening, closing, making and changing a project.
 
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use code_code_core::Ide;
 use code_code_core::ide::{CloseDecision, ProjectEntry};
 use code_code_core::machine_name::reached_through;
-use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo, ReviewedClose, UnsavedDocument};
+use code_code_core::plugin::remote::{CallerChange, Callers, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, UnsavedDocument};
 use code_code_core::plugin::view::FormValues;
 use code_code_core::runtime::{LocalFuture, Model};
 use code_code_core::workspace::{Reply, create_folder};
@@ -28,6 +28,27 @@ impl Session {
         let ide = self.ide()?;
         let machines = ide.read().machines().iter().map(|entry| entry.name()).filter(|name| reached_through(name).is_none()).collect();
         Ok(machines)
+    }
+
+    /// Who connects to this machine.
+    pub(super) fn callers(&self) -> anyhow::Result<Callers> {
+        self.ide()?.read().callers().ok_or_else(|| anyhow::anyhow!("This machine's code-code is not reached yet"))
+    }
+
+    /// Do what `change` says about one that connects to this machine.
+    pub(super) fn change_callers(&self, change: CallerChange) -> LocalFuture<anyhow::Result<Response>> {
+        let changing = self.ide().map(|ide| ide.update(|ide| ide.change_callers(change)));
+        Box::pin(async move { changing?.await.map(|()| Response::Reply(Reply::Done)) })
+    }
+
+    /// Send who connects to this machine, when the client watches it and it changed.
+    pub(super) fn send_callers(&mut self) {
+        let Ok(callers) = self.callers() else {
+            return;
+        };
+        if let Some(callers) = self.watched_callers.changed(callers) {
+            self.send(ServerMessage::Callers(callers));
+        }
     }
 
     /// Send the list of projects, when the client watches it and it changed.

@@ -13,6 +13,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use code_code_core::plugin::Capabilities;
+use code_code_core::plugin::remote::Caller;
 use code_code_core::plugin::view::FormValues;
 use code_code_remote_client::{Event, Session, calls};
 use tokio::process::{Child, Command};
@@ -113,7 +114,7 @@ impl Computer {
     async fn connect(&self) -> (Session, UnboundedReceiver<Event>, Child) {
         let mut relay = code_code(&self.root).arg("--remote-stdio").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let stream = tokio::io::join(relay.stdout.take().unwrap(), relay.stdin.take().unwrap());
-        let (session, events) = tokio::time::timeout(PATIENCE, Session::connect(stream, PHONE)).await.unwrap().unwrap();
+        let (session, events) = tokio::time::timeout(PATIENCE, Session::connect(stream, &Caller::named(PHONE))).await.unwrap().unwrap();
         (session, events, relay)
     }
 }

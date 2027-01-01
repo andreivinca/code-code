@@ -1,6 +1,7 @@
 //! The projects open in code-code: listing, opening, adding from a plugin's form (a SQL
 //! server), closing and switching worktrees.
 
+use code_code_core::plugin::remote::CallerChange;
 use code_code_core::plugin::view::{FieldKind, FormValues};
 use code_code_core::runtime::{self, Model};
 use code_code_core::{Ide, git, paths};
@@ -218,5 +219,13 @@ pub(super) async fn remove_machine(ide: &Model<Ide>, args: &ToolArgs) -> anyhow:
     let host = args.required_text("host")?;
     let removing = ide.update(|ide| ide.remove_machine(host));
     removing.await?;
+    Ok(reports::machines_json(&ide.read()))
+}
+
+/// Do what `change` makes of the `parent` the call names.
+pub(super) async fn change_callers(ide: &Model<Ide>, args: &ToolArgs, change: fn(String) -> CallerChange) -> anyhow::Result<Value> {
+    let parent = args.required_text("parent")?.to_string();
+    let changing = ide.update(|ide| ide.change_callers(change(parent)));
+    changing.await?;
     Ok(reports::machines_json(&ide.read()))
 }

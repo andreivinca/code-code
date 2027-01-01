@@ -22,7 +22,7 @@ mod wire;
 mod workspace;
 
 pub use messages::{
-    ClientMessage, Entry, Hello, Listing, Request, Response, ServerMessage, Welcome, WindowCall, answer_tunnel, chat, chat_ended, chat_frame, close_chat, close_tunnel, hello, tunnel, tunnel_asks,
+    ClientMessage, Entry, Hello, Listing, Request, Response, ServerMessage, Welcome, WindowCall, answer_tunnel, chat, chat_ended, chat_frame, close_chat, close_tunnel, hello, passed_on, tunnel, tunnel_asks,
     tunnel_ended, tunnelled,
 };
 pub use version::{MACHINE_LOAD, OWN_UIS, PRIVATE_EDITORS, PROTOCOL, Peer, TERMINAL_WATCH, THREADS, TUNNEL_QUESTIONS};
@@ -43,8 +43,10 @@ mod tests {
     use serde_json::json;
     use tokio_util::codec::{Decoder as _, Encoder as _};
 
+    use code_code_core::plugin::remote::Caller;
+
     use super::codec::Codec;
-    use super::{ClientMessage, Hello, Peer, Request, Response, ServerMessage, chat, chat_frame, decode, encode, hello, read, request_id, write};
+    use super::{ClientMessage, Hello, Peer, Request, Response, ServerMessage, chat, chat_frame, decode, encode, hello, passed_on, read, request_id, write};
 
     #[test]
     fn a_request_keeps_its_id_when_the_rest_cannot_be_read() {
@@ -53,7 +55,7 @@ mod tests {
         let newer = json!({ "Request": { "id": 8, "request": { "NotKnownYet": { "path": "/" } } } });
         assert!(decode::<ClientMessage>(newer.clone()).is_err());
         assert_eq!(request_id(&newer), Some(8));
-        assert_eq!(request_id(&hello("me@workpc")), None);
+        assert_eq!(request_id(&hello(&Caller::named("me@workpc"))), None);
     }
 
     #[test]
@@ -72,7 +74,7 @@ mod tests {
 
     #[test]
     fn who_a_code_code_is_reads_as_it_always_did() {
-        assert_eq!(hello("me@workpc"), json!({ "Hello": { "version": Peer::this().version, "protocol": super::PROTOCOL, "computer": "me@workpc" } }));
+        assert_eq!(hello(&Caller::named("me@workpc")), json!({ "Hello": { "version": Peer::this().version, "protocol": super::PROTOCOL, "computer": "me@workpc" } }));
         let oldest = json!({ "Welcome": { "version": "0.0.5", "frontend": 7 } });
         let Ok(ServerMessage::Welcome(welcome)) = decode(oldest) else {
             panic!("the welcome of a code-code older than most of its fields did not read");
@@ -83,12 +85,21 @@ mod tests {
     }
 
     #[test]
+    fn a_hello_passed_on_says_through_whom() {
+        let laptop = Caller { identity: Some("laptop".into()), ..Caller::named("me@laptop") };
+        let Ok(ClientMessage::Hello(Hello { caller, through, .. })) = decode(passed_on(hello(&laptop), "me@workpc")) else {
+            panic!("the hello passed on did not read");
+        };
+        assert_eq!((caller, through.as_deref()), (laptop, Some("me@workpc")));
+    }
+
+    #[test]
     fn code_codes_from_before_clients_named_their_computer_still_meet() {
-        let Ok(ClientMessage::Hello(Hello { peer, computer })) = decode(json!({ "Hello": { "version": "0.0.34", "protocol": 3 } })) else {
+        let Ok(ClientMessage::Hello(Hello { peer, caller, through: None })) = decode(json!({ "Hello": { "version": "0.0.34", "protocol": 3 } })) else {
             panic!("the hello of a code-code that names no computer did not read");
         };
-        assert_eq!((peer.version.as_str(), peer.protocol, computer.as_str()), ("0.0.34", Some(3), ""));
-        let read_there: Peer = decode(hello("me@workpc")["Hello"].take()).unwrap();
+        assert_eq!((peer.version.as_str(), peer.protocol, caller.computer.as_str()), ("0.0.34", Some(3), ""));
+        let read_there: Peer = decode(hello(&Caller::named("me@workpc"))["Hello"].take()).unwrap();
         assert_eq!(read_there, Peer::this());
     }
 

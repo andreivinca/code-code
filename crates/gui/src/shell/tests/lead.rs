@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 
 use code_code_core::events::Event;
 use code_code_core::ide::ProjectsView;
-use code_code_core::plugin::remote::{Connection, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, ReviewedClose, Usage};
+use code_code_core::plugin::remote::{CallerChange, Callers, Connection, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, ReviewedClose, Usage};
 use code_code_core::plugin::view::{Form, FormValues};
 use gpui_kit::SharedString;
 use serde_json::Value;
@@ -14,7 +14,7 @@ use super::*;
 
 /// A machine of which only the connection is there, which counts how often it was asked to
 /// connect and keeps the changes of its machines asked of it.
-struct Stub {
+pub(super) struct Stub {
     name: &'static str,
     connection: RefCell<Connection>,
     connects: Cell<usize>,
@@ -25,7 +25,7 @@ struct Stub {
 }
 
 impl Stub {
-    fn new(name: &'static str, connection: Connection) -> Rc<Self> {
+    pub(super) fn new(name: &'static str, connection: Connection) -> Rc<Self> {
         Rc::new(Self { name, connection: RefCell::new(connection), connects: Cell::default(), load: Cell::default(), refreshes: Cell::default(), changes: RefCell::default() })
     }
 
@@ -61,6 +61,18 @@ impl RemoteMachine for Stub {
 
     fn is_refreshing_load(&self) -> bool {
         false
+    }
+
+    fn callers(&self) -> Option<Callers> {
+        None
+    }
+
+    fn change_callers(&self, _: CallerChange) -> LocalFuture<anyhow::Result<()>> {
+        Self::refused()
+    }
+
+    fn removals(&self) -> Receiver<()> {
+        bounded(1).1
     }
 
     fn connect(&self) {

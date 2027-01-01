@@ -22,7 +22,7 @@ use std::time::Duration;
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{DocumentId, Event, Events, WorkspaceId};
 use code_code_core::machine_name::{HERE, label};
-use code_code_core::plugin::remote::{Connection, LoadRefresh, MachineLoad, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, Window, this_computer};
+use code_code_core::plugin::remote::{Caller, Callers, Connection, Dismissal, LoadRefresh, MachineLoad, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, Window};
 use code_code_core::runtime::{self, WeakModel};
 use code_code_remote_protocol::calls::{self, Call, Wait};
 use code_code_remote_protocol::{self as protocol, ClientMessage, Peer, Request, Response, ServerMessage, THREADS, Welcome};
@@ -47,6 +47,8 @@ pub struct Host {
     /// as `ssh` names it (`user@machine`, or an alias of `~/.ssh/config`), after the
     /// machines it is reached through.
     machine: String,
+    /// This code-code, as it says it is there and to the machines reached through it.
+    own: Caller,
     out: Sender<Value>,
     next_request: Cell<u64>,
     /// The requests the machine has not answered yet, by request id.
@@ -66,6 +68,8 @@ pub struct Host {
     ended: RefCell<Option<Ending>>,
     /// Whether the user ended it ([`Self::disconnect`]).
     disconnected: Cell<bool>,
+    /// Why the machine ended it, when it did.
+    dismissed: Cell<Option<Dismissal>>,
     /// Closed once the connection ended: what waits for that ([`Self::end_of_connection`])
     /// waits on it.
     ending: Sender<()>,
@@ -76,6 +80,12 @@ pub struct Host {
     /// Where the names of the machines it added go each time they change, while this
     /// connection follows them.
     machines: Followed<Vec<String>>,
+    /// Where it goes that the machine removed this one, while this connection follows that.
+    removals: Followed<()>,
+    /// Whether the machine was asked to say who connects to it.
+    watches_callers: Cell<bool>,
+    /// Who connects to the machine, as it last said.
+    callers: RefCell<Option<Callers>>,
     /// Whether the machine was asked to say how busy it is.
     watches_load: Cell<bool>,
     /// How busy the machine is, as it last said.
@@ -132,17 +142,17 @@ enum Then {
 }
 
 impl Host {
-    /// Connect to code-code on `machine`, running `program` there; `known` answers ssh
+    /// Connect to code-code on `machine` as `own`, running `program` there; `known` answers ssh
     /// before the user is asked. The connection may still fail: requests then fail, and
     /// attached workspaces go offline.
-    pub(crate) fn connect(machine: &str, program: &str, known: KnownPasswords, events: Events) -> Rc<Self> {
+    pub(crate) fn connect(own: &Caller, machine: &str, program: &str, known: KnownPasswords, events: Events) -> Rc<Self> {
         let asking = events.clone();
         let askpass = Askpass::start(machine, known, move |question| asking.emit(Event::Ask(question))).inspect_err(|error| eprintln!("ssh to {machine} cannot ask for passwords: {error}")).ok();
         let ssh_to = Ssh::new(machine, askpass.as_ref().map(Askpass::env).unwrap_or_default());
         let passwords = askpass.as_ref().map(Askpass::passwords);
-        let SshConnection { out, incoming, process } = spawn_connection(ssh_to.clone(), program.to_string(), protocol::hello(&this_computer()), passwords);
+        let SshConnection { out, incoming, process } = spawn_connection(ssh_to.clone(), program.to_string(), protocol::hello(own), passwords);
         let transport = Transport::Ssh(SshLink::new(ssh_to, process, askpass));
-        Self::start_with(machine, out, incoming, transport, events)
+        Self::start_with(own, machine, out, incoming, transport, events)
     }
 
     /// Connect to the code-code of `added`, added on the machine `through` reaches,
@@ -154,23 +164,24 @@ impl Host {
         let route = TunnelRoute { to: to_engine, machine: machine.to_string(), declined: declined.clone() };
         through.open_tunnel(added, route, outgoing, tunnel.clone());
         let transport = Transport::Tunnel(TunnelLink::new(through.clone(), tunnel, declined));
-        Self::start_with(machine, out, incoming, transport, events)
+        Self::start_with(&through.own, machine, out, incoming, transport, events)
     }
 
-    /// Connect to the code-code of this machine, starting it when none runs or comes back
+    /// Connect to the code-code of this machine as `own`, starting it when none runs or comes back
     /// within `patience`.
-    pub(crate) fn connect_local(patience: Duration, events: Events) -> Rc<Self> {
-        let (out, incoming) = spawn_local(protocol::hello(&this_computer()), patience);
-        Self::start_with(HERE, out, incoming, Transport::Local, events)
+    pub(crate) fn connect_local(own: &Caller, patience: Duration, events: Events) -> Rc<Self> {
+        let (out, incoming) = spawn_local(protocol::hello(own), patience);
+        Self::start_with(own, HERE, out, incoming, Transport::Local, events)
     }
 
-    /// The connection to `machine` that sends what goes to `out`, `transport` carrying it,
+    /// The connection of `own` to `machine` that sends what goes to `out`, `transport` carrying it,
     /// and takes what comes from `incoming`.
-    fn start_with(machine: &str, out: Sender<Value>, incoming: Receiver<Incoming>, transport: Transport, events: Events) -> Rc<Self> {
+    fn start_with(own: &Caller, machine: &str, out: Sender<Value>, incoming: Receiver<Incoming>, transport: Transport, events: Events) -> Rc<Self> {
         let (welcoming, welcomed) = bounded(1);
         let (ending, over) = bounded(1);
         let host = Rc::new(Self {
             machine: machine.to_string(),
+            own: own.clone(),
             out,
             next_request: Cell::new(1),
             pending: RefCell::new(HashMap::new()),
@@ -180,10 +191,14 @@ impl Host {
             welcomed,
             ended: RefCell::new(None),
             disconnected: Cell::new(false),
+            dismissed: Cell::new(None),
             ending,
             over,
             projects: Followed::new(),
             machines: Followed::new(),
+            removals: Followed::new(),
+            watches_callers: Cell::new(false),
+            callers: RefCell::new(None),
             watches_load: Cell::new(false),
             load: Cell::new(None),
             load_refresh: Cell::new(None),
@@ -252,10 +267,10 @@ impl Host {
         self.transport.close();
     }
 
-    /// Whether the connection ended by the user's choice, for only them to make another: they
-    /// disconnected, or declined to give ssh a password.
+    /// Whether the connection ended by a user's choice, for only this one to make another: they
+    /// disconnected, or declined to give ssh a password, or the machine's ended it there.
     pub(crate) fn stays_ended(&self) -> bool {
-        self.disconnected.get() || self.was_declined()
+        self.disconnected.get() || self.dismissed.get().is_some() || self.was_declined()
     }
 
     /// Whether the connection ended because the user declined to give ssh a password.
@@ -290,6 +305,11 @@ impl Host {
     /// What its code-code said of itself, once it did.
     pub(crate) fn welcome(&self) -> Option<&Welcome> {
         self.welcome.get()
+    }
+
+    /// Who connects to the machine, as it last said, while connected.
+    pub(crate) fn callers(&self) -> Option<Callers> {
+        self.callers.borrow().clone().filter(|_| !self.has_ended())
     }
 
     /// How busy the machine is, as it last said, while connected.
@@ -475,6 +495,11 @@ impl Host {
                 self.end_load_refresh();
                 self.events.emit(Event::MachineLoadChanged);
             }
+            ServerMessage::Callers(callers) => {
+                self.callers.borrow_mut().replace(callers);
+                self.events.emit(Event::CallersChanged);
+            }
+            ServerMessage::Dismissed(dismissal) => self.on_dismissed(dismissal),
             ServerMessage::Tunnelled { tunnel, message } => {
                 if let Some(route) = self.tunnels.borrow().get(&tunnel) {
                     let _ = route.to.try_send(Incoming::Message(message));
@@ -509,6 +534,16 @@ impl Host {
             ServerMessage::Notice { title, message } => self.events.emit(Event::Error { workspace: None, title, message }),
             ServerMessage::WindowCall { call, asks } => self.on_window_call(call, asks),
             ServerMessage::Stopping => self.events.emit(Event::StopRequested),
+        }
+    }
+
+    /// The machine ended the connection for what `dismissal` says.
+    fn on_dismissed(&self, dismissal: Dismissal) {
+        self.dismissed.set(Some(dismissal));
+        self.end(Ending::because(dismissal.reason(label(&self.machine))));
+        self.transport.close();
+        if dismissal == Dismissal::Removed {
+            self.removals.heard(());
         }
     }
 

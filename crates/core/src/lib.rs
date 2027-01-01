@@ -21,6 +21,7 @@ pub mod git;
 pub mod handle;
 mod hex;
 pub mod ide;
+pub mod identity;
 pub mod install;
 pub mod kept_chats;
 pub mod language_server;

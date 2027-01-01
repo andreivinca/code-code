@@ -7,7 +7,7 @@ use code_code_core::events::{Event, Events, FrontendId};
 use code_code_core::ide::{ThreadBinding, ThreadCheckout};
 use code_code_core::paths;
 use code_code_core::plugin::fixture::{self, NotebookPlugin};
-use code_code_core::plugin::remote::{AgentTools, Connection, ThreadTarget};
+use code_code_core::plugin::remote::{AgentTools, Caller, Connection, ThreadTarget};
 use code_code_core::plugin::{Plugins, Provisioning};
 use code_code_core::runtime::{self, Model};
 use code_code_core::workspace::{Command, Reply, WorkspaceState as _};
@@ -21,6 +21,11 @@ use crate::connect::Ending;
 use crate::replica::{CopyOf, Replica};
 use crate::server::{Threads, own_notebook, session_in_process};
 use crate::transport::{Incoming, Transport};
+
+/// The code-code that connects to the machine there.
+fn here() -> Caller {
+    Caller::named("me@here")
+}
 
 /// A notebook project open on the machine there, whose threads `t1` and `t2` share
 /// its own workspace.
@@ -58,8 +63,13 @@ impl There {
 
     /// The connection, to what is called `machine` here, of an engine whose events are `events`.
     pub(super) fn connected_as(&self, machine: &str, tools: Rc<dyn AgentTools>, events: Events) -> Rc<Host> {
+        self.connected_by(&here(), machine, tools, events)
+    }
+
+    /// [`Self::connected_as`], of the code-code `own`.
+    pub(super) fn connected_by(&self, own: &Caller, machine: &str, tools: Rc<dyn AgentTools>, events: Events) -> Rc<Host> {
         let (to_session, from_session) = session_in_process(&self.ide, tools);
-        let _ = to_session.try_send(protocol::hello("me@here"));
+        let _ = to_session.try_send(protocol::hello(own));
         let (out, outgoing) = unbounded::<Value>();
         let (to_host, incoming) = unbounded::<Incoming>();
         runtime::spawn(async move {
@@ -78,7 +88,7 @@ impl There {
             }
         })
         .detach();
-        Host::start_with(machine, out, incoming, Transport::InProcess, events)
+        Host::start_with(own, machine, out, incoming, Transport::InProcess, events)
     }
 
     /// A copy here of the workspace thread `thread` works in there, at `revision`.
@@ -123,7 +133,7 @@ fn slow_file_and_terminal_opens_show_the_wait_until_the_last_answer() {
 
     let (out, outgoing) = unbounded();
     let (_to_host, incoming) = unbounded();
-    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let host = Host::start_with(&here(), "box", out, incoming, Transport::InProcess, Events::default());
     let copy = Model::new(Replica::new("box", "app".into(), CopyOf::Project));
     copy.update(|copy| {
         copy.reconnect(host.clone());
@@ -504,7 +514,7 @@ fn a_machine_says_how_busy_it_is_once_asked_and_until_the_connection_ends() {
 fn a_machine_too_old_to_say_how_busy_it_is_is_not_asked() {
     let (out, outgoing) = unbounded();
     let (_to_host, incoming) = unbounded();
-    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let host = Host::start_with(&here(), "box", out, incoming, Transport::InProcess, Events::default());
     let peer = Peer { protocol: Some(protocol::MACHINE_LOAD - 1), ..Peer::this() };
     let welcome: Welcome = serde_json::from_value(json!({ "version": peer.version, "protocol": peer.protocol, "frontend": FrontendId::next() })).unwrap();
     host.on_message(ServerMessage::Welcome(welcome));
@@ -518,7 +528,7 @@ fn a_machine_too_old_to_say_how_busy_it_is_is_not_asked() {
 fn losing_the_writer_fails_pending_calls_even_if_the_reader_stays_open() {
     let (out, outgoing) = unbounded();
     let (_to_host, incoming) = unbounded();
-    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let host = Host::start_with(&here(), "box", out, incoming, Transport::InProcess, Events::default());
     let first = host.request(protocol::Request::WatchProjects);
     drop(outgoing);
     let second = host.request(protocol::Request::WatchMachines);
@@ -532,7 +542,7 @@ fn losing_the_writer_fails_pending_calls_even_if_the_reader_stays_open() {
 fn cancelled_openers_release_late_chat_and_tunnel_routes() {
     let (out, outgoing) = unbounded();
     let (_to_host, incoming) = unbounded();
-    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let host = Host::start_with(&here(), "box", out, incoming, Transport::InProcess, Events::default());
     runtime::block_on(async {
         let close = async {
             let mut opening = Box::pin(host.open_chat());
@@ -566,7 +576,7 @@ fn what_ssh_asks_on_the_machine_in_between_is_asked_here() {
     let (_to_host, incoming) = unbounded();
     let events = Events::default();
     let asked = events.subscribe();
-    let host = Host::start_with("box", out, incoming, Transport::InProcess, events.clone());
+    let host = Host::start_with(&here(), "box", out, incoming, Transport::InProcess, events.clone());
     let nested = Host::connect_through(&host, "box/child", "child", events);
     let ask = || async {
         host.on_message(ServerMessage::TunnelAsks { tunnel: 8, prompt: "me@child's password: ".into(), secret: true });
@@ -603,7 +613,7 @@ fn another_machine_puts_nothing_on_the_clipboard_here() {
         let (_to_host, incoming) = unbounded();
         let events = Events::default();
         let heard = events.subscribe();
-        let host = Host::start_with("box", out, incoming, transport, events);
+        let host = Host::start_with(&here(), "box", out, incoming, transport, events);
         host.on_message(ServerMessage::CopyToClipboard("copied".into()));
         std::iter::from_fn(|| heard.try_recv().ok()).any(|event| matches!(event, Event::CopyToClipboard(_)))
     };
@@ -625,7 +635,7 @@ async fn next_answer(outgoing: &Receiver<Value>) -> Value {
 fn a_silent_online_transport_is_retired_when_opening_a_chat_times_out() {
     let (out, _outgoing) = unbounded::<Value>();
     let (_to_host, incoming) = unbounded::<Incoming>();
-    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let host = Host::start_with(&here(), "box", out, incoming, Transport::InProcess, Events::default());
     host.on_message(ServerMessage::Welcome(welcome(Peer::this())));
     let answer = host.request(protocol::Request::OpenChat);
     let error = runtime::block_on(host.ask_within(answer, Duration::from_millis(5))).unwrap_err();
@@ -638,7 +648,7 @@ fn a_silent_online_transport_is_retired_when_opening_a_chat_times_out() {
 fn the_time_to_answer_starts_once_the_machine_is_connected() {
     let (out, outgoing) = unbounded::<Value>();
     let (_to_host, incoming) = unbounded::<Incoming>();
-    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let host = Host::start_with(&here(), "box", out, incoming, Transport::InProcess, Events::default());
     let answer = host.request(protocol::Request::OpenChat);
     let request = protocol::request_id(&outgoing.try_recv().unwrap()).unwrap();
     let slow_machine = async {
@@ -656,7 +666,7 @@ fn the_time_to_answer_starts_once_the_machine_is_connected() {
 fn a_lost_transport_detaches_the_chat_even_without_an_end_message() {
     let (out, outgoing) = unbounded::<Value>();
     let (to_host, incoming) = unbounded::<Incoming>();
-    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let host = Host::start_with(&here(), "box", out, incoming, Transport::InProcess, Events::default());
     runtime::block_on(async {
         let accept = async {
             let message = outgoing.recv().await.unwrap();
@@ -683,7 +693,7 @@ fn an_older_code_code_is_asked_nothing_of_a_threads_workspace() {
     let there = There::new("older");
     let (out, outgoing) = unbounded::<Value>();
     let (to_host, incoming) = unbounded::<Incoming>();
-    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let host = Host::start_with(&here(), "box", out, incoming, Transport::InProcess, Events::default());
     let welcome = ServerMessage::Welcome(welcome(Peer { version: "0.0.25".into(), protocol: Some(1) }));
     to_host.try_send(Incoming::Message(serde_json::to_value(welcome).unwrap())).unwrap();
 
@@ -696,7 +706,7 @@ fn an_older_code_code_is_asked_nothing_of_a_threads_workspace() {
 fn an_answer_that_cannot_be_read_fails_its_request_only() {
     let (out, outgoing) = unbounded::<Value>();
     let (to_host, incoming) = unbounded::<Incoming>();
-    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let host = Host::start_with(&here(), "box", out, incoming, Transport::InProcess, Events::default());
     runtime::block_on(async {
         let answers = async {
             let asked = protocol::request_id(&outgoing.recv().await.unwrap()).unwrap();

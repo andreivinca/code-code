@@ -202,6 +202,15 @@ has opened them. There is no six-dot limit in the drawer. Selecting a thread
 reuses its project chat when possible. Back from it goes to the threads of its chat, then to
 Projects (from a Lead, by the list of its machine), whatever screen it was chosen from.
 
+### Network
+
+The [network screen](../mobile/rust/src/phone/network.rs), behind the button beside the bell, draws
+the desktop's graph ([view-ui](../crates/view-ui/src/network.rs)) from top to bottom. Nothing connects
+to a phone: the parents it counts and can remove or block are those the machines added on the phone
+say they have (`Request::WatchCallers`), the phone itself left out. A machine with an older code-code
+says nothing of them, and machines reached through another are asked once they are connected.
+Where the circles were put is kept with the profiles.
+
 ### In-app requests
 
 The [banner](../mobile/rust/src/phone/notifications.rs) at the top of the

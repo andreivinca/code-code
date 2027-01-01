@@ -10,4 +10,4 @@ pub mod ssh;
 mod tunnel;
 
 pub use code_code_remote_protocol::calls;
-pub use session::{Event, NavigationWatch, OutcomeUnknown, Session, TerminalWatch};
+pub use session::{Event, NavigationWatch, OutcomeUnknown, Session, TerminalWatch, TurnedAway};

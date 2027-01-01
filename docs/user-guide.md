@@ -445,6 +445,15 @@ Open a nested folder separately to use its own Makefile.
 - Right-click a connected machine's row > **Disconnect** (on the phone, long-press it) to end the
   connection to it and to the machines behind it. It stays in the list, and nothing connects to it again
   until you click it, show its Lead or open one of its projects. What runs there goes on.
+- **Network:** the button right of `code-code` in the title bar says how many parents this machine
+  has: machines and phones connected to it. It opens a graph of the machines: this one, its parents
+  (blue, with a ring), those it added and those they added, each with its projects. Drag a circle to move it; a
+  machine takes its projects along, and everything stays where you put it. Click a parent to
+  **Remove** it, which takes this machine out of its list until it is added there again, or to **Block**
+  it, which disconnects it and refuses it until you press Unblock at the bottom of the graph. Blocking does not take its ssh
+  access away, and those that reach this machine through it stay connected. A parent with an older code-code can only be blocked.
+  The phone has the same button at the top of its first screen. Nothing connects to a phone, so there the
+  parents are those of the machines added on it, and their menu says which machine each entry is for.
 - The machines another machine added show under it, with their own Lead buttons: go on to their Leads and projects as far as they go. That machine's code-code
   connects to them for you, so it needs to reach them, not this one. When one asks it for a password, you
   are asked here; the machine in between keeps it in memory, as it does its own. On the phone they show

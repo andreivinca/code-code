@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser as _;
 use code_code_core::core_seat::CoreAddress;
+use code_code_core::identity::own_identity;
+use code_code_core::plugin::remote::Caller;
 use code_code_core::plugin::{Plugins, ProjectPlugin};
 use code_code_core::{explorer, state, update};
 use code_code_dotnet::DotNetPlugin;
@@ -30,7 +32,13 @@ use command_line::{CommandLine, Request, TerminalUse};
 fn plugins() -> Plugins {
     let mut projects: Vec<Box<dyn ProjectPlugin>> = vec![Box::new(DotNetPlugin), Box::new(NodePlugin), Box::new(GoPlugin), Box::new(RustPlugin)];
     projects.extend(optional_plugins());
-    Plugins::new(projects, vec![Box::new(RemoteCodeCodePlugin::default())])
+    Plugins::new(projects, vec![Box::new(RemoteCodeCodePlugin::of(own_caller()))])
+}
+
+/// This code-code, as it says it is to the machines it connects to. Without an identity of its
+/// own, its computer's name tells it from others.
+fn own_caller() -> Caller {
+    Caller::this(own_identity().inspect_err(|error| eprintln!("{error:#}")).ok())
 }
 
 /// The plugins of the optional features this build has: SQL servers with `sql`.

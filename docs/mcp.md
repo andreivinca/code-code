@@ -440,11 +440,20 @@ project files its plugins open (`opens`: `kind` and menu `label`, once it said).
 this machine's name too (`this_computer`), how busy it is (`load_here`, as `load`, measured for
 the call; null when it can't be measured), and whether its Lead shows (`lead_shown_here`). `clients`
 are the connections to this machine's code-code now, from other machines, phones and its own
-windows: each one's `computer` (`user@hostname`, a phone's maker and model), null from a code-code
-too old to say. `remove_machine` (`host`, required) takes a
+windows: each one's `computer` (`user@hostname`, a phone's maker and model) and `identity` (what
+tells it from other code-codes), both null from a code-code too old to say, whether it is a
+`phone`, the computer it comes `through` when another machine passes it on, when it connected
+(`since_ms`), and whether it is a `parent`: a machine or phone that added this one. `blocked`
+are those kept out, with the same `computer`, `identity` and `since_ms`. `remove_machine` (`host`, required) takes a
 machine, the machines it added and their projects out of the list; they go on
 running there. One that another machine added (`workpc/buildbox`) is removed from that machine.
-To only end the window's connection to a machine, `disconnect_machine`. Every tool that takes `machine` takes the path of one reached through another.
+To only end the window's connection to a machine, `disconnect_machine`.
+
+`remove_parent`, `block_parent` and `unblock_parent` (`parent`, required: its `computer` or
+`identity`) are what the network's graph does to the parents of this machine. A removed parent
+takes this machine out of its list, and may add it again; its code-code must be new enough to.
+A blocked one is disconnected, also where it comes through another machine, and refused until
+it is unblocked; its ssh access is not touched. Every tool that takes `machine` takes the path of one reached through another.
 
 The remote plugin (D-16, D-18) adds tools that reach another machine's code-code over ssh, to the
 code-code running there (when none runs, one is started without a window: that needs

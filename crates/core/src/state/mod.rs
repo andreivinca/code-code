@@ -23,6 +23,7 @@ pub use window::{ChangesLayout, RightPanelTab, WindowState};
 use crate::events::{Event, Events};
 use crate::kept_chats::KeptChats;
 use crate::paths;
+use crate::plugin::remote::Blocked;
 
 /// The port the MCP server listens on when the state names none.
 pub const DEFAULT_MCP_PORT: u16 = 47811;
@@ -46,6 +47,9 @@ pub struct AppState {
     /// The other machines added, in the order they were added.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<SavedRemote>,
+    /// The code-codes kept out, in the order they were blocked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<Blocked>,
     /// How the window shows the engine.
     #[serde(flatten)]
     pub window: WindowState,

@@ -11,6 +11,7 @@ use loft_protocol::ThreadId;
 
 use super::home::HomeScreen;
 use super::inbox::InboxScreen;
+use super::network::NetworkScreen;
 use super::project::ProjectScreen;
 use super::{Phone, added_machine_form, browse, create, file, machine, machine_form, subagent, terminal, thread_form};
 use crate::machine::Machine;
@@ -56,6 +57,8 @@ pub enum Ask {
     NewThread { machine: String, thread: thread_form::NewThread },
     /// What waits for the user on all the machines.
     Inbox,
+    /// The graph of the machines and of who connects to them.
+    Network,
     /// The thread of the request of this key, one of the inbox.
     Request(SharedString),
     /// A thread of the chat of `place`, from another chat.
@@ -157,6 +160,10 @@ impl Phone {
             Ask::Inbox => {
                 let (fleet, requests, agents) = (self.fleet.clone(), self.requests.clone(), self.agents.clone());
                 self.push(cx.new(|cx| InboxScreen::new(fleet, requests, agents, window, cx)), None, window, cx);
+            }
+            Ask::Network => {
+                let fleet = self.fleet.clone();
+                self.push(cx.new(|cx| NetworkScreen::new(fleet, cx)), None, window, cx);
             }
             Ask::Thread { place, thread } => self.show_thread(place, thread, window, cx),
             Ask::Request(key) => self.open_request(&key, window, cx),

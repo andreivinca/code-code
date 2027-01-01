@@ -1013,3 +1013,17 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Consequences:** a command code-code cannot read still runs, with its output and exit code only. Runs end
   with their workspace, and with the thread that asked (D-40). Running them on another machine is planned over the same
   mechanism ([plan](test-machines.md)).
+
+## D-51 A machine knows its parents, and can have them go or keep them out
+
+- **Context:** a machine knew only the names of those connected to it. Nobody could see from it who reaches
+  it, or end that, short of changing its ssh keys; several phones have the same name.
+- **Decision:** each code-code says an identity of its own with its name, and a middle machine says that a
+  connection comes through it. A network button in the title bar counts the parents, and its graph shows the machines, their
+  projects and who connects to whom. Remove has the parent take this machine out of its list; Block
+  ends its connections and refuses it, by its identity, until it is unblocked.
+- **Alternatives:** blocking by address or by ssh key belongs to sshd, which this machine's user may not
+  manage, and a tunnel has neither. Only disconnecting would have the parent connect again at once.
+- **Consequences:** it keeps a code-code out, not a person: who has ssh access still has it, and could
+  delete the identity. A code-code from before this is known by its name only: it can be blocked, not removed. Its
+  connections to others are not in the graph.

@@ -109,6 +109,9 @@ pub enum Tool {
     MoveProject,
     ListMachines,
     RemoveMachine,
+    RemoveParent,
+    BlockParent,
+    UnblockParent,
     WaitForEvents,
     GetEditorContext,
     GetAgentInstructions,
@@ -176,7 +179,7 @@ impl Tool {
     /// What the tool acts on, what it needs there and whether it is a UI tool.
     fn class(self) -> Class {
         match self {
-            Tool::ListProjects | Tool::OpenProject | Tool::ListMachines | Tool::RemoveMachine | Tool::GetAgentInstructions
+            Tool::ListProjects | Tool::OpenProject | Tool::ListMachines | Tool::RemoveMachine | Tool::RemoveParent | Tool::BlockParent | Tool::UnblockParent | Tool::GetAgentInstructions
             | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::PublishArtifact | Tool::ListArtifacts
             | Tool::GetArtifact | Tool::ReportResult | Tool::GetPhoneNotifications | Tool::SetPhoneNotifications => Class::GLOBAL,
             Tool::OpenAgentInstructions => Class::GLOBAL.ui(),
@@ -317,7 +320,7 @@ mod tests {
             "search_symbols", "get_symbol", "edit_symbol", "rename_symbol", "get_code_actions", "apply_code_action", "get_diagnostics", "read_file", "edit_file",
             "write_file", "save_file", "save_all", "close_file", "reload_file", "move_file_tab", "set_file_view", "search_files", "list_files",
             "run_explorer_action", "get_git_changes", "revert_git_changes", "list_branches", "switch_branch", "close_project",
-            "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
+            "move_project", "list_machines", "remove_machine", "remove_parent", "block_parent", "unblock_parent", "wait_for_events", "get_editor_context",
             "get_agent_instructions", "open_agent_instructions", "get_project_memory", "save_project_memory", "delete_project_memory", "open_project_memory", "get_phone_notifications", "set_phone_notifications", "list_chat_threads", "list_thread_workspaces", "send_chat_message",
             "get_chat_thread", "report_result", "stop_chat", "stop_background_task", "close_chat_thread", "set_chat_thread", "list_chat_models", "answer_chat_request",
             "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info", "reset_chat_agent_limits", "list_project_forms", "test_project_form",

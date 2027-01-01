@@ -12,6 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use smol::channel::{Receiver, Sender, bounded, unbounded};
 
+use crate::plugin::remote::Dismissal;
+
 /// Turns clipboard text into the bytes a terminal program asked for.
 pub type ClipboardFormat = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
@@ -98,6 +100,11 @@ pub enum Event {
     ProjectsChanged,
     /// Another machine said how busy it is now, or a refresh of that started or ended ([`RemoteMachine::load`](crate::plugin::remote::RemoteMachine::load)).
     MachineLoadChanged,
+    /// Who connects to this machine, or to another one that says it, changed
+    /// ([`Ide::callers`](crate::Ide::callers), [`RemoteMachine::callers`](crate::plugin::remote::RemoteMachine::callers)).
+    CallersChanged,
+    /// The connection of client `frontend` is to end, for what `dismissal` says.
+    ClientDismissed { frontend: FrontendId, dismissal: Dismissal },
     /// Something a workspace holds changed; its frontends read it again.
     WorkspaceChanged(WorkspaceId),
     /// Files of a workspace's project changed on disk; `structure` says files were

@@ -1,12 +1,14 @@
 //! What plugins show beside files, drawn alike by the desktop's window and the phone's: a
 //! grid of rows to read, edit and export, or text; the results of a run, a tab each; and
-//! the buttons, tabs, icons and colors they are made of. How busy a machine is, too.
+//! the buttons, tabs, icons and colors they are made of. How busy a machine is, and the
+//! network it is part of, too.
 
 pub mod buttons;
 pub mod colors;
 mod export;
 pub mod icons;
 mod load;
+pub mod network;
 mod pointer;
 mod results;
 pub mod tabs;

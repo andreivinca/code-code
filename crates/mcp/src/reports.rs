@@ -8,7 +8,7 @@ use code_code_core::Ide;
 use code_code_core::explorer::NodeKind;
 use code_code_core::ide::{Happening, What};
 use code_code_core::machine_name::reached_through;
-use code_code_core::plugin::remote::{Connection, Opening, this_computer};
+use code_code_core::plugin::remote::{Callers, Connected, Connection, Opening, this_computer};
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
     BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, EditedFile, FoundSymbol, FrameValues, LiveDiagnostic, LiveDiagnostics,
@@ -226,8 +226,35 @@ pub fn machines_json(ide: &Ide) -> Value {
             })
         })
         .collect();
-    let clients: Vec<_> = ide.clients().iter().map(|client| json!({ "computer": client.computer })).collect();
-    json!({ "this_computer": this_computer(), "lead_shown_here": lead.is_none(), "machines": machines, "clients": clients })
+    let callers = ide.callers();
+    json!({
+        "this_computer": this_computer(),
+        "lead_shown_here": lead.is_none(),
+        "machines": machines,
+        "clients": callers.as_ref().map(clients_json),
+        "blocked": callers.map(|callers| callers.blocked),
+    })
+}
+
+/// The connections to this machine, as list_machines reports them.
+fn clients_json(callers: &Callers) -> Vec<Value> {
+    let parents = callers.parents();
+    let is_parent = |connected: &Connected| connected.through.is_none() && parents.iter().any(|parent| parent.caller.is(&connected.caller));
+    callers
+        .connected
+        .iter()
+        .map(|connected| {
+            let Connected { caller, through, since_ms } = connected;
+            json!({
+                "computer": Some(&caller.computer).filter(|computer| !computer.is_empty()),
+                "identity": caller.identity,
+                "phone": caller.phone,
+                "parent": is_parent(connected),
+                "through": through,
+                "since_ms": since_ms,
+            })
+        })
+        .collect()
 }
 
 pub fn panel_tab_json(workspace: &Workspace, tab: PanelTab) -> Value {

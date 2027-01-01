@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use code_code_core::Ide;
 use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
-use code_code_core::ide::{CloseReview, ConnectedClient, switch_checkout_branch};
-use code_code_core::plugin::remote::{AgentTools, RemoteProjectInfo, this_computer};
+use code_code_core::ide::{CloseReview, switch_checkout_branch};
+use code_code_core::plugin::remote::{AgentTools, Callers, Dismissal, RemoteProjectInfo, this_computer};
 use code_code_core::runtime::{self, LocalFuture, Model, Task, WeakModel};
 use code_code_core::workspace::{Command, Navigate, Pending, Reply, Workspace};
 use code_code_remote_protocol::text::TextDelta;
@@ -82,6 +82,8 @@ pub(super) struct Session {
     watched_projects: Watched<Vec<RemoteProjectInfo>>,
     /// The machines added here as the client last had them, while it watches them.
     watched_machines: Watched<Vec<String>>,
+    /// Who connects to this machine as the client last had it, while it watches that.
+    watched_callers: Watched<Callers>,
     /// What says to the client how busy this machine is, while it watches that.
     load: Option<Task<()>>,
     /// The tunnels the client opened, by id.
@@ -131,6 +133,7 @@ impl Session {
             reviews: HashMap::new(),
             watched_projects: Watched(None),
             watched_machines: Watched(None),
+            watched_callers: Watched(None),
             load: None,
             tunnels: HashMap::new(),
             next_tunnel: 1,
@@ -156,9 +159,20 @@ impl Session {
             };
             let engine = async { events.recv().await.map_or(Input::Ended, Input::Engine) };
             match smol::future::or(client, engine).await {
+                Input::Client(ClientMessage::Hello(hello)) => {
+                    if !this.borrow_mut().welcome(hello) {
+                        break;
+                    }
+                }
                 Input::Client(message) => Self::on_message(&this, message),
                 Input::Unreadable { asking, error } => {
                     if !this.borrow().refuse(asking, &error) {
+                        break;
+                    }
+                }
+                Input::Engine(Event::ClientDismissed { frontend, dismissal }) => {
+                    if this.borrow().frontend == frontend {
+                        this.borrow().send(ServerMessage::Dismissed(dismissal));
                         break;
                     }
                 }
@@ -222,7 +236,8 @@ impl Session {
 
     fn on_message(this: &Rc<RefCell<Self>>, message: ClientMessage) {
         match message {
-            ClientMessage::Hello(hello) => this.borrow_mut().welcome(hello),
+            // Heard where the session may end for it ([`Self::run`]).
+            ClientMessage::Hello(_) => {}
             ClientMessage::Request { id, request } => Self::on_request(this, id, request),
             ClientMessage::Tunnel { tunnel, message } => {
                 if let Some(tunnel) = this.borrow().tunnels.get(&tunnel) {
@@ -258,11 +273,15 @@ impl Session {
     }
 
     /// The client said `hello`: say to it who this machine is, and who the client is to it.
-    fn welcome(&mut self, hello: Hello) {
+    /// `false` when this machine keeps it out, which it is told.
+    fn welcome(&mut self, hello: Hello) -> bool {
         self.private_editors = hello.peer.speaks(PRIVATE_EDITORS);
         self.answers_ssh = hello.peer.speaks(TUNNEL_QUESTIONS);
-        let client = ConnectedClient { frontend: self.frontend, computer: Some(hello.computer).filter(|computer| !computer.is_empty()) };
-        let _ = self.ide.update(|ide| ide.client_connected(client));
+        let admitted = self.ide.update(|ide| ide.client_connected(self.frontend, hello.caller, hello.through));
+        if matches!(admitted, Ok(false)) {
+            self.send(ServerMessage::Dismissed(Dismissal::Blocked));
+            return false;
+        }
         let ide = self.ide.upgrade();
         let ide = ide.as_ref().map(|ide| ide.read());
         self.send(ServerMessage::Welcome(Welcome {
@@ -276,6 +295,7 @@ impl Session {
             mcp_port: ide.as_ref().map(|ide| ide.mcp_port()),
             ends_with_uis: ide.as_ref().is_some_and(|ide| ide.ends_with_uis()),
         }));
+        true
     }
 
     fn on_request(this: &Rc<RefCell<Self>>, id: u64, request: Request) {
@@ -359,6 +379,16 @@ impl Session {
                 session.load = Some(load::watch(session.out.clone()));
                 Ok(Response::Reply(Reply::Done))
             }),
+            Request::WatchCallers => Self::answer(this, id, |session| {
+                let callers = session.callers()?;
+                let callers = session.watched_callers.watch(callers);
+                session.send(ServerMessage::Callers(callers));
+                Ok(Response::Reply(Reply::Done))
+            }),
+            Request::ChangeCallers { change } => {
+                let changing = this.borrow().change_callers(change);
+                Self::answer_later(this, id, changing);
+            }
             Request::OpenTunnel { machine, hello } => Self::answer(this, id, |session| session.open_tunnel(machine, hello)),
             Request::OpenChat => Self::answer(this, id, Self::open_chat),
             Request::Stop { discard } => Self::answer(this, id, |session| {
@@ -438,7 +468,7 @@ impl Session {
         let reach = Reach::new(&self.hosts, self.ide()?.read().events());
         let tunnel = self.next_tunnel;
         self.next_tunnel += 1;
-        self.tunnels.insert(tunnel, Tunnel::open(tunnel, &machine, hello, reach, self.answers_ssh, self.out.clone()));
+        self.tunnels.insert(tunnel, Tunnel::open(tunnel, &machine, protocol::passed_on(hello, &this_computer()), reach, self.answers_ssh, self.out.clone()));
         Ok(Response::Tunnel { tunnel })
     }
 
@@ -558,6 +588,7 @@ impl Session {
                 session.send_projects();
                 session.send_machines();
             }
+            Event::CallersChanged => session.send_callers(),
             Event::OpenUrl(url) => {
                 if !session.attached.is_empty() {
                     session.send(ServerMessage::OpenUrl(url));
@@ -588,7 +619,7 @@ impl Session {
                     session.send(ServerMessage::Stopping);
                 }
             }
-            Event::PasteRequested { .. } | Event::MachineLoadChanged => {}
+            Event::PasteRequested { .. } | Event::MachineLoadChanged | Event::ClientDismissed { .. } => {}
         }
     }
 

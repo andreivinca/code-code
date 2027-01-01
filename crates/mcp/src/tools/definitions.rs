@@ -791,7 +791,7 @@ impl Tool {
             Tool::ListMachines => json!({
                 "name": name,
                 "title": "List machines",
-                "description": "The other machines added to this code-code (add_machine adds one), then those they added as far as they are known, reached through them (host workpc/buildbox, added_by workpc): each one's host, whether it is reached (idle, connecting, online, offline and why), how busy it is (`load`: cpu_percent, and used_bytes and total_bytes of its memory and of the disk its home folder is on; null while it is not online, or when its code-code is too old to say), whether the Projects and Lead panels show it, and how many of its projects are listed. `clients` are the connections other code-codes have to this one now (other machines, phones, and the windows of this machine), each with the `computer` it said it runs on. `this_computer` is this machine, and `load_here` how busy it is now, as `load` says it of the others (null when it can't be measured). Pass a host as `machine` to run a tool there, as project \"@lead\" to reach its Lead.",
+                "description": "The other machines added to this code-code (add_machine adds one), then those they added as far as they are known, reached through them (host workpc/buildbox, added_by workpc): each one's host, whether it is reached (idle, connecting, online, offline and why), how busy it is (`load`: cpu_percent, and used_bytes and total_bytes of its memory and of the disk its home folder is on; null while it is not online, or when its code-code is too old to say), whether the Projects and Lead panels show it, and how many of its projects are listed. `clients` are the connections other code-codes have to this one now (other machines, phones, and the windows of this machine), each with the `computer` it said it runs on, its `identity` (what tells it from other code-codes; null from one too old to say), `phone`, `through` (the computer that passes the connection on, null when it comes straight here), `since_ms`, and `parent`: whether it is a machine or phone that added this one (remove_parent, block_parent). `blocked` are those kept out (unblock_parent). `this_computer` is this machine, and `load_here` how busy it is now, as `load` says it of the others (null when it can't be measured). Pass a host as `machine` to run a tool there, as project \"@lead\" to reach its Lead.",
                 "inputSchema": schema(json!({}), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
@@ -801,6 +801,27 @@ impl Tool {
                 "description": "Remove a machine added to this code-code, with the machines it added and its projects from the list; its code-code, projects and Lead go on running there. One that another machine added (workpc/buildbox) is removed from that machine. Returns the machines left.",
                 "inputSchema": schema(json!({ "host": { "type": "string", "minLength": 1, "description": "The machine's host, as list_machines gives it." } }), &["host"]),
                 "annotations": { "destructiveHint": true },
+            }),
+            Tool::RemoveParent => json!({
+                "name": name,
+                "title": "Remove a parent",
+                "description": "Have a parent, another machine or phone connected to this one (list_machines: a client whose `parent` is true), take this machine out of the machines it added: its connections end, and it does not connect again until its user adds this machine again. One whose code-code is too old to do that is refused: block_parent keeps it out. Only when the user asks for it. Returns what list_machines does.",
+                "inputSchema": schema(json!({ "parent": { "type": "string", "minLength": 1, "description": "The parent's computer or identity, as list_machines gives them in clients; the identity when several have the same computer." } }), &["parent"]),
+                "annotations": { "destructiveHint": true },
+            }),
+            Tool::BlockParent => json!({
+                "name": name,
+                "title": "Block a parent",
+                "description": "End the connections a machine or phone has to this one, also those through other machines, and refuse it from now on until unblock_parent. It keeps its code-code out of this one; it does not take its ssh access away. Only when the user asks for it. Returns what list_machines does.",
+                "inputSchema": schema(json!({ "parent": { "type": "string", "minLength": 1, "description": "The computer or identity of the one to block, as list_machines gives them in clients; the identity when several have the same computer." } }), &["parent"]),
+                "annotations": { "destructiveHint": true },
+            }),
+            Tool::UnblockParent => json!({
+                "name": name,
+                "title": "Unblock a parent",
+                "description": "Let a machine or phone that block_parent keeps out connect to this one again. Only when the user asks for it. Returns what list_machines does.",
+                "inputSchema": schema(json!({ "parent": { "type": "string", "minLength": 1, "description": "The computer or identity of the one to let in, as list_machines gives them in blocked." } }), &["parent"]),
+                "annotations": { "destructiveHint": false },
             }),
             Tool::WaitForEvents => json!({
                 "name": name,

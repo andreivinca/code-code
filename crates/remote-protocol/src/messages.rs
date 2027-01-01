@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use code_code_core::events::{DocumentId, FrontendId, WorkspaceId};
 use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::icons::KindLook;
-use code_code_core::plugin::remote::{MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
+use code_code_core::plugin::remote::{Caller, CallerChange, Callers, Dismissal, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use code_code_core::workspace::{Command, Reply};
@@ -163,6 +163,12 @@ pub enum Request {
     /// Answers [`Response::Reply`]: say how busy the machine is, a [`ServerMessage::Load`]
     /// now and every half a minute from now on; asked again, it measures again at once. Since protocol [`MACHINE_LOAD`].
     WatchLoad,
+    /// Answers [`Response::Reply`]: say who connects to the machine, a
+    /// [`ServerMessage::Callers`] now and each time that changes. A code-code that does not
+    /// know it refuses it.
+    WatchCallers,
+    /// Answers [`Response::Reply`]: do what `change` says about one that connects to the machine.
+    ChangeCallers { change: CallerChange },
 }
 
 /// What a server says.
@@ -199,6 +205,11 @@ pub enum ServerMessage {
     Machines(Vec<String>),
     /// How busy the machine is now, for a client that watches it ([`Request::WatchLoad`]).
     Load(MachineLoad),
+    /// Who connects to the machine, for a client that watches it ([`Request::WatchCallers`]).
+    Callers(Callers),
+    /// The server ends the connection for what this says. In place of a [`Self::Welcome`],
+    /// it does not let the client in.
+    Dismissed(Dismissal),
     /// What the code-code at the other end of tunnel `tunnel` said.
     Tunnelled { tunnel: u64, message: Value },
     /// Tunnel `tunnel` closed: its connection ended, for `reason`. `program_missing`
@@ -244,10 +255,12 @@ pub enum WindowCall {
 pub struct Hello {
     #[serde(flatten)]
     pub peer: Peer,
-    /// The computer or phone the client runs on (`me@workpc`); empty from a code-code
-    /// older than this.
-    #[serde(default)]
-    pub computer: String,
+    #[serde(flatten)]
+    pub caller: Caller,
+    /// The computer whose code-code passes the connection on through a tunnel
+    /// ([`Request::OpenTunnel`]), as that one says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<String>,
 }
 
 /// What a server says of itself, and who the client is to it.
@@ -324,9 +337,18 @@ pub struct Entry {
     pub kind: Option<String>,
 }
 
-/// The first message a client says, as it goes on the wire: this code-code, on `computer`.
-pub fn hello(computer: &str) -> Value {
-    plain(&ClientMessage::Hello(Hello { peer: Peer::this(), computer: computer.to_string() }))
+/// The first message a client says, as it goes on the wire: this code-code, as `caller` says
+/// it is.
+pub fn hello(caller: &Caller) -> Value {
+    plain(&ClientMessage::Hello(Hello { peer: Peer::this(), caller: caller.clone(), through: None }))
+}
+
+/// `hello`, the first message of a client, as the code-code on `computer` passes it on.
+pub fn passed_on(mut hello: Value, computer: &str) -> Value {
+    if let Some(Value::Object(said)) = hello.get_mut("Hello") {
+        said.insert("through".to_string(), computer.into());
+    }
+    hello
 }
 
 /// [`ClientMessage::Tunnel`], as it goes on the wire.

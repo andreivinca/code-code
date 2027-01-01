@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{Event, Question};
-use code_code_core::plugin::remote::{Connection, LoadRefresh, RemoteProjectInfo, this_computer};
+use code_code_core::plugin::remote::{Connection, LoadRefresh, RemoteProjectInfo};
 use code_code_core::runtime;
 use code_code_remote_protocol::calls::{self, Call, Wait};
 use code_code_remote_protocol::{self as protocol, Request, Response};
@@ -69,6 +69,24 @@ impl Host {
     /// Stop following the machines added there.
     pub(crate) fn unfollow_machines(&self) {
         self.machines.stop();
+    }
+
+    /// Say to `to` when the machine removes this one from those that connect to it.
+    pub(crate) fn follow_removals(&self, to: &Sender<()>) {
+        self.removals.start(to);
+    }
+
+    /// Have the machine say who connects to it from now on, unless it was asked already; one
+    /// whose code-code is too old to say refuses.
+    pub(crate) fn watch_callers(self: &Rc<Self>) {
+        if self.watches_callers.replace(true) {
+            return;
+        }
+        let host = self.clone();
+        runtime::spawn(async move {
+            let _ = host.call(calls::watch_callers()).await;
+        })
+        .detach();
     }
 
     /// Have the machine say how busy it is from now on, unless it was asked already; one
@@ -138,7 +156,7 @@ impl Host {
             let _ = route.to.try_send(Incoming::Ended(Ending::because(reason)));
             return;
         }
-        let answer = self.request_then(Request::OpenTunnel { machine: machine.to_string(), hello: protocol::hello(&this_computer()) }, Then::OpenTunnel(route));
+        let answer = self.request_then(Request::OpenTunnel { machine: machine.to_string(), hello: protocol::hello(&self.own) }, Then::OpenTunnel(route));
         let through = Rc::downgrade(self);
         let opened = Rc::downgrade(&opened);
         runtime::spawn(async move {

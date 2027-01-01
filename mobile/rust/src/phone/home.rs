@@ -3,7 +3,7 @@
 //! open a project there), its projects under it while expanded, each with the
 //! dots of its chat's threads, then the machines that machine added, as bands
 //! of their own; and in the header the dots of the active threads of them all, which
-//! open their drawer, the bell with what waits for the user, and the + to add a machine. A long press on the band
+//! open their drawer, the network with how many parents the machines have, the bell with what waits for the user, and the + to add a machine. A long press on the band
 //! of a machine edits it, disconnects from it or removes it, one on a project removes it from
 //! its machine's list. The same list of one machine
 //! alone, under its name and a way back, is what is below its Lead.
@@ -19,7 +19,7 @@ use anyhow::Result;
 use code_code_core::machine_name::{is_within, joined};
 use code_code_core::plugin::remote::{MachineLoad, RemoteProjectInfo};
 use code_code_touch_kit::{GROUP_RADIUS, TOUCH_TARGET, with_rem_size};
-use code_code_view_ui::load_bars;
+use code_code_view_ui::{load_bars, network};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Button;
 use code_code_touch_kit::{BRANCH_LINE, Branch, ContextSheetExt as _, SheetHeader, open_menu, tree};
@@ -328,6 +328,15 @@ impl HomeScreen {
         ui::drawn_action("inbox-button", bell, label, p, cx.listener(|_, _, _, cx| cx.emit(Ask::Inbox))).into_any_element()
     }
 
+    /// The button that opens the network's graph, with how many parents the machines have.
+    fn network_button(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let parents = network::parents(self.fleet.read(cx).network(cx));
+        let icon = Icon::new(IconName::Network).with_size(ui::ICON_SIZE).text_color(p.foreground);
+        let count = (parents > 0).then(|| div().text_sm().text_color(p.foreground).child(parents.to_string()));
+        let drawn = h_flex().gap_1().child(icon).children(count).into_any_element();
+        ui::drawn_action("network-button", drawn, network::described(parents), p, cx.listener(|_, _, _, cx| cx.emit(Ask::Network))).into_any_element()
+    }
+
     /// The dots of the active threads of all the machines, which open their drawer; `None`
     /// while there are none and none are loading.
     fn threads_button(&self, cx: &App) -> Option<AnyElement> {
@@ -526,7 +535,7 @@ impl Render for HomeScreen {
             None => {
                 let machines = Listed::all(self.fleet.read(cx), cx);
                 let add = ui::icon_action("add-machine", Symbol::ADD, ADD, &p, cx.listener(|_, _, _, cx| cx.emit(Ask::AddMachine)));
-                let header = ui::app_bar("projects-header", "Projects", self.threads_button(cx).into_iter().chain([self.inbox_button(&p, cx), add.into_any_element()]));
+                let header = ui::app_bar("projects-header", "Projects", self.threads_button(cx).into_iter().chain([self.network_button(&p, cx), self.inbox_button(&p, cx), add.into_any_element()]));
                 (header.into_any_element(), machines.into_iter().map(|machine| self.machine(machine, &p, cx)).collect())
             }
         };

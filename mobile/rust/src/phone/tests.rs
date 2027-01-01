@@ -7,6 +7,7 @@ mod drawer;
 mod files;
 mod inbox;
 mod machines;
+mod network;
 mod new_threads;
 mod notifications;
 mod opening;

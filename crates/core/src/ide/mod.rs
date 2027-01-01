@@ -40,7 +40,6 @@ use anyhow::Context as _;
 
 pub use activity::{Activity, HappenedThread, Happening, What};
 pub use checkouts::{checkout_root, checkout_switched, switch_checkout_branch};
-pub use clients::ConnectedClient;
 pub use close::{CloseDecision, CloseReview, DirtyDocument, ProjectReview, saved_all};
 pub use entries::{MachineEntry, ProjectEntry, ProjectRef};
 pub use following::Attended;
@@ -62,6 +61,7 @@ use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable}
 use crate::test_queue::TestQueue;
 use crate::workspace::{Focus, Session, Workspace};
 use attached::AttachedCore;
+use clients::ConnectedClient;
 use following::Following;
 use machines::{follow_machine, restore_machine, restore_remote};
 use selection::Selection;
@@ -107,7 +107,7 @@ pub struct Ide {
     not_restored: Vec<NotRestored>,
     /// This machine's own engine, when this one is a UI's attached to it.
     core: Option<AttachedCore>,
-    /// The clients connected to this engine ([`Self::clients`]).
+    /// The clients connected to this engine ([`Self::callers`]).
     clients: Vec<ConnectedClient>,
     /// The UIs attached to this engine, the one used last at the end.
     windows: Vec<AttachedWindow>,

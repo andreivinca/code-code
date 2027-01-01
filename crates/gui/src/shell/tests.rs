@@ -44,6 +44,7 @@ mod data;
 mod documents;
 mod flows;
 mod lead;
+mod network;
 mod panel_keys;
 mod program;
 mod project_picker;

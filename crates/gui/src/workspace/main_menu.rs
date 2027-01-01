@@ -12,6 +12,7 @@ use code_code_core::plugin::remote::Opening;
 
 use super::actions::*;
 use super::{WorkspaceEvent, WorkspaceView};
+use crate::network;
 use crate::shell::RemoteCommand;
 use crate::theme;
 use crate::ui::buttons;
@@ -30,7 +31,7 @@ struct MainMenu {
 }
 
 impl WorkspaceView {
-    /// The main menu and app name.
+    /// The main menu, the app's name and the network's button.
     pub(super) fn render_main_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let workspace = self.model.read();
         let menu = Rc::new(MainMenu {
@@ -58,6 +59,7 @@ impl WorkspaceView {
             .gap_1()
             .child(div().occlude().child(button))
             .child(div().px_1().font_weight(FontWeight::NORMAL).text_color(rgb(theme::BRIGHT)).child("code-code"))
+            .child(div().occlude().child(network::button(&self.ide)))
             .into_any_element()
     }
 }

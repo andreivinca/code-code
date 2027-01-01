@@ -36,7 +36,7 @@ use code_code_core::Ide;
 use code_code_core::core_seat::CoreSeat;
 use code_code_core::events::Events;
 use code_code_core::machine_name::HERE;
-use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Core, Flow, MachineLoad, RemoteMachine, RemotePlugin, RemoteProject};
+use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Caller, Core, Flow, MachineLoad, RemoteMachine, RemotePlugin, RemoteProject};
 use code_code_core::runtime::{LocalFuture, Model};
 use code_code_remote_protocol::machines::{PLUGIN, SavedMachine};
 use serde_json::Value;
@@ -61,6 +61,11 @@ pub struct RemoteCodeCodePlugin {
 }
 
 impl RemoteCodeCodePlugin {
+    /// The plugin of the code-code that says it is `own` to the machines it connects to.
+    pub fn of(own: Caller) -> Self {
+        Self { hosts: Hosts::of(own), published: OnceCell::new() }
+    }
+
     /// What reaches other machines for the engine whose events are `events`.
     fn reach(&self, events: &Events) -> Reach {
         Reach::new(&self.hosts, events)
@@ -108,6 +113,10 @@ impl RemotePlugin for RemoteCodeCodePlugin {
 
     fn core(&self, events: &Events) -> Option<Rc<dyn Core>> {
         Some(CodeCodeMachine::added(HERE, &self.reach(events)))
+    }
+
+    fn own_caller(&self) -> Option<Caller> {
+        Some(self.hosts.own().clone())
     }
 
     fn measure_load(&self) -> LocalFuture<Option<MachineLoad>> {

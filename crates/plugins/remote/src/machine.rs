@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::machine_name::joined;
-use code_code_core::plugin::remote::{Connection, Core, Flow, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose, Window};
+use code_code_core::plugin::remote::{CallerChange, Callers, Connection, Core, Flow, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose, Window};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::runtime::LocalFuture;
 use code_code_core::runtime;
@@ -37,6 +37,10 @@ pub(crate) struct CodeCodeMachine {
     heard_machines: Sender<Vec<String>>,
     /// The machines it added each time they change, for the engine to take.
     machines: Receiver<Vec<Rc<dyn RemoteMachine>>>,
+    /// Where its connections say that it removed this machine.
+    heard_removals: Sender<()>,
+    /// Each time it removed this machine, for the engine to take.
+    removals: Receiver<()>,
 }
 
 impl CodeCodeMachine {
@@ -54,7 +58,8 @@ impl CodeCodeMachine {
         let (heard_machines, machines) = relayed(move |names: Vec<String>| -> Vec<Rc<dyn RemoteMachine>> {
             names.iter().map(|name| Self::added(&joined(&through, name), &machine_reach) as Rc<dyn RemoteMachine>).collect()
         });
-        let machine = Rc::new(Self { name: name.to_string(), reach: reach.clone(), heard, projects, heard_machines, machines });
+        let (heard_removals, removals) = unbounded();
+        let machine = Rc::new(Self { name: name.to_string(), reach: reach.clone(), heard, projects, heard_machines, machines, heard_removals, removals });
         reach.hosts.add_machine(&machine);
         machine
     }
@@ -67,6 +72,11 @@ impl CodeCodeMachine {
     /// Where its connections send the names of the machines it added each time they hear them.
     pub(crate) fn heard_machines(&self) -> &Sender<Vec<String>> {
         &self.heard_machines
+    }
+
+    /// Where its connections say that it removed this machine.
+    pub(crate) fn heard_removals(&self) -> &Sender<()> {
+        &self.heard_removals
     }
 }
 
@@ -97,6 +107,19 @@ impl RemoteMachine for CodeCodeMachine {
 
     fn is_refreshing_load(&self) -> bool {
         self.reach.hosts.is_refreshing_load(&self.name)
+    }
+
+    fn callers(&self) -> Option<Callers> {
+        self.reach.hosts.callers(&self.name)
+    }
+
+    fn change_callers(&self, change: CallerChange) -> LocalFuture<anyhow::Result<()>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.call(calls::change_callers(change)).await })
+    }
+
+    fn removals(&self) -> Receiver<()> {
+        self.removals.clone()
     }
 
     fn project_file_openings(&self) -> Vec<Opening> {

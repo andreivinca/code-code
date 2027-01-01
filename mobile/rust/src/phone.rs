@@ -21,6 +21,7 @@ mod added_machine_form;
 mod machine;
 mod machine_form;
 mod navigation;
+mod network;
 mod notifications;
 mod ntfy;
 mod project;

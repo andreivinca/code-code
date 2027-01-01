@@ -36,6 +36,19 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace(path, bytes, &mut Builder::new(), None)
 }
 
+/// Write a private application file that is not there yet, creating the application directory on
+/// first use; [`io::ErrorKind::AlreadyExists`] when it is there, as another process may have
+/// written it meanwhile.
+pub fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    std::fs::create_dir_all(parent)?;
+    let mut file = partial_file(parent, &mut Builder::new())?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(path)?;
+    Ok(())
+}
+
 /// Preserve an existing document's permissions. New documents respect the user's umask.
 pub fn write_document(path: &Path, bytes: &[u8], permissions: Option<Permissions>) -> io::Result<()> {
     let mut builder = Builder::new();

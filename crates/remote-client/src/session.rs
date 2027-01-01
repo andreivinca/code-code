@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use bytes::BytesMut;
-use code_code_core::plugin::remote::{MachineLoad, RemoteProjectInfo};
+use code_code_core::plugin::remote::{Caller, Callers, Dismissal, MachineLoad, RemoteProjectInfo};
 use code_code_remote_protocol::calls::{self, Call, Wait, unexpected};
 use code_code_remote_protocol::codec::Codec;
 use code_code_remote_protocol::{self as protocol, ClientMessage, Request, Response, ServerMessage, Welcome};
@@ -63,9 +63,25 @@ pub enum Event {
     Machines(Vec<String>),
     /// How busy its machine is, each time it measures itself (after [`calls::watch_load`]).
     Load(MachineLoad),
+    /// Who connects to it, each time that changes (after [`calls::watch_callers`]).
+    Callers(Callers),
+    /// It ended the connection for what this says; [`Event::Ended`] follows.
+    Dismissed(Dismissal),
     /// The connection ended, for this reason. Nothing follows.
     Ended(String),
 }
+
+/// The other code-code ended the connection in place of its welcome: it doesn't let this side in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TurnedAway(pub Dismissal);
+
+impl fmt::Display for TurnedAway {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0.reason("The machine"))
+    }
+}
+
+impl std::error::Error for TurnedAway {}
 
 /// A connection to another machine's code-code. Clones share it, and are
 /// equal; it ends when the last one is dropped, when one of them closes it,
@@ -85,8 +101,8 @@ impl Eq for Session {}
 
 struct Inner {
     welcome: Welcome,
-    /// The computer or phone this side said it runs on.
-    computer: String,
+    /// This side, as it said it is.
+    own: Caller,
     /// What goes to the other side.
     outgoing: mpsc::Sender<Outgoing>,
     next_id: AtomicU64,
@@ -346,24 +362,24 @@ impl Drop for Waiting<'_> {
 }
 
 impl Session {
-    /// Say hello over `stream`, as a client on `computer`, and wait for the other
+    /// Say hello over `stream`, as the client `own`, and wait for the other
     /// code-code's welcome. Must run within a tokio runtime, where the connection's
     /// reading and writing go on.
     /// With another protocol it connects all the same, [`Peer::mismatch`](protocol::Peer::mismatch) saying so.
-    pub async fn connect<S>(stream: S, computer: &str) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
+    pub async fn connect<S>(stream: S, own: &Caller) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
         let (input, output) = tokio::io::split(stream);
         let mut frames_out = FramedWrite::new(output, Codec::default());
-        frames_out.send(protocol::hello(computer)).await.context("couldn't say hello")?;
-        Self::greeted(input, frames_out.into_inner(), computer, tokio::time::sleep(HANDSHAKE)).await
+        frames_out.send(protocol::hello(own)).await.context("couldn't say hello")?;
+        Self::greeted(input, frames_out.into_inner(), own, tokio::time::sleep(HANDSHAKE)).await
     }
 
-    /// The session with the other code-code, which has heard hello from `computer`: once it
+    /// The session with the other code-code, which has heard hello from `own`: once it
     /// says its welcome through `input`; `output` goes to it. It is waited for until
     /// `patience` ends.
-    pub(crate) async fn greeted<R, W>(input: R, output: W, computer: &str, patience: impl Future<Output = ()>) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
+    pub(crate) async fn greeted<R, W>(input: R, output: W, own: &Caller, patience: impl Future<Output = ()>) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
     where
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
@@ -380,7 +396,7 @@ impl Session {
         let shared = Arc::new(Shared { routes: Mutex::default(), events, in_flight: Semaphore::new(IN_FLIGHT), control, stop: CancellationToken::new() });
         tokio::spawn(write(output, to_send, to_control, shared.clone()));
         tokio::spawn(read(frames_in, shared.clone()));
-        let inner = Inner { welcome, computer: computer.to_owned(), outgoing, next_id: AtomicU64::new(1), shared };
+        let inner = Inner { welcome, own: own.clone(), outgoing, next_id: AtomicU64::new(1), shared };
         Ok((Session { inner: Arc::new(inner) }, heard))
     }
 
@@ -389,9 +405,9 @@ impl Session {
         &self.inner.welcome
     }
 
-    /// The computer or phone this side said it runs on.
-    pub(crate) fn computer(&self) -> &str {
-        &self.inner.computer
+    /// This side, as it said it is.
+    pub(crate) fn own(&self) -> &Caller {
+        &self.inner.own
     }
 
     /// Whether the connection ended, whichever side ended it: what is asked
@@ -634,6 +650,7 @@ where
     let first = frames.next().await.ok_or_else(|| anyhow!("the connection ended before code-code there answered"))??;
     match protocol::decode(first)? {
         ServerMessage::Welcome(welcome) => Ok(welcome),
+        ServerMessage::Dismissed(dismissal) => Err(TurnedAway(dismissal).into()),
         _ => bail!("code-code there said something else than its welcome"),
     }
 }
@@ -749,6 +766,11 @@ where
             ServerMessage::Projects(projects) => shared.publish(Event::Projects(projects)),
             ServerMessage::Machines(machines) => shared.publish(Event::Machines(machines)),
             ServerMessage::Load(load) => shared.publish(Event::Load(load)),
+            ServerMessage::Callers(callers) => shared.publish(Event::Callers(callers)),
+            ServerMessage::Dismissed(dismissal) => {
+                shared.publish(Event::Dismissed(dismissal));
+                break TurnedAway(dismissal).to_string();
+            }
             ServerMessage::Tunnelled { tunnel, message } => {
                 if let Some(route) = lock(&shared.routes).tunnels.get(&tunnel) {
                     let _ = route.send(Tunnelled::Message(message));

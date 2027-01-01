@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::Context as _;
 use code_code_core::events::{Event, Events};
 use code_code_core::machine_name::{HERE, own_name, reached_through};
-use code_code_core::plugin::remote::{Connection, MachineLoad, RemoteMachine as _, RemoteProjectInfo, Window};
+use code_code_core::plugin::remote::{Caller, Callers, Connection, MachineLoad, RemoteMachine as _, RemoteProjectInfo, Window};
 use code_code_core::runtime;
 use code_code_remote_protocol::machines::edited;
 use code_code_remote_protocol::{DEFAULT_PROGRAM, Welcome, calls};
@@ -25,6 +25,8 @@ const STARTS_AGAIN_WITHIN: Duration = Duration::from_secs(15);
 /// The connections to other machines, by name, shared by the plugin's machines and projects.
 #[derive(Clone, Default)]
 pub(crate) struct Hosts {
+    /// This code-code, as it says it is to the machines.
+    own: Rc<Caller>,
     connections: Rc<RefCell<HashMap<String, Rc<Host>>>>,
     /// Where code-code is on the machines where it is not on the `PATH`.
     programs: Rc<RefCell<HashMap<String, String>>>,
@@ -38,6 +40,16 @@ pub(crate) struct Hosts {
 }
 
 impl Hosts {
+    /// No connections yet, each to be made as `own`.
+    pub(crate) fn of(own: Caller) -> Self {
+        Self { own: Rc::new(own), ..Self::default() }
+    }
+
+    /// This code-code, as it says it is to the machines.
+    pub(crate) fn own(&self) -> &Caller {
+        &self.own
+    }
+
     /// The machines connected to, live or not.
     pub(crate) fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = self.connections.borrow().keys().cloned().collect();
@@ -47,8 +59,8 @@ impl Hosts {
 
     /// The connection to `machine`, made when there is none (or it ended): through the
     /// connection to the machine that added it, when another one did. It follows the
-    /// machine's lists of projects and of machines, and how busy it is, when the machine is
-    /// added.
+    /// machine's lists of projects and of machines, who connects to it and how busy it is,
+    /// when the machine is added.
     pub(crate) fn get(&self, machine: &str, events: &Events) -> Rc<Host> {
         self.connected(machine, events, true)
     }
@@ -70,7 +82,7 @@ impl Hosts {
                 let host = match reached_through(machine) {
                     _ if machine == HERE => self.connect_local(events),
                     Some(through) => Host::connect_through(&self.connected(through, events, even_left), machine, own_name(machine), events.clone()),
-                    None => Host::connect(machine, &self.program_or_default(machine), self.passwords(machine), events.clone()),
+                    None => Host::connect(&self.own, machine, &self.program_or_default(machine), self.passwords(machine), events.clone()),
                 };
                 self.connections.borrow_mut().insert(machine.to_string(), host.clone());
                 host
@@ -79,6 +91,8 @@ impl Hosts {
         if let Some(added) = self.added_machine(machine) {
             host.follow_projects(added.heard());
             host.follow_machines(added.heard_machines());
+            host.follow_removals(added.heard_removals());
+            host.watch_callers();
             host.watch_load();
         }
         host
@@ -92,7 +106,7 @@ impl Hosts {
             true => STARTS_AGAIN_WITHIN,
             false => Duration::ZERO,
         };
-        let host = Host::connect_local(patience, events.clone());
+        let host = Host::connect_local(&self.own, patience, events.clone());
         if let Some(window) = self.window.borrow().clone() {
             host.serve_window(window);
         }
@@ -118,6 +132,11 @@ impl Hosts {
     /// What the code-code of `machine` said of itself when last connected.
     pub(crate) fn welcome(&self, machine: &str) -> Option<Welcome> {
         self.connections.borrow().get(machine)?.welcome().cloned()
+    }
+
+    /// Who connects to `machine`, as it last said, while connected.
+    pub(crate) fn callers(&self, machine: &str) -> Option<Callers> {
+        self.connections.borrow().get(machine)?.callers()
     }
 
     /// How busy `machine` is, as it last said, while connected.

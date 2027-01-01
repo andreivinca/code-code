@@ -10,10 +10,10 @@ use smol::channel::Receiver;
 use super::attached::is_core;
 use super::{Ide, MachineEntry, ProjectEntry};
 use crate::core_seat::CoreSeat;
-use crate::events::Events;
+use crate::events::{Event, Events};
 use crate::paths::same_path;
 use crate::plugin::Plugins;
-use crate::plugin::remote::{AgentTools, Found, MachineChange, MachineLoad, RemoteMachine, RemotePlugin, RemoteProject};
+use crate::plugin::remote::{AgentTools, Dismissal, Found, MachineChange, MachineLoad, RemoteMachine, RemotePlugin, RemoteProject};
 use crate::machine_name::{added_by, elsewhere, is_under, is_within, own_name, reached_through, renamed, through_all};
 use crate::runtime::{self, LocalFuture, Model, WeakModel};
 use crate::state::SavedRemote;
@@ -241,6 +241,21 @@ impl Ide {
         Ok(())
     }
 
+    /// Machine `name`, added here, removed this one from those that connect to it: take it
+    /// out of the machines added, and tell the user.
+    fn removed_by(&mut self, name: &str) {
+        if reached_through(name).is_some() || self.machine(name).is_none() {
+            return;
+        }
+        if let Some(core) = self.core() {
+            let forgetting = core.change_machines(MachineChange::Remove { name: name.to_string() });
+            // The core fails when it heard of it by a connection of its own first.
+            runtime::spawn(async move { drop(forgetting.await) }).detach();
+        }
+        self.take_out_machine(name);
+        self.events.emit(Event::Error { workspace: None, title: format!("{name} is no longer added"), message: Dismissal::Removed.reason(name) });
+    }
+
     /// Take machine `name`, removed where it was added, out of what the window shows.
     fn take_out_machine(&mut self, name: &str) {
         self.drop_machine(name);
@@ -367,10 +382,11 @@ impl Ide {
     }
 }
 
-/// Follow `machine`: its projects and the machines it added.
+/// Follow `machine`: its projects, the machines it added, and whether it removes this one.
 pub(super) fn follow_machine(ide: WeakModel<Ide>, machine: &Rc<dyn RemoteMachine>) {
     follow_projects(ide.clone(), machine);
-    follow_machines(ide, machine);
+    follow_machines(ide.clone(), machine);
+    follow(ide, machine.name(), machine.removals(), |ide, name, ()| ide.removed_by(name));
 }
 
 /// Keep the list in step with the projects `machine` has open, for as long as the

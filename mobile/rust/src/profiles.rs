@@ -2,6 +2,7 @@
 //! trusted for it, and where the user was last. Kept as JSON in the app's
 //! folder; no secrets go in it (the device's key is in [`crate::secrets`]).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -56,10 +57,13 @@ pub enum Place {
 }
 
 /// What the file holds.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
     machines: Vec<Profile>,
     last: Option<Place>,
+    /// Where the user put the circles of the network's graph, by what each stands for.
+    #[serde(default)]
+    network_places: BTreeMap<String, (f32, f32)>,
 }
 
 /// The profiles, as kept in the app's folder.
@@ -114,6 +118,16 @@ impl Profiles {
             self.change(|saved| saved.last = place)?;
         }
         Ok(())
+    }
+
+    /// Where the user put the circle `key` of the network's graph, when they did.
+    pub fn network_place(&self, key: &str) -> Option<(f32, f32)> {
+        self.saved.network_places.get(key).copied()
+    }
+
+    /// The user has circles of the network's graph at `places`, each by its key.
+    pub fn keep_network_places(&mut self, places: impl IntoIterator<Item = (String, (f32, f32))>) -> Result<()> {
+        self.change(|saved| saved.network_places.extend(places))
     }
 
     /// Make `change` and write it: kept only once written, so that what the

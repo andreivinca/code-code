@@ -34,6 +34,8 @@ impl App {
             }
             // What a terminal shows, and how busy a machine is, is read as it is drawn.
             Event::TerminalChanged { .. } | Event::MachineLoadChanged => {}
+            // For the sessions of the clients, and for views this UI has not.
+            Event::CallersChanged | Event::ClientDismissed { .. } => {}
             Event::Error { title, message, .. } => self.toasts.show(title, message),
             Event::OpenUrl(url) => self.toasts.show("An app is ready", url),
             Event::CopyToClipboard(text) => self.copy(text),

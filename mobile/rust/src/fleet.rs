@@ -9,14 +9,15 @@ use std::sync::Arc;
 
 use agent_chat_ui::host::Runtime;
 use anyhow::{Result, anyhow};
-use code_code_core::machine_name::{added_by, added_here, is_within, joined, own_name, reached_through};
-use code_code_core::plugin::remote::MachineChange;
+use code_code_core::machine_name::{HERE, added_by, added_here, is_within, joined, own_name, reached_through};
+use code_code_core::plugin::remote::{CallerChange, MachineChange};
 use code_code_remote_client::calls;
 use code_code_remote_protocol::machines::edited;
+use code_code_view_ui::network::{Listed, Network, Project};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task};
 
 use crate::chats::{Chats, SharedChats};
-use crate::machine::{Connection, Dial, Machine, Pinned};
+use crate::machine::{Connection, Dial, Machine, Pinned, Removed};
 use crate::profiles::{Place, Profile, Profiles};
 
 /// The machines the phone knows. It changes when one of them does: its
@@ -39,6 +40,7 @@ pub struct Fleet {
 struct Joined {
     machine: Entity<Machine>,
     _pinned: Subscription,
+    _removed: Subscription,
     _changed: Subscription,
 }
 
@@ -112,6 +114,37 @@ impl Fleet {
         }
     }
 
+    /// The network of the phone: the machines it knows by now.
+    pub fn network(&self, cx: &App) -> Network {
+        let own = self.dial.own();
+        let here = Listed { name: HERE.to_owned(), label: own.computer.clone(), connected: true, callers: None, caller: Some(own), projects: Vec::new() };
+        let machines = self.known(cx).into_iter().map(|(id, name)| {
+            let connection = self.connected(&id).map(|machine| machine.read(cx).connection());
+            listed(id, name, connection)
+        });
+        Network { here, machines: machines.collect() }
+    }
+
+    /// Where the user put the circle `key` of the network's graph, when they did.
+    pub fn network_place(&self, key: &str) -> Option<(f32, f32)> {
+        self.profiles.network_place(key)
+    }
+
+    /// The user has circles of the network's graph at `places`, each by its key.
+    pub fn keep_network_places(&mut self, places: impl IntoIterator<Item = (String, (f32, f32))>) {
+        if let Err(err) = self.profiles.keep_network_places(places) {
+            tracing::warn!("couldn't keep where the network's circles are: {err:#}");
+        }
+    }
+
+    /// Have machine `id` do what `change` says about one that connects to it.
+    pub fn change_callers(&self, id: &str, change: CallerChange, cx: &App) -> Task<Result<()>> {
+        match self.connected(id) {
+            Some(machine) => cx.foreground_executor().spawn(machine.read(cx).change_callers(change)),
+            None => Task::ready(Err(anyhow!("the machine isn't connected"))),
+        }
+    }
+
     /// Connect to every machine added on the phone, as the list of them shows them all.
     pub fn connect_all(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.profiles.machines().iter().map(|profile| profile.id.clone()).collect();
@@ -143,12 +176,13 @@ impl Fleet {
             }
         };
         let pinned = cx.subscribe(&machine, |fleet, machine, Pinned(fingerprint), cx| fleet.pin(&machine, fingerprint, cx));
+        let removed = cx.subscribe(&machine, |fleet, machine, Removed, cx| fleet.removed_by(&machine, cx));
         let changed = cx.observe(&machine, |fleet, machine, cx| {
             fleet.drop_removed(&machine, cx);
             fleet.connect_moved(cx);
             cx.notify();
         });
-        self.machines.insert(id.to_owned(), Joined { machine: machine.clone(), _pinned: pinned, _changed: changed });
+        self.machines.insert(id.to_owned(), Joined { machine: machine.clone(), _pinned: pinned, _removed: removed, _changed: changed });
         Some(machine)
     }
 
@@ -252,6 +286,17 @@ impl Fleet {
         Ok(())
     }
 
+    /// `machine` removed the phone from those that connect to it: forget it, if it was
+    /// added on the phone.
+    fn removed_by(&mut self, machine: &Entity<Machine>, cx: &mut Context<Self>) {
+        let id = machine.read(cx).id().to_owned();
+        if reached_through(&id).is_none()
+            && let Err(err) = self.forget(&id, cx)
+        {
+            tracing::warn!("couldn't forget {id}, which removed the phone: {err:#}");
+        }
+    }
+
     /// Remove machine `id`: one added on the phone is forgotten ([`Self::forget`]); one
     /// another machine added is removed from that machine, then from the phone.
     pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) -> Task<Result<()>> {
@@ -329,6 +374,16 @@ impl Fleet {
             joined.machine.update(cx, |machine, cx| machine.resume(cx));
         }
     }
+}
+
+/// Machine `id`, which people call `name`, as the network's graph takes it, its connection as
+/// `connection` says; `None` while the phone has not connected to it.
+fn listed(id: String, name: String, connection: Option<&Connection>) -> Listed {
+    let callers = connection.and_then(Connection::callers).cloned();
+    let caller = callers.as_ref().map(|callers| callers.own.clone());
+    let projects = connection.map(Connection::projects).unwrap_or_default();
+    let projects = projects.iter().map(|project| Project { key: format!("{id}:{}", project.path.display()), name: project.name.clone() }).collect();
+    Listed { name: id, label: name, connected: connection.is_some_and(Connection::is_online), callers, caller, projects }
 }
 
 /// Whether `machine` may have added one named `name`: it says it did, or it

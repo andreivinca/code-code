@@ -21,7 +21,7 @@ icon_assets!(FileIcons, [
     Container, GitBranch, Plug, Bug, Pause, RedoDot, ArrowDownToDot, ArrowUpFromDot, Locate,
     List, ListFilter, ListTree, Monitor, FolderTree, MessagesSquare,
     SquareCode, Files, SquareTerminal, CircleArrowUp,
-    Table, KeyRound, Key, Columns3, SquareFunction, Workflow, Link, ListOrdered, CircleStop, ListPlus, Trash, ScrollText,
+    Table, KeyRound, Key, Columns3, SquareFunction, Workflow, Link, ListOrdered, CircleStop, ListPlus, Trash, ScrollText, Unplug,
 ]);
 
 /// The breakpoint dot in an editor's gutter.
@@ -163,6 +163,15 @@ mod tests {
         let assets = super::AppAssets::new(std::slice::from_ref(&look));
         assert_eq!(assets.load(&super::kinds::asset("fortran")).unwrap().as_deref(), Some("<svg/>".as_bytes()));
         assert!(assets.load(&super::kinds::asset("cobol")).is_err());
+    }
+
+    #[test]
+    fn every_icon_of_the_network_is_embedded() {
+        use gpui_kit::AssetSource as _;
+        let assets = super::AppAssets { project_icons: Vec::new() };
+        for icon in [IconName::Network, IconName::Server, IconName::Monitor, IconName::Smartphone, IconName::Unplug, IconName::Ban] {
+            assert!(assets.load(&icon.path()).unwrap().is_some(), "{} not embedded", icon.path());
+        }
     }
 
     #[test]

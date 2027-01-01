@@ -14,9 +14,9 @@ use anyhow::{Context as _, Result, anyhow};
 use code_code_core::events::Question;
 use code_code_core::plugin::Capabilities;
 use code_code_core::plugin::icons::KindLook;
-use code_code_core::plugin::remote::{LoadRefresh, MachineLoad, RemoteProjectInfo};
+use code_code_core::plugin::remote::{Caller, CallerChange, Callers, Dismissal, LoadRefresh, MachineLoad, RemoteProjectInfo};
 use code_code_remote_client::ssh::{self, Credentials, DeviceKey, PasswordNeeded, Reached, Untrusted};
-use code_code_remote_client::{Event, Session, calls};
+use code_code_remote_client::{Event, Session, TurnedAway, calls};
 use code_code_remote_protocol::DEFAULT_PROGRAM;
 use gpui_kit::{App, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 use tokio::sync::{mpsc, watch};
@@ -44,6 +44,9 @@ const SESSION_WAIT: Duration = Duration::from_secs(30);
 
 /// How the phone reaches a machine's code-code.
 pub trait Dial: Send + Sync {
+    /// Who the phone says it is to the machines it connects to.
+    fn own(&self) -> Caller;
+
     /// A new connection to the code-code of `profile`'s machine, signed in
     /// with the account's `password` when the machine doesn't know the phone
     /// yet. What the machine says for the user to read meanwhile goes to
@@ -57,22 +60,28 @@ pub trait Dial: Send + Sync {
 /// ([`ssh::connect`]), code-code being on the PATH there ([`DEFAULT_PROGRAM`]).
 pub struct SshDial {
     key: Arc<DeviceKey>,
-    /// The name this device gives the machines it connects to.
-    device: Arc<str>,
+    /// This device, as it says it is to the machines it connects to.
+    own: Arc<Caller>,
 }
 
 impl SshDial {
+    /// Reach machines as the phone `device`, which its `key` tells from other phones.
     pub fn new(key: DeviceKey, device: &str) -> Self {
-        Self { key: Arc::new(key), device: device.into() }
+        let own = Caller { computer: device.to_owned(), identity: Some(key.fingerprint()), phone: true };
+        Self { key: Arc::new(key), own: Arc::new(own) }
     }
 }
 
 impl Dial for SshDial {
+    fn own(&self) -> Caller {
+        (*self.own).clone()
+    }
+
     fn dial(&self, profile: &Profile, password: Option<String>, banners: mpsc::UnboundedSender<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>> {
-        let (key, device, target, pinned) = (self.key.clone(), self.device.clone(), profile.target(), profile.fingerprint.clone());
+        let (key, own, target, pinned) = (self.key.clone(), self.own.clone(), profile.target(), profile.fingerprint.clone());
         Box::pin(async move {
             let credentials = Credentials { key: &key, name: KEY_NAME, password: password.as_deref() };
-            ssh::connect(&target, credentials, pinned.as_deref(), DEFAULT_PROGRAM, &device, banners).await
+            ssh::connect(&target, credentials, pinned.as_deref(), DEFAULT_PROGRAM, &own, banners).await
         })
     }
 }
@@ -100,6 +109,8 @@ pub enum Connection {
         projects: Vec<RemoteProjectInfo>,
         /// The names of the machines it added, as it last said.
         machines: Vec<String>,
+        /// Who connects to it, once it said.
+        callers: Option<Callers>,
         /// How busy it is, once it said.
         load: Option<MachineLoad>,
         /// The last time the user asked it to measure that again.
@@ -151,6 +162,14 @@ impl Connection {
         }
     }
 
+    /// Who connects to the machine, as it last said; `None` while it isn't online.
+    pub fn callers(&self) -> Option<&Callers> {
+        match self {
+            Connection::Connected { callers, .. } => callers.as_ref(),
+            _ => None,
+        }
+    }
+
     /// How busy the machine is, as it last said; `None` while it isn't online.
     pub fn load(&self) -> Option<MachineLoad> {
         match self {
@@ -177,6 +196,9 @@ impl Connection {
 /// The machine's host key was trusted on the first connection: the
 /// fingerprint to keep for it.
 pub struct Pinned(pub String);
+
+/// The machine removed the phone from those that connect to it: it is to be forgotten.
+pub struct Removed;
 
 /// How a machine is reached.
 enum Route {
@@ -510,6 +532,8 @@ impl Machine {
                 } else if let Some(needed) = err.downcast_ref::<PasswordNeeded>() {
                     self.showed(&needed.fingerprint, cx);
                     self.connection = Connection::PasswordNeeded { refused: needed.refused };
+                } else if let Some(TurnedAway(dismissal)) = err.downcast_ref::<TurnedAway>() {
+                    self.dismissed(*dismissal, cx);
                 } else {
                     self.lost(format!("{err:#}"), cx);
                 }
@@ -535,7 +559,7 @@ impl Machine {
         self.kinds = session.welcome().looks.clone();
         assets::learn(&self.kinds);
         self.current.send_replace(Some(session.clone()));
-        self.connection = Connection::Connected { session, projects, machines, load: None, load_refresh: None };
+        self.connection = Connection::Connected { session, projects, machines, callers: None, load: None, load_refresh: None };
         cx.notify();
     }
 
@@ -553,6 +577,19 @@ impl Machine {
             *machines = changed;
             cx.notify();
         }
+    }
+
+    /// The machine said who connects to it now.
+    fn callers_changed(&mut self, changed: Callers, cx: &mut Context<Self>) {
+        if let Connection::Connected { callers, .. } = &mut self.connection {
+            *callers = Some(changed);
+            cx.notify();
+        }
+    }
+
+    /// Have the machine do what `change` says about one that connects to it.
+    pub fn change_callers(&self, change: CallerChange) -> impl Future<Output = Result<()>> + 'static + use<> {
+        self.with_session(|session| async move { session.call(calls::change_callers(change)).await })
     }
 
     /// The machine said how busy it is now.
@@ -593,6 +630,17 @@ impl Machine {
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
+    }
+
+    /// The machine ended the connection for what `dismissal` says: nothing connects to it
+    /// again but the user.
+    fn dismissed(&mut self, dismissal: Dismissal, cx: &mut Context<Self>) {
+        self.current.send_replace(None);
+        self.connection = Connection::Unreachable { reason: dismissal.reason(self.name()), retrying: false };
+        if dismissal == Dismissal::Removed {
+            cx.emit(Removed);
+        }
+        cx.notify();
     }
 
     /// The machine wasn't reached, or the connection ended, for `reason`: try
@@ -653,18 +701,20 @@ impl<T> Drop for Stopped<T> {
 
 impl EventEmitter<Pinned> for Machine {}
 
+impl EventEmitter<Removed> for Machine {}
+
 /// Watch the projects of the machine's new connection `session`, the machines
-/// it added and how busy it is, and follow what it says until it ends.
+/// it added, who connects to it and how busy it is, and follow what it says until it ends.
 async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedReceiver<Event>, cx: &mut AsyncApp) {
     let watching = {
         let session = session.clone();
-        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { tokio::join!(session.call(calls::watch_projects()), session.call(calls::watch_machines()), session.call(calls::watch_load())) }))
+        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { tokio::join!(session.call(calls::watch_projects()), session.call(calls::watch_machines()), session.call(calls::watch_load()), session.call(calls::watch_callers())) }))
     };
     let Ok(watching) = watching else {
         return;
     };
-    let watched = watching.await.map_err(anyhow::Error::from).and_then(|(projects, machines, load)| Ok((projects?, machines, load)));
-    let (projects, machines, load) = match watched {
+    let watched = watching.await.map_err(anyhow::Error::from).and_then(|(projects, machines, load, callers)| Ok((projects?, machines, load, callers)));
+    let (projects, machines, load, callers) = match watched {
         Ok(watched) => watched,
         Err(err) => {
             dialed.update(cx, |machine, cx| machine.lost(format!("{err:#}"), cx));
@@ -678,6 +728,9 @@ async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedR
     if let Err(err) = load {
         tracing::debug!("a machine doesn't say how busy it is: {err:#}");
     }
+    if let Err(err) = callers {
+        tracing::debug!("a machine doesn't say who connects to it: {err:#}");
+    }
     if !dialed.update(cx, |machine, cx| machine.connected(session.clone(), projects, machines, cx)) {
         session.close();
         return;
@@ -687,6 +740,11 @@ async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedR
             Event::Projects(projects) => dialed.update(cx, |machine, cx| machine.projects_changed(projects, cx)),
             Event::Machines(machines) => dialed.update(cx, |machine, cx| machine.machines_changed(machines, cx)),
             Event::Load(load) => dialed.update(cx, |machine, cx| machine.load_changed(load, cx)),
+            Event::Callers(callers) => dialed.update(cx, |machine, cx| machine.callers_changed(callers, cx)),
+            Event::Dismissed(dismissal) => {
+                dialed.update(cx, |machine, cx| machine.dismissed(dismissal, cx));
+                return;
+            }
             Event::Ended(reason) => dialed.update(cx, |machine, cx| machine.lost(reason, cx)),
         };
         if !followed {

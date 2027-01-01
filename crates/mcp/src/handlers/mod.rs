@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 
 use code_code_core::Ide;
 use code_code_core::events::FrontendId;
+use code_code_core::plugin::remote::CallerChange;
 use code_code_core::runtime::{self, Model};
 use serde_json::Value;
 
@@ -237,6 +238,9 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::MoveProject => projects::move_project(ide, here()?, args),
         Tool::ListMachines => Ok(projects::list_machines(ide).await),
         Tool::RemoveMachine => projects::remove_machine(ide, args).await,
+        Tool::RemoveParent => projects::change_callers(ide, args, CallerChange::Remove).await,
+        Tool::BlockParent => projects::change_callers(ide, args, CallerChange::Block).await,
+        Tool::UnblockParent => projects::change_callers(ide, args, CallerChange::Unblock).await,
         Tool::WaitForEvents => activity::wait_for_events(ide, here()?, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, here()?),
         Tool::GetAgentInstructions => instructions::get_agent_instructions(&Calling::external()),

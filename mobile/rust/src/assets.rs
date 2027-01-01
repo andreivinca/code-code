@@ -87,7 +87,7 @@ mod tests {
             IconName::KeyRound, IconName::Link, IconName::ListOrdered, IconName::File, IconName::FileCode, IconName::Square, IconName::X,
             IconName::Plus, IconName::Ellipsis, IconName::ChevronDown, IconName::Check, IconName::FolderOpen,
             IconName::ListPlus, IconName::Trash, IconName::Undo2, IconName::ScrollText, IconName::RefreshCw,
-            IconName::Frame, IconName::Bug, IconName::RotateCw, IconName::CornerLeftUp, IconName::Unplug,
+            IconName::Frame, IconName::Bug, IconName::RotateCw, IconName::CornerLeftUp, IconName::Unplug, IconName::Ban, IconName::Network, IconName::Server, IconName::Smartphone,
         ] {
             assert!(assets.load(&icon.path()).unwrap().is_some(), "missing {}", icon.path());
         }

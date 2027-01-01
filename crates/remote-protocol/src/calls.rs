@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use code_code_core::plugin::remote::{MachineChange, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
+use code_code_core::plugin::remote::{CallerChange, MachineChange, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use serde_json::Value;
@@ -116,6 +116,16 @@ pub fn watch_machines() -> Call<Vec<String>> {
 /// measures again at once.
 pub fn watch_load() -> Call<()> {
     Call::new(Request::WatchLoad, Wait::Quick, done).since(MACHINE_LOAD, "say how busy its machine is")
+}
+
+/// Have the machine say who connects to it, now and each time that changes.
+pub fn watch_callers() -> Call<()> {
+    Call::new(Request::WatchCallers, Wait::Quick, done)
+}
+
+/// Do what `change` says about one that connects to the machine.
+pub fn change_callers(change: CallerChange) -> Call<()> {
+    Call::new(Request::ChangeCallers { change }, Wait::Quick, done)
 }
 
 /// What is in the folder at `path` there, else in the home folder.

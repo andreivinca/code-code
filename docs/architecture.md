@@ -55,7 +55,7 @@ The workspace shares file storage, remote messages and views across clients.
 | `crates/storage` (`code-code-storage`) | Writes to a unique temporary file in the same directory before replacing a document or private settings file. The watcher skips these files. |
 | `crates/remote-protocol` (`code-code-remote-protocol`) | What two code-codes say to each other, shared by the desktop's plugin and the phone: the messages (`messages.rs`), what a client can ask and what each answer holds (`calls.rs`), a workspace as it travels (`workspace.rs`, with the deltas of texts in `text.rs` and of terminal screens in `screen.rs`), framing and JSON (`codec.rs`, `wire.rs`), paged file reads (`files.rs`), the protocol's version and what each one added (`version.rs`), and finding a running code-code over ssh (`endpoint.rs`, `shell.rs`). |
 | `crates/document-ui` | Source editor defaults, preview state, Markdown links and inline images, SVG rendering and image display. Desktop and phone supply workspace access, navigation and controls. |
-| `crates/view-ui` (`code-code-view-ui`) | What a project's plugin shows, drawn the same on the desktop and the phone, for a mouse or a finger (`pointer.rs`): a grid of rows, edited and applied, or text (`view.rs`, from the state its `ViewSource` keeps; `view/selection.rs` is what is selected in it, `view/paste.rs` what pasting there changes), the tabs of a run's results (`results.rs`), a grid written to a file (`export.rs`), the icons of a tree (`icons.rs`), and the tabs, buttons and colors they share with the desktop's window. |
+| `crates/view-ui` (`code-code-view-ui`) | What a project's plugin shows, drawn the same on the desktop and the phone, for a mouse or a finger (`pointer.rs`): a grid of rows, edited and applied, or text (`view.rs`, from the state its `ViewSource` keeps; `view/selection.rs` is what is selected in it, `view/paste.rs` what pasting there changes), the tabs of a run's results (`results.rs`), a grid written to a file (`export.rs`), the icons of a tree (`icons.rs`), the graph of the machines and of who connects to them (`network/`: `graph.rs` is each machine once, `layout.rs` where the circles are until they are moved, `view.rs` draws and drags them, and has a parent's menu), and the tabs, buttons and colors they share with the desktop's window. |
 | `crates/remote-client` (`code-code-remote-client`) | A client of another machine's engine that runs none of its own, the phone's: the connection and its requests (`session.rs`), what it watches (`session/watches.rs`), its chats (`chat.rs`) and SSH from inside the app (`ssh.rs`). |
 | `crates/form-ui` | GPUI controls and editing state for plugin forms. The engine owns field definitions and conditional validation. Desktop and phone choose the layout. |
 | `crates/touch-kit` and `crates/terminal-ui` | Shared touch controls, image format detection for files and chat, and terminal views. |
@@ -122,7 +122,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `mod.rs` | `Ide`: the project list, lazy loading, opening (`Opened`: where the project is, and whether that added it), closing, the start page's workspace, shutdown. |
 | `entries.rs` | `ProjectEntry`, `ProjectRef` and `MachineEntry`: what the lists hold. |
 | `attached.rs` | A UI's `Ide`, which shows the core running on this machine: starting or reaching it, opening projects there, keeping its list in the core's order, and leaving it when the UI quits, with what is lost then. |
-| `clients.rs` | In the core: the clients connected to it, each with the computer or phone it said it runs on. |
+| `clients.rs` | In the core: the clients connected to it, each as the computer or phone it said it is, and those it keeps out. |
 | `windows.rs` | In the core: the UIs attached to it, which one the user used last, and ending with the last of them when a UI started it. |
 | `selection.rs` | What shows: a project, one of its workspaces and the thread of its chat that works in it. Everything that changes what shows goes through here. |
 | `project_paths.rs` | Finding a project by its `ProjectRef`, by path, name or branch, or the one holding a path. |
@@ -200,6 +200,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `shell/` | `Shell`, the window's root. See below. |
 | `workspace/` | `WorkspaceView`, one engine workspace. See below. |
 | `panels/` | Self-contained panels: `search.rs` (Find in Files), `changes.rs` (git changes), `debug.rs` (draws the workspace's Debug tab state and passes clicks back), `find_bar.rs` (a document's find and replace bar, above its editor). |
+| `network.rs` | The network's button in the title bar and its popup: what this machine knows of the machines, for the graph `crates/view-ui` draws. |
 | `palettes/` | What the palettes list, each a `PaletteDelegate`: `quick_open.rs` (Go to File), `commands.rs` (Ctrl+Shift+P), `references.rs`, `implementations.rs`, `flow.rs` (a remote plugin's steps), `question.rs` (a plugin's question, such as ssh's password: the palette without a list, typed hidden for a secret). |
 | `terminal/` | `TerminalView`: draws a terminal's `TerminalScreen` and sends it keys, mouse reports (`mouse.rs`) and its size as `Command`s; `scrollbar.rs` is the scrollbar over output that lives in the engine. |
 | `ui/` | Building blocks that know nothing about projects: `palette.rs` (the Ctrl+P-style popup), `popup.rs` (its frame), `status_bar.rs`, `status_details.rs` (a whole status message, scrollable), `tabs.rs`, `sliding.rs` (lists reordered by dragging an item along them: the tabs, the project rows), `buttons.rs`, `prompts.rs` (the platform's dialogs: questions, picking files and folders), `menus.rs` (context menu entries several menus share), `panel_header.rs` (the row at the top of a panel), `tree_row.rs` (the rows of the trees: height, indent, arrow), `toasts.rs` (errors in the window's corner), `icons.rs`. |
@@ -583,9 +584,15 @@ sequenceDiagram
   know fails. Raise it with any change to the messages or to what they carry.
 - **Names:** `Hello` and `Welcome` carry the `computer` each side runs on, too (`me@workpc`; a
   phone's maker and model). A tunnel passes the client's own `Hello` on, so the machine at its
-  end knows the client and not the machine in between. The core keeps its clients' names
-  (`Ide::clients`) for as long as they are connected. An older code-code says none, and passes
-  over the one it is told.
+  end knows the client, and adds the computer it comes `through`. A client also says its
+  `identity`, which tells it from others of the same name: a text of its own kept in the config
+  folder (`identity.rs`), or the fingerprint of the phone's ssh key. The core keeps who is connected
+  for as long as they are (`Ide::callers`), and says it to those who watch it (`WatchCallers`).
+  An older code-code says none of this, and passes over what it is told.
+- **Parents:** a machine's parents are the callers connected straight to it, other than its own
+  UIs. `ChangeCallers` removes, blocks or unblocks one: the core ends its sessions with
+  `Dismissed`, which has a removed one take the machine out of its list and a blocked one stay
+  disconnected. Those blocked are in the core's state, and refused when they say `Hello` (D-51).
 - **Text:** an editor's change is sent as a delta against the document's version. When
   another frontend changed it first, the whole text is resent.
 - **Passwords:** ssh runs without `BatchMode`, with `SSH_ASKPASS` set to code-code itself. That

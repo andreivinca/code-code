@@ -6,6 +6,14 @@ use serde_json::json;
 use std::path::Path;
 use tokio::io::{AsyncReadExt as _, DuplexStream};
 
+/// A session over `stream`, as a phone's.
+async fn connect<S>(stream: S) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    Session::connect(stream, &Caller::named("me@phone")).await
+}
+
 /// The other side of a session, saying what a test tells it to.
 struct Server {
     heard: FramedRead<tokio::io::ReadHalf<DuplexStream>, Codec>,
@@ -38,7 +46,7 @@ async fn connected() -> (Session, mpsc::UnboundedReceiver<Event>, Server) {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     let (input, output) = tokio::io::split(theirs);
     let mut server = Server { heard: FramedRead::new(input, Codec::default()), says: FramedWrite::new(output, Codec::default()) };
-    let connecting = tokio::spawn(Session::connect(ours, "me@phone"));
+    let connecting = tokio::spawn(connect(ours));
     let hello = server.next().await;
     assert_eq!(hello["Hello"]["protocol"], json!(PROTOCOL));
     server.say(welcome(Some(PROTOCOL))).await;
@@ -94,7 +102,7 @@ async fn another_protocol_connects_with_a_warning() {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     let (input, output) = tokio::io::split(theirs);
     let mut server = Server { heard: FramedRead::new(input, Codec::default()), says: FramedWrite::new(output, Codec::default()) };
-    let connecting = tokio::spawn(Session::connect(ours, "me@phone"));
+    let connecting = tokio::spawn(connect(ours));
     server.next().await;
     server.say(welcome(Some(PROTOCOL + 1))).await;
     let (session, _) = connecting.await.unwrap().unwrap();
@@ -107,7 +115,7 @@ async fn a_code_code_that_cannot_check_where_a_thread_works_is_asked_nothing_of_
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     let (input, output) = tokio::io::split(theirs);
     let mut server = Server { heard: FramedRead::new(input, Codec::default()), says: FramedWrite::new(output, Codec::default()) };
-    let connecting = tokio::spawn(Session::connect(ours, "me@phone"));
+    let connecting = tokio::spawn(connect(ours));
     server.next().await;
     server.say(welcome(Some(1))).await;
     let (session, _) = connecting.await.unwrap().unwrap();
@@ -243,7 +251,7 @@ async fn a_connection_that_takes_nothing_more_ends_the_session() {
     let (our_output, their_input) = tokio::io::duplex(64 * 1024);
     let mut says = FramedWrite::new(their_output, Codec::default());
     let mut heard = FramedRead::new(their_input, Codec::default());
-    let connecting = tokio::spawn(Session::connect(tokio::io::join(our_input, our_output), "me@phone"));
+    let connecting = tokio::spawn(connect(tokio::io::join(our_input, our_output)));
     heard.next().await.unwrap().unwrap();
     says.send(welcome(Some(PROTOCOL))).await.unwrap();
     let (session, mut events) = connecting.await.unwrap().unwrap();
@@ -526,7 +534,7 @@ async fn tunnelled(session: &Session, server: &mut Server, tunnel: u64) -> (Sess
         let session = session.clone();
         async move { session.connect_through("buildbox", mpsc::unbounded_channel().0).await }
     });
-    let id = server.asked(json!({ "OpenTunnel": { "machine": "buildbox", "hello": protocol::hello("me@phone") } })).await;
+    let id = server.asked(json!({ "OpenTunnel": { "machine": "buildbox", "hello": protocol::hello(&Caller::named("me@phone")) } })).await;
     server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Tunnel": { "tunnel": tunnel } } } } })).await;
     server.say(protocol::tunnelled(tunnel, welcome(Some(PROTOCOL)))).await;
     connecting.await.unwrap().unwrap()

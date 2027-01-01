@@ -21,10 +21,7 @@ use tokio::task::JoinSet;
 use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 
 use super::threads::{prepared, thread_choices};
-use super::{SQL_KIND, ScriptedMachine, kind_of, looks, opened};
-
-/// The computer, as its code-code names it.
-const COMPUTER: &str = "me@scripted";
+use super::{COMPUTER, SQL_KIND, ScriptedMachine, kind_of, looks, opened};
 
 /// How busy it says it is, its disk nearly full.
 const LOAD: MachineLoad = MachineLoad {
@@ -297,6 +294,15 @@ impl ScriptedMachine {
             Request::WatchLoad => {
                 *state.calls.entry("WatchLoad".to_owned()).or_default() += 1;
                 say(out, &ServerMessage::Load(LOAD));
+                Ok(Response::Reply(Reply::Done))
+            }
+            Request::WatchCallers => {
+                say(out, &ServerMessage::Callers(state.callers.clone()));
+                state.caller_watchers.push(out.clone());
+                Ok(Response::Reply(Reply::Done))
+            }
+            Request::ChangeCallers { change } => {
+                state.change_callers(change);
                 Ok(Response::Reply(Reply::Done))
             }
             Request::TestForm { kind, values } if kind == SQL_KIND => Ok(Response::Tested(format!("Reached {} from {COMPUTER}", values.get("engine").map_or("", String::as_str)))),
