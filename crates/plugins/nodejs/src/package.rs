@@ -31,6 +31,12 @@ impl Package {
         Ok(Self { name: file.name, scripts: file.scripts.map(|s| s.0).unwrap_or_default(), has_dependencies, manager })
     }
 
+    /// The script that tests it, but for the one npm writes into a new package, which only
+    /// says that there is none.
+    pub fn test_script(&self) -> Option<&str> {
+        self.script("test").filter(|script| !script.contains("no test specified"))
+    }
+
     pub fn script(&self, name: &str) -> Option<&str> {
         self.scripts.iter().find(|(script, _)| script == name).map(|(_, command)| command.as_str())
     }
@@ -115,6 +121,25 @@ impl PackageManager {
         }
     }
 
+    /// The command line that runs the `test` script, with `args`.
+    pub fn test_command(self, args: &str) -> String {
+        let command = match self {
+            // `bun test` is Bun's own test runner.
+            Self::Bun => "bun run test".to_string(),
+            manager => format!("{} test", manager.name()),
+        };
+        self.with_args(&command, args)
+    }
+
+    /// `command`, which runs a script with this tool, with more `args` for the script.
+    pub fn with_args(self, command: &str, args: &str) -> String {
+        let start = match self {
+            Self::Npm if !args.is_empty() && !command.contains(" -- ") => " --",
+            _ => "",
+        };
+        format!("{command}{start} {args}").trim_end().to_string()
+    }
+
     /// The program a terminal starts: on Windows the `.cmd` launchers npm installs.
     pub fn program(self) -> String {
         match (self, cfg!(windows)) {
@@ -166,6 +191,26 @@ mod tests {
         let (dir, package) = read_package(&[("package.json", r#"{ "packageManager": "pnpm@9.1.0" }"#), ("yarn.lock", "")]);
         assert_eq!(package.unwrap().manager, PackageManager::Pnpm);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_package_has_no_tests_yet() {
+        let script = |script: &str| {
+            let (dir, package) = read_package(&[("package.json", &format!(r#"{{ "scripts": {{ "test": "{script}" }} }}"#))]);
+            std::fs::remove_dir_all(dir).unwrap();
+            package.unwrap().test_script().map(str::to_string)
+        };
+        assert_eq!(script("jest").as_deref(), Some("jest"));
+        assert_eq!(script(r#"echo \"Error: no test specified\" && exit 1"#), None);
+    }
+
+    #[test]
+    fn each_manager_hands_the_script_its_arguments() {
+        assert_eq!(PackageManager::Npm.test_command("--verbose"), "npm test -- --verbose");
+        assert_eq!(PackageManager::Npm.with_args("npm test -- --verbose", "-t a"), "npm test -- --verbose -t a");
+        assert_eq!(PackageManager::Npm.test_command(""), "npm test");
+        assert_eq!(PackageManager::Pnpm.test_command("--verbose"), "pnpm test --verbose");
+        assert_eq!(PackageManager::Bun.test_command(""), "bun run test");
     }
 
     #[test]

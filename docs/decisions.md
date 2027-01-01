@@ -700,7 +700,8 @@ Short records of choices that are not obvious from the code. Newest last.
   the project's plugin lists and sets up its choices on the project's machine, and a person is
   asked only when there is something to choose. Closing a project reviews what is unsaved in all
   its workspaces, here or on its machine, and discards only what was reviewed. A branch switch of
-  a checkout and an agent's turn there exclude each other, each refused while the other runs.
+  a checkout and an agent's turn there exclude each other, each refused while the other runs; an
+  agent may still switch the checkout it alone works in, in its turn (`SwitchBranchInTurn`).
   Still open: the stricter clean-tree rule for switching, moving a started conversation, linking a
   checkout already listed as a project of its own (refused for now), and what to do with
   finished worktrees.
@@ -1006,7 +1007,9 @@ Short records of choices that are not obvious from the code. Newest last.
   project's plugin reads the tests from what the command prints. The runs an agent asks for go to one thread under its
   own (`Request::OpenTests`), each as an item that follows it to its report, with no agent
   working there. The agent ends its turn and is woken once, with the report. The engine saves who waits for
-  which run, so after a restart it can tell them that it was interrupted.
+  which run, so after a restart it can tell them that it was interrupted. Windows get a run's
+  state and counts with the workspace, and ask for its tests from where they left off, and for the details of one
+  when it opens, so a run of thousands of tests stays light to follow.
 - **Alternatives:** a thread whose agent runs the tests spends tokens on watching, and its words in
   place of the result. A terminal tab shows the output but not the tests, and is gone with the
   workspace. Keeping the reports in the asking thread would fill its conversation.

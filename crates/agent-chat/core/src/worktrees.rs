@@ -297,21 +297,27 @@ pub fn choosable(origin: &CheckoutOrigin, branch: &str) -> Result<()> {
     )
 }
 
-/// Switch the checkout holding `dir`, of `origin`'s repository, to its branch `branch`,
-/// as `git switch` does, forcing nothing: Git refuses when the branch is checked out
-/// elsewhere or the changes not committed would be lost. Returns the branch it was on.
-pub fn switch(dir: &Path, origin: &CheckoutOrigin, branch: &str) -> Result<Option<String>> {
-    ensure!(
-        common_dir(dir)? == Path::new(&origin.common_dir),
-        "{} is no longer in the repository the thread was made in",
-        dir.display()
-    );
+/// Switch the checkout holding `dir` to its branch `branch`, as `git switch` does, forcing
+/// nothing: Git refuses when the branch is checked out elsewhere or the changes not
+/// committed would be lost. For a thread made with its project's commit pinned, whose
+/// `origin` says so, it must be of that repository, and the branch hold the project.
+/// Returns the branch it was on.
+pub fn switch(dir: &Path, origin: Option<&CheckoutOrigin>, branch: &str) -> Result<Option<String>> {
+    if let Some(origin) = origin {
+        ensure!(
+            common_dir(dir)? == Path::new(&origin.common_dir),
+            "{} is no longer in the repository the thread was made in",
+            dir.display()
+        );
+    }
     let start = format!("refs/heads/{branch}");
     ensure!(
         run(git(dir).args(["rev-parse", "-q", "--verify", &start])).is_ok(),
         "The repository has no branch {branch}"
     );
-    holds_project(dir, &start, &format!("the branch {branch}"), origin)?;
+    if let Some(origin) = origin {
+        holds_project(dir, &start, &format!("the branch {branch}"), origin)?;
+    }
     let before = checked_out(dir).ok();
     run(git(dir).args(["switch", "--no-guess", branch]))?;
     Ok(before)

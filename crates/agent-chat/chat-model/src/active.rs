@@ -6,10 +6,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use loft_client::model::WorkspaceModel;
-use loft_protocol::{IDLE_CLOSE_MS, Project, Thread, ThreadId, ThreadStatus};
+use loft_protocol::{IDLE_CLOSE_MS, Project, Thread, ThreadId, ThreadStatus, ThreadTests};
 
 use crate::background::LeftRunning;
 use crate::scope::ChatScope;
+use crate::test_runs::{other_machine, short_progress};
 use crate::threads::{in_history, row_title, started_by};
 
 /// A thread the chat holds active.
@@ -127,6 +128,8 @@ pub struct ActiveDot {
     waits_for: Option<LeftRunning>,
     /// The thread whose agent started it.
     pub started_by: Option<ThreadId>,
+    /// The test runs it is for, when it is for those of another thread.
+    pub tests: Option<ThreadTests>,
 }
 
 impl ActiveDot {
@@ -140,12 +143,16 @@ impl ActiveDot {
         }
     }
 
-    /// What is said of it after its title where there is room: what it waits for, else its
-    /// state's word.
+    /// What is said of it after its title where there is room: what it waits for, or how far
+    /// its test run is and the other machine that one is on, else its state's word.
     pub fn says(&self) -> Option<String> {
         match &self.waits_for {
             Some(left) => Some(left.line()),
-            None => self.state.word().map(str::to_owned),
+            None => {
+                let (machine, progress) = self.tests.as_ref().map_or((None, None), |tests| (other_machine(tests), short_progress(tests)));
+                let parts: Vec<String> = machine.map(str::to_owned).into_iter().chain(progress.or_else(|| self.state.word().map(str::to_owned))).collect();
+                (!parts.is_empty()).then(|| parts.join(" · "))
+            }
         }
     }
 
@@ -163,6 +170,7 @@ impl ActiveDot {
             state: DotState { shown: false, status: ThreadStatus::Idle, lead: false, waits: false, unread: false },
             waits_for: None,
             started_by: started_by(thread).cloned(),
+            tests: thread.tests.clone(),
         }
     }
 

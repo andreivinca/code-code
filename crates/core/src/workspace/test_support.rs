@@ -91,7 +91,7 @@ impl ProjectModel for SampleProject {
         vec!["echo ok usual".into()]
     }
 
-    fn test_reader(&self) -> Option<Box<dyn TestReader>> {
+    fn test_reader(&self, _command: &str) -> Option<Box<dyn TestReader>> {
         Some(Box::new(SampleReader))
     }
 

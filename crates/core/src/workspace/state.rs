@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Document, DebugView, Focus, PluginWork, RunState, Running, ServerWork, TabList, ViewTarget, Workspace};
+use super::{Document, DebugView, Focus, PluginWork, RunState, Running, ServerWork, TabList, TestRunSummary, ViewTarget, Workspace};
 use crate::debugger::Breakpoints;
 use crate::events::{DocumentId, TerminalId};
 use crate::explorer::{self, Node, NodeKind};
@@ -174,6 +174,12 @@ pub trait WorkspaceState {
 
     /// The plugin's work that still runs, and how the last of it ended.
     fn plugin_work(&self) -> &PluginWork;
+
+    /// The test runs asked for, the oldest first; only the last of those that ended.
+    fn test_runs_shown(&self) -> Vec<TestRunSummary>;
+
+    /// The commands known to run the project's tests, the usual one first.
+    fn test_commands_shown(&self) -> Vec<String>;
 
     fn document(&self, id: DocumentId) -> Option<&Document> {
         self.docs().iter().find(|doc| doc.id() == id)
@@ -373,6 +379,14 @@ impl WorkspaceState for Workspace {
 
     fn plugin_work(&self) -> &PluginWork {
         &self.plugin_work
+    }
+
+    fn test_runs_shown(&self) -> Vec<TestRunSummary> {
+        self.test_run_summaries()
+    }
+
+    fn test_commands_shown(&self) -> Vec<String> {
+        self.test_commands()
     }
 }
 

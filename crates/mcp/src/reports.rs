@@ -282,6 +282,7 @@ fn terminal_kind_name(kind: &TerminalKind) -> &'static str {
         TerminalKind::Shell => "shell",
         TerminalKind::Build => "build",
         TerminalKind::Run(_) => "app",
+        TerminalKind::Tests => "tests",
     }
 }
 

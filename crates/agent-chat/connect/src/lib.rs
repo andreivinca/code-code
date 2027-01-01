@@ -133,6 +133,12 @@ pub async fn set_thread_branch(
     thread_of(client.request(request).await?)
 }
 
+/// Switch the checkout the thread `thread_id` works in to `branch`, for its own agent,
+/// at work there: refused while another agent is too.
+pub async fn switch_branch_in_turn(client: &Client, thread_id: ThreadId, branch: String) -> Result<Thread> {
+    thread_of(client.request(Request::SwitchBranchInTurn { thread_id, branch }).await?)
+}
+
 /// The thread a response holds.
 fn thread_of(response: Response) -> Result<Thread> {
     let Response::Thread { thread } = response else {

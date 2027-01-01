@@ -7,6 +7,7 @@ mod diagnostics;
 mod gopls;
 mod model;
 mod packages;
+mod test_output;
 mod toolchain;
 
 use std::path::Path;

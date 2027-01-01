@@ -21,6 +21,7 @@ use code_code_core::ide::{ProjectEntry, ProjectRef};
 use code_code_core::kept_chats::ChatOwner;
 use code_code_core::plugin::remote::Connection;
 use code_code_core::runtime::Model;
+use code_code_core::state::RightPanelTab;
 use gpui_kit::*;
 use loft_protocol::{Project, ThreadId};
 
@@ -297,6 +298,7 @@ impl ProjectThreads {
             };
             (ix, ide.active())
         };
+        self.show_tests_of(owner, &id, cx);
         if self.agents.store(&owner.machine).is_some_and(|store| store.read(cx).is_closed(&id)) {
             return self.ide.update(|ide| ide.show_chat(Some(ix), Some(id.0)));
         }
@@ -306,6 +308,15 @@ impl ProjectThreads {
             return Ok(());
         }
         self.ide.update(|ide| ide.switch_chat_thread(ix, id.0))
+    }
+
+    /// Show the Tests tab beside the thread `id` of `owner` when it is for test runs.
+    pub(super) fn show_tests_of(&self, owner: &ProjectRef, id: &ThreadId, cx: &App) {
+        let store = self.agents.store(&owner.machine);
+        let is_for_tests = store.is_some_and(|store| store.read(cx).workspace.threads.iter().any(|thread| thread.id == *id && thread.tests.is_some()));
+        if is_for_tests {
+            self.ide.update(|ide| ide.change_window(|window| window.show_right_panel_tab(RightPanelTab::Tests)));
+        }
     }
 
     /// A chat the Lead panel has yet to open starts on the thread it is remembered by.

@@ -34,6 +34,23 @@ impl Lease {
         file.try_lock()?;
         Ok(Self { file })
     }
+
+    /// Do `work` while this turn holds its checkout alone, as a switch does. Refused
+    /// immediately if another turn or a switch holds it. The turn goes on holding it after.
+    pub fn alone<T>(&self, work: impl FnOnce() -> T) -> io::Result<T> {
+        // Not every OS turns a shared lock into an exclusive one in place.
+        self.file.unlock()?;
+        let done = match self.file.try_lock() {
+            Ok(()) => {
+                let done = work();
+                self.file.unlock()?;
+                Ok(done)
+            }
+            Err(held) => Err(held.into()),
+        };
+        self.file.lock_shared()?;
+        done
+    }
 }
 
 /// A linked checkout or submodule points to its private Git directory via a gitfile.

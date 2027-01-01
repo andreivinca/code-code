@@ -49,7 +49,10 @@ impl Tool {
                 "description": "Run the project's tests, in place of running them in a shell: in its folder, with the files as they are (unsaved documents are saved first), once the runs before it on this machine ended, since they take turns. Answers at once with run_id and state. When you are the agent of a thread, wakes_you says that a message starting with [code-code, not the user] tells you how it went: end your turn meanwhile, and do not poll. The run shows in the thread named Tests under yours (kept_in). Otherwise wait with get_test_run.",
                 "inputSchema": schema(json!({
                     "project": project(),
-                    "command": { "type": "string", "description": "The command line, run in the system's shell, e.g. to run only some tests. Default: the usual one of the project's kind (cargo test --workspace --no-fail-fast); a kind without one needs it." },
+                    "command": { "type": "string", "description": "The command line, run in the system's shell, e.g. to run only some tests. Default: the usual one of the project's kind (cargo test, dotnet test, go test -json, or the package's test script); a kind without one needs it." },
+                    "again": { "type": "string", "description": "A run (run_id) to run again with its own command, in place of command." },
+                    "failed": { "type": "boolean", "description": "With again: only its tests that failed (default false).", "default": false },
+                    "test": { "type": "string", "description": "With again: only its test of this name, as failures names it." },
                 }), &[]),
             }),
             Tool::ListTestRuns => json!({
@@ -80,6 +83,16 @@ impl Tool {
                     "project": project(),
                     "run_id": { "type": "string", "description": "The run, as run_tests or list_test_runs names it. Default: the last one asked for." },
                 }), &[]),
+            }),
+            Tool::OpenTest => json!({
+                "name": name,
+                "title": "Open test",
+                "description": "UI tool: show the details of a test of a run in an editor tab: how it ended, where it failed and what it printed. To read them yourself, use get_test_run.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "test": { "type": "string", "description": "The test's name, as get_test_run's failures name it." },
+                    "run_id": { "type": "string", "description": "The run, as run_tests or list_test_runs names it. Default: the last one asked for." },
+                }), &["test"]),
             }),
             Tool::GetBuildErrors => json!({
                 "name": name,
@@ -767,7 +780,7 @@ impl Tool {
             Tool::SwitchBranch => json!({
                 "name": name,
                 "title": "Switch git branch",
-                "description": "git switch the project's checkout to another branch, as the branch menu does; the files open in every project and thread workspace of that checkout reload. Rejected while any of them has unsaved changes, or with git's message when git refuses. Use switch_worktree for a branch checked out in another worktree.",
+                "description": "git switch the project's checkout to another branch, as the branch menu does; the files open in every project and thread workspace of that checkout reload. You can switch the checkout your own thread works in. Rejected while another agent works in that checkout or any of those files has unsaved changes, or with git's message when git refuses. Use switch_worktree for a branch checked out in another worktree.",
                 "inputSchema": schema(json!({ "branch": { "type": "string", "minLength": 1 }, "project": project() }), &["branch"]),
                 "annotations": { "destructiveHint": true },
             }),

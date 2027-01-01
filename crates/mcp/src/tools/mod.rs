@@ -61,6 +61,7 @@ pub enum Tool {
     ListTestRuns,
     GetTestRun,
     StopTestRun,
+    OpenTest,
     SetBreakpoints,
     ListBreakpoints,
     GetDebugState,
@@ -196,7 +197,7 @@ impl Tool {
             | Tool::GetSymbol | Tool::EditSymbol | Tool::RenameSymbol | Tool::GetCodeActions | Tool::ApplyCodeAction | Tool::GetDiagnostics
             | Tool::ReadFile | Tool::EditFile | Tool::WriteFile | Tool::ReloadFile | Tool::SearchFiles | Tool::ListFiles
             | Tool::RunExplorerAction | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch => Class::FILES,
-            Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer | Tool::MoveFileTab | Tool::SetFileView => Class::FILES.ui(),
+            Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer | Tool::MoveFileTab | Tool::SetFileView | Tool::OpenTest => Class::FILES.ui(),
             Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart | Tool::SetRunOptions | Tool::SetBreakpoints
             | Tool::ListBreakpoints | Tool::GetDebugState | Tool::Continue | Tool::Step | Tool::Pause | Tool::Evaluate | Tool::AddWatch
             | Tool::RemoveWatch | Tool::GetWatches => Class::RUNS,
@@ -314,7 +315,7 @@ mod tests {
             "execute_terminal_command", "send_terminal_input", "paste_terminal_image", "rename_terminal",
             "move_terminal", "select_terminal_text", "get_terminal_selection", "set_bottom_panel_visibility",
             "set_run_options", "open_project", "list_worktrees", "switch_worktree", "open_file", "navigate_back",
-            "navigate_forward", "reveal_in_explorer", "run_tests", "list_test_runs", "get_test_run", "stop_test_run", "set_breakpoints", "list_breakpoints", "get_debug_state",
+            "navigate_forward", "reveal_in_explorer", "run_tests", "list_test_runs", "get_test_run", "stop_test_run", "open_test", "set_breakpoints", "list_breakpoints", "get_debug_state",
             "continue", "step", "pause", "evaluate", "add_watch", "remove_watch", "get_watches", "create_file",
             "create_folder", "rename", "move", "copy_file", "delete", "go_to_definition", "go_to_implementation", "find_references", "get_file_outline", "get_hover",
             "search_symbols", "get_symbol", "edit_symbol", "rename_symbol", "get_code_actions", "apply_code_action", "get_diagnostics", "read_file", "edit_file",

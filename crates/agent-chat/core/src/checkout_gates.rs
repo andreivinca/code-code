@@ -4,7 +4,7 @@
 //! holds it; neither waits. Checkouts are told apart by their canonical top folder, so
 //! a thread's own worktree is never held by another's turn.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use code_code_checkout::Lease;
 use loft_protocol::{ErrorBody, ErrorCode};
@@ -20,6 +20,14 @@ pub(crate) fn enter_turn(root: PathBuf) -> Result<Lease, ErrorBody> {
 pub(crate) fn enter_switch(root: PathBuf) -> Result<Lease, ErrorBody> {
     Lease::switch(&root).map_err(|error| {
         ErrorBody::new(ErrorCode::Conflict, format!("Cannot switch branches in {} while an agent works there or the checkout is locked: {error}", root.display()))
+    })
+}
+
+/// Do `work`, which switches the branch of this checkout, for the agent whose turn holds it
+/// as `turn`: refused while another agent works there.
+pub(crate) fn switch_in_turn<T>(turn: &Lease, root: &Path, work: impl FnOnce() -> T) -> Result<T, ErrorBody> {
+    turn.alone(work).map_err(|error| {
+        ErrorBody::new(ErrorCode::Conflict, format!("Cannot switch branches in {} while another agent works there or the checkout is locked: {error}", root.display()))
     })
 }
 
@@ -53,5 +61,25 @@ mod tests {
         drop(switching);
         drop(enter_turn(shared.clone()).unwrap());
         drop(enter_switch(shared).unwrap());
+    }
+
+    /// A turn switches the checkout it alone holds, and holds it after, switched or refused.
+    #[test]
+    fn a_turn_switches_its_checkout_while_no_other_holds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        let turn = enter_turn(root.clone()).unwrap();
+        let other_enters = switch_in_turn(&turn, &root, || enter_turn(root.clone()).is_ok()).unwrap();
+        assert!(!other_enters, "nobody works there while the branch is switched");
+        assert!(enter_switch(root.clone()).is_err(), "the turn still holds it");
+
+        let other = enter_turn(root.clone()).unwrap();
+        let refused = switch_in_turn(&turn, &root, || ()).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        drop(other);
+        assert!(enter_switch(root.clone()).is_err(), "the turn refused still holds it");
+        drop(turn);
+        drop(enter_switch(root).unwrap());
     }
 }

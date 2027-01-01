@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use smol::channel::{Receiver, Sender, bounded};
+use smol::channel::{Receiver, Sender, unbounded};
 
 /// How many runs go on at once.
 const AT_ONCE: usize = 1;
@@ -27,7 +27,9 @@ struct Line {
 struct Waiting {
     ticket: u64,
     dir: PathBuf,
-    call: Sender<()>,
+    /// How many go before it, as it was last told.
+    before: Option<usize>,
+    place: Sender<usize>,
 }
 
 struct Running {
@@ -42,18 +44,19 @@ pub(crate) struct Turn {
 }
 
 impl TestQueue {
-    /// Queue a run in the folder `dir`. The receiver hears once when its turn comes.
-    pub(crate) fn enter(&self, dir: &Path) -> (Turn, Receiver<()>) {
-        let (call, called) = bounded(1);
+    /// Queue a run in the folder `dir`. The receiver hears how many go before it each time
+    /// that changes; none once its turn comes, the last it hears.
+    pub(crate) fn enter(&self, dir: &Path) -> (Turn, Receiver<usize>) {
+        let (place, places) = unbounded();
         let ticket = {
             let mut line = self.0.borrow_mut();
             line.last_ticket += 1;
             let ticket = line.last_ticket;
-            line.waiting.push_back(Waiting { ticket, dir: dir.to_path_buf(), call });
+            line.waiting.push_back(Waiting { ticket, dir: dir.to_path_buf(), before: None, place });
             line.advance(AT_ONCE);
             ticket
         };
-        (Turn { ticket, queue: self.clone() }, called)
+        (Turn { ticket, queue: self.clone() }, places)
     }
 }
 
@@ -64,10 +67,23 @@ impl Line {
         while self.running.len() < at_once {
             let free = self.waiting.iter().position(|waiting| self.running.iter().all(|running| running.dir != waiting.dir));
             let Some(next) = free.and_then(|ix| self.waiting.remove(ix)) else {
-                return;
+                break;
             };
-            let _ = next.call.try_send(());
+            let _ = next.place.try_send(0);
             self.running.push(Running { ticket: next.ticket, dir: next.dir });
+        }
+        self.tell_places();
+    }
+
+    /// Tell those that wait how many go before them, when that is news to them.
+    fn tell_places(&mut self) {
+        let running = self.running.len();
+        for (ix, waiting) in self.waiting.iter_mut().enumerate() {
+            let before = Some(running + ix);
+            if waiting.before != before {
+                waiting.before = before;
+                let _ = waiting.place.try_send(running + ix);
+            }
         }
     }
 
@@ -90,30 +106,31 @@ impl Drop for Turn {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use smol::channel::bounded;
+    use smol::channel::unbounded;
 
     use super::{Line, TestQueue, Waiting};
 
     #[test]
     fn runs_take_turns_in_the_order_they_came() {
         let queue = TestQueue::default();
-        let (first, first_called) = queue.enter(Path::new("/a"));
-        let (second, second_called) = queue.enter(Path::new("/b"));
-        let (_third, third_called) = queue.enter(Path::new("/a"));
-        assert!(first_called.try_recv().is_ok());
-        assert!(second_called.try_recv().is_err());
+        let (first, first_places) = queue.enter(Path::new("/a"));
+        let (second, second_places) = queue.enter(Path::new("/b"));
+        let (_third, third_places) = queue.enter(Path::new("/a"));
+        assert_eq!(first_places.try_recv(), Ok(0));
+        assert_eq!(second_places.try_recv(), Ok(1));
+        assert_eq!(third_places.try_recv(), Ok(2));
 
         drop(second);
-        assert!(third_called.try_recv().is_err());
+        assert_eq!(third_places.try_recv(), Ok(1));
         drop(first);
-        assert!(third_called.try_recv().is_ok());
+        assert_eq!(third_places.try_recv(), Ok(0));
     }
 
     #[test]
     fn two_runs_of_one_folder_never_go_on_together() {
         let mut line = Line::default();
         for (ticket, dir) in [(1, "/a"), (2, "/a"), (3, "/b")] {
-            line.waiting.push_back(Waiting { ticket, dir: PathBuf::from(dir), call: bounded(1).0 });
+            line.waiting.push_back(Waiting { ticket, dir: PathBuf::from(dir), before: None, place: unbounded().0 });
         }
         line.advance(2);
         assert_eq!(line.running.iter().map(|running| running.ticket).collect::<Vec<_>>(), [1, 3]);

@@ -10,6 +10,7 @@ use crate::events::{DocumentId, FrontendId};
 use crate::git::Change;
 use crate::paths::{self, same_path};
 use crate::plugin::view::View;
+use crate::workspace::TestReport;
 use crate::workspace::tab_list::TabList;
 
 /// An open document. Frontends of another process get it without the text of a
@@ -98,6 +99,8 @@ pub enum Content {
     View(View),
     /// An image file, shown as a picture; frontends read its bytes ([`Workspace::image_bytes`](crate::workspace::Workspace::image_bytes)).
     Image,
+    /// A test of a run that ended, with what it printed.
+    Test(TestReport),
 }
 
 /// What closing a document does with its unsaved changes.
@@ -262,6 +265,22 @@ impl Document {
         doc
     }
 
+    /// A tab showing the details of a test of the checkout in `dir`.
+    pub(in crate::workspace) fn of_test(dir: PathBuf, report: TestReport) -> Self {
+        let title = report.test.name.clone();
+        let mut doc = Self::new(dir.join(&title), Content::Test(report));
+        doc.title = title;
+        doc
+    }
+
+    /// The test the tab shows the details of, when it shows one.
+    pub fn test(&self) -> Option<&TestReport> {
+        match &self.content {
+            Content::Test(report) => Some(report),
+            Content::Text { .. } | Content::Diff { .. } | Content::View(_) | Content::Image => None,
+        }
+    }
+
     pub(in crate::workspace) fn content_mut(&mut self) -> &mut Content {
         &mut self.content
     }
@@ -291,7 +310,7 @@ impl Document {
     pub fn text(&self) -> Option<&str> {
         match &self.content {
             Content::Text { text, .. } => Some(text),
-            Content::Diff { .. } | Content::View(_) | Content::Image => None,
+            Content::Diff { .. } | Content::View(_) | Content::Image | Content::Test(_) => None,
         }
     }
 
@@ -299,7 +318,7 @@ impl Document {
     pub fn text_mut(&mut self) -> Option<&mut String> {
         match &mut self.content {
             Content::Text { text, .. } => Some(text),
-            Content::Diff { .. } | Content::View(_) | Content::Image => None,
+            Content::Diff { .. } | Content::View(_) | Content::Image | Content::Test(_) => None,
         }
     }
 
@@ -311,14 +330,14 @@ impl Document {
     pub fn view(&self) -> Option<&View> {
         match &self.content {
             Content::View(view) => Some(view),
-            Content::Text { .. } | Content::Diff { .. } | Content::Image => None,
+            Content::Text { .. } | Content::Diff { .. } | Content::Image | Content::Test(_) => None,
         }
     }
 
     pub(in crate::workspace) fn view_mut(&mut self) -> Option<&mut View> {
         match &mut self.content {
             Content::View(view) => Some(view),
-            Content::Text { .. } | Content::Diff { .. } | Content::Image => None,
+            Content::Text { .. } | Content::Diff { .. } | Content::Image | Content::Test(_) => None,
         }
     }
 
@@ -341,7 +360,7 @@ impl Document {
         match self.content {
             Content::Text { .. } => !self.scratch,
             Content::Image => true,
-            Content::Diff { .. } | Content::View(_) => false,
+            Content::Diff { .. } | Content::View(_) | Content::Test(_) => false,
         }
     }
 

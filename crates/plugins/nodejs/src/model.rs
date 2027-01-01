@@ -8,13 +8,14 @@ use code_code_core::explorer::dir_id;
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, CommandLine, DebugSetup, Diagnostic, ProjectFolder, ProjectModel, Refresh, RowAction, RowCommand, RunChoice, RunMenu, RunSection,
-    Scan, Settings, StartPlan, save_text, saved_text, unknown_section,
+    Scan, Settings, StartPlan, TestName, TestReader, is_one_program, save_text, saved_text, unknown_section,
 };
 use serde_json::{Value, json};
 
 use crate::diagnostics::parse_diagnostic;
 use crate::js_debug;
 use crate::package::Package;
+use crate::test_runner::TestRunner;
 use crate::typescript;
 
 const SCRIPT: &str = "Script";
@@ -62,6 +63,21 @@ impl NodeProject {
     /// Whether the package lists dependencies that are not installed.
     fn needs_install(&self) -> bool {
         self.package.has_dependencies && !self.folder.dir.join(NODE_MODULES).is_dir()
+    }
+
+    /// What installs the dependencies before the tests, when they are missing.
+    fn install_first(&self) -> String {
+        format!("{} install && ", self.package.manager.name())
+    }
+
+    /// What `command` runs its tests with: a runner it names itself, or its `test` script does.
+    fn test_runner(&self, command: &str) -> Option<TestRunner> {
+        TestRunner::of(command).or_else(|| TestRunner::of(self.package.test_script()?))
+    }
+
+    /// What the tests in no suite are in, where the files are not named.
+    fn tests_root(&self) -> &str {
+        self.package.name.as_deref().unwrap_or(&self.folder.name)
     }
 
     fn app(&self, script: &str) -> App {
@@ -171,6 +187,37 @@ impl ProjectModel for NodeProject {
     fn build_plan(&self, _scope: &BuildScope, _rebuild: bool) -> anyhow::Result<BuildPlan> {
         anyhow::ensure!(self.package.script(BUILD_SCRIPT).is_some(), "package.json has no '{BUILD_SCRIPT}' script");
         Ok(BuildPlan { command: self.run_command(BUILD_SCRIPT), dir: self.folder.dir.clone() })
+    }
+
+    /// The `test` script, told to name each test when what it ends with takes that, after
+    /// installing the dependencies when they are missing.
+    fn test_commands(&self) -> Vec<String> {
+        let Some(script) = self.package.test_script() else {
+            return Vec::new();
+        };
+        let runner = TestRunner::of(script).filter(|_| is_one_program(script));
+        let command = self.package.manager.test_command(runner.map_or("", TestRunner::naming_args));
+        vec![match self.needs_install() {
+            true => format!("{}{command}", self.install_first()),
+            false => command,
+        }]
+    }
+
+    fn test_reader(&self, command: &str) -> Option<Box<dyn TestReader>> {
+        Some(self.test_runner(command)?.reader(command, self.tests_root()))
+    }
+
+    /// For the `test` script alone, whose runner its arguments reach.
+    fn command_for_tests(&self, command: &str, tests: &[TestName]) -> Option<String> {
+        let manager = self.package.manager;
+        let command = command.strip_prefix(&self.install_first()).unwrap_or(command);
+        let script = self.package.test_script().filter(|script| is_one_program(script))?;
+        let runner = TestRunner::of(script)?;
+        if !command.starts_with(&manager.test_command("")) || !is_one_program(command) || !runner.takes_args_after(script) {
+            return None;
+        }
+        let (command, chosen) = runner.choosing(command, tests, self.tests_root());
+        Some(manager.with_args(&command, &chosen))
     }
 
     fn parse_diagnostic(&self, line: &str) -> Option<Diagnostic> {

@@ -73,7 +73,7 @@ impl Workspace {
         Ok(id)
     }
 
-    /// Open a tab showing a program's output as the debugger reports it.
+    /// Open a tab showing a program's output as the debugger reports it, or a test run's.
     /// [`Self::reveal_terminal`] shows the tab.
     pub(super) fn add_output_terminal(&mut self, kind: TerminalKind, title: &str) -> TerminalId {
         let terminal = Terminal::output(kind, title);
@@ -174,6 +174,7 @@ impl Workspace {
         match kind {
             TerminalKind::Build => self.on_build_exited(diagnostics, exit),
             TerminalKind::Run(name) => self.on_app_exited(&name, exit),
+            TerminalKind::Tests => self.test_output_ended(),
             TerminalKind::Shell => {}
         }
     }
@@ -208,7 +209,7 @@ impl Workspace {
     /// Close the build and run tabs of the previous F5.
     pub(super) fn remove_managed_terminals(&mut self) {
         for ix in (0..self.terminals.len()).rev() {
-            if self.terminals[ix].kind != TerminalKind::Shell {
+            if self.terminals[ix].kind.is_of_run() {
                 self.close_terminal(ix);
             }
         }

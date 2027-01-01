@@ -632,6 +632,22 @@ what they printed. One run goes on at a time on a machine; the others wait for t
 rests meanwhile, and goes on by itself once the run ended. Write in the **Tests** thread to ask
 about a run. Stopping or closing either thread stops its runs.
 
+The **Tests** tab of the right panel shows the project's run that goes on, else the last one, whoever
+asked for it: how far it is, the tests that failed first, then the others by package. Click a test for its
+details in a tab: what it printed, and a link to the line where it failed. Stop ends the run; **Run Again**
+repeats it, **Run These Again** only the tests that failed, and a test's own **Run Again** only that one. What you
+run yourself wakes no agent. Earlier runs are listed below; click one to see its tests. The **Tests** tab
+of the terminal panel has the command's output.
+
+code-code reads the tests of these commands; of any other it shows how it ended and its output:
+
+| Project | Command | Notes |
+| --- | --- | --- |
+| Rust | `cargo test --workspace --no-fail-fast` | |
+| .NET | `dotnet test` on the solution | xUnit, NUnit and MSTest. When `global.json` chooses Microsoft.Testing.Platform, only the whole run can be repeated |
+| Go | `go test -json ./...` | Another `go test` is read only with `-json` |
+| Node.js | the package's `test` script | With Jest, Vitest, Mocha or `node --test`. Missing dependencies are installed first |
+
 ## Debugging
 
 - F5 runs the apps under [netcoredbg](https://github.com/Samsung/netcoredbg); Ctrl+F5 runs them
@@ -732,7 +748,7 @@ In the window there are also:
 | Alt, held | Number the chosen machine's projects on their tiles, for Alt+1 … Alt+9; at first it is the shown project's machine |
 | Alt+Up / Alt+Down | While Alt is held: choose the previous / next machine of the Projects panel, expanding it |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / New terminal |
-| Ctrl+Alt+B | Show or hide the right panel (Solution Explorer, Search, Changes) |
+| Ctrl+Alt+B | Show or hide the right panel (Solution Explorer, Search, Changes, Tests) |
 | Ctrl+[ | Select the active file in Solution Explorer |
 | F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |
 | F5 / Ctrl+Enter | In a query: execute the selection, or all of it |

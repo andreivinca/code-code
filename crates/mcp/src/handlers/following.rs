@@ -12,15 +12,16 @@ use serde_json::{Value, json};
 use crate::caller::Origin;
 use crate::{Tool, ToolArgs, ToolId};
 
-/// The argument of `send_chat_message` and `run_tests` naming the thread whose agent calls. The server
+/// The argument of `send_chat_message`, `run_tests` and `switch_branch` naming the thread whose agent calls. The server
 /// gives it, no caller being told of it, and it goes with the call to the machine that runs
 /// it: a thread started there for the message is one that agent started.
 pub(super) const STARTED_BY: &str = "started_by_thread";
 
-/// `args` of a call of `tool` saying which thread's agent sends a message or runs tests.
+/// `args` of a call of `tool` saying which thread's agent sends a message, runs tests or
+/// switches a branch.
 pub(super) fn with_starter(tool: &ToolId, args: ToolArgs, origin: &Origin) -> ToolArgs {
     match &origin.thread {
-        Some(thread) if matches!(tool, ToolId::Server(Tool::SendChatMessage | Tool::RunTests)) => args.with_text(STARTED_BY, thread.clone()),
+        Some(thread) if matches!(tool, ToolId::Server(Tool::SendChatMessage | Tool::RunTests | Tool::SwitchBranch)) => args.with_text(STARTED_BY, thread.clone()),
         _ => args,
     }
 }

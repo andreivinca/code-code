@@ -1155,6 +1155,10 @@ impl Core {
                     reply,
                 }).await
             }
+            Request::SwitchBranchInTurn { thread_id, branch } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::SwitchBranchInTurn { branch, reply })
+                    .await
+            }
             Request::SetThreadWorkspace {
                 thread_id,
                 worktree,

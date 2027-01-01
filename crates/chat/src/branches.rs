@@ -5,15 +5,17 @@
 
 use std::path::PathBuf;
 
-use agent_chat_connect::{set_thread_branch, thread_workspace};
+use agent_chat_connect::{set_thread_branch, switch_branch_in_turn, thread_workspace};
 use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
-use code_code_core::ide::{checkout_root, checkout_switched};
+use code_code_core::ide::{checkout_root, checkout_switched, switch_checkout_branch};
 use code_code_core::plugin::remote::ThreadTarget;
 use code_code_core::runtime::{LocalFuture, Model};
+use code_code_core::workspace::Workspace;
 use loft_protocol::ThreadId;
 use serde_json::json;
 
+use crate::follow::is_gone;
 use crate::runtime;
 use crate::threads::connect;
 
@@ -46,6 +48,42 @@ pub async fn switch_thread_branch(ide: &Model<Ide>, link: ChatLink, thread: Thre
     if let Some(root) = root {
         checkout_switched(ide, root, None).await;
     }
+    Ok(())
+}
+
+/// Switch the Git checkout of the project of `workspace`, loaded in `ide`, to `branch`, for
+/// the agent of the thread `by`, or for who is the agent of none. An agent at work in that
+/// checkout holds it, so its chat's host switches it in the agent's turn; otherwise as
+/// [`switch_checkout_branch`] does.
+pub async fn switch_branch_for(ide: &Model<Ide>, workspace: &Model<Workspace>, branch: String, by: Option<String>) -> anyhow::Result<()> {
+    let dir = workspace.read().project().map(|project| project.dir().to_path_buf()).ok_or_else(|| anyhow::anyhow!("No project is open"))?;
+    let root = checkout_root(dir).await;
+    let (Some(by), Some(root)) = (by.map(ThreadId), root) else {
+        return switch_checkout_branch(ide, workspace, branch).await;
+    };
+    let opening = ide.read().open_chat(None);
+    let link = opening.await?;
+    let asked = by.clone();
+    let (client, folder) = runtime::run(async move {
+        let client = connect(link).await?;
+        let folder = match thread_workspace(&client, asked).await {
+            Ok(thread) => thread.checkout_folder().map(PathBuf::from),
+            Err(error) if is_gone(&error) => None,
+            Err(error) => return Err(error),
+        };
+        Ok((client, folder))
+    })
+    .await?;
+    let works_in = match folder {
+        Some(folder) => checkout_root(folder).await,
+        None => None,
+    };
+    if works_in.as_ref() != Some(&root) {
+        return switch_checkout_branch(ide, workspace, branch).await;
+    }
+    ide.read().ensure_checkout_saved(&root)?;
+    runtime::run(async move { switch_branch_in_turn(&client, by, branch).await }).await?;
+    checkout_switched(ide, root, None).await;
     Ok(())
 }
 

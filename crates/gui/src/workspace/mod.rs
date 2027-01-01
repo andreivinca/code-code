@@ -36,13 +36,14 @@ use std::rc::Rc;
 
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::ProjectGit;
+use code_code_chat::test_runs::run_for_user;
 use code_code_core::Ide;
-use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
+use code_code_core::events::{DocumentId, TerminalId, TestRunId, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::remote::{Connection, Opening};
 use code_code_core::runtime::Model;
 use code_code_core::state::{ChangesLayout, SharedState};
-use code_code_core::workspace::{Command, Focus, Pending, Reply};
+use code_code_core::workspace::{Command, Focus, Pending, Reply, TestsAgain};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -57,6 +58,7 @@ pub use thread_notice::{NoticeAction, ThreadNotice};
 use crate::panels::changes::{ChangesEvent, ChangesPanel};
 use crate::panels::debug::DebugPanel;
 use crate::panels::search::{SearchEvent, SearchPanel};
+use crate::panels::tests::{TestsEvent, TestsPanel};
 use crate::shell::RemoteCommand;
 use crate::terminal::TerminalView;
 use crate::ui::status_bar::PopupAnchor;
@@ -154,6 +156,7 @@ pub struct WorkspaceView {
     search: Entity<SearchPanel>,
     /// Git changes of the solution's repository, shown once the solution is known to be in one.
     changes: Entity<ChangesPanel>,
+    tests: Entity<TestsPanel>,
     /// The engine's focus request this view acted on last.
     focus_serial: u64,
     /// The engine's request to show a file in the explorer this view acted on last.
@@ -203,12 +206,20 @@ impl WorkspaceView {
             ChangesEvent::Revert(changes) => this.revert_changes(changes.clone(), window, cx),
             ChangesEvent::LayoutChosen(layout) => cx.emit(WorkspaceEvent::SetChangesLayout(*layout)),
         });
+        let tests = cx.new(|cx| TestsPanel::new(model.downgrade(), cx));
+        let tests_events = cx.subscribe_in(&tests, window, |this, _, event: &TestsEvent, window, cx| match event {
+            TestsEvent::Open(id, test) => this.show_file(Command::OpenTest { id: *id, test: test.clone() }, window, cx),
+            TestsEvent::Stop(id) => this.send(Command::StopTestRun { id: *id }, window, cx),
+            TestsEvent::Run(again) => this.run_tests(again.clone(), window, cx),
+        });
         let center = cx.new(|_| ResizableState::default());
         // Its badge and tab follow the panel's state.
         let subscriptions = vec![
             search_events,
             changes_events,
+            tests_events,
             cx.observe(&changes, |_, _, cx| cx.notify()),
+            cx.observe(&tests, |_, _, cx| cx.notify()),
             cx.observe(&center, |_, _, cx| cx.notify()),
             cx.observe(&panels.projects, |this, _, cx| this.redraw_when_shown(cx)),
             cx.observe(&panels.threads, |this, _, cx| this.redraw_when_shown(cx)),
@@ -241,6 +252,7 @@ impl WorkspaceView {
             status_popup: None,
             search,
             changes,
+            tests,
             focus_serial: 0,
             reveal_serial,
             marks_revision: 0,
@@ -295,6 +307,20 @@ impl WorkspaceView {
         self.show_editor_area(cx);
         self.leave_agent_tab(cx);
         self.send(command, window, cx);
+    }
+
+    /// Run tests for the user: these of a run `again`, or the project's with its usual
+    /// command. A failure shows in the status bar.
+    fn run_tests(&mut self, again: Option<(TestRunId, TestsAgain)>, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = run_for_user(self.ide.clone(), self.model.clone(), again);
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = asked.await;
+            let _ = this.update_in(cx, |this, window, cx| match asked {
+                Ok(()) => this.reconcile(window, cx),
+                Err(error) => this.report(&error),
+            });
+        })
+        .detach();
     }
 
     /// Pass `command` on to the workspace, then show at once what it changed (a remote
@@ -356,6 +382,7 @@ impl WorkspaceView {
         self.sync_explorer(cx);
         self.sync_plugin_tree(window, cx);
         self.sync_plugin_views(window, cx);
+        self.tests.update(cx, |tests, cx| tests.sync(cx));
         let marks_revision = self.model.read().marks_revision();
         if marks_revision != self.marks_revision {
             self.marks_revision = marks_revision;

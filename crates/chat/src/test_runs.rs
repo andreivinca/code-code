@@ -1,23 +1,28 @@
 //! The test runs the agent of a thread asks for, in the chat: each is kept in the thread for
 //! the test runs of that one, which follows it to its end, and then the agent is told how it
-//! went. No agent works meanwhile.
+//! went. No agent works meanwhile. Those the user runs again are kept there too, and wake
+//! nobody.
 
 use std::time::{Duration, Instant};
 
 use agent_chat_model::test_runs::{full_name, headline, place};
 use code_code_core::Ide;
 use code_code_core::events::TestRunId;
-use code_code_core::plugin::TestOutcome;
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::state::AwaitedTests;
-use code_code_core::workspace::{TestRun as EngineRun, TestRunEnd, TestRunState as EngineState, Workspace};
+use code_code_core::handle::WorkspaceHandle;
+use code_code_core::workspace::{TestRun as EngineRun, TestRunEnd, TestRunState as EngineState, TestRunSummary, TestsAgain, Workspace};
 use loft_client::Client;
 use loft_protocol::{FailedTest, Request, Response, TestProgress, TestRun, TestRunState, ThreadId};
+use serde_json::{Value, json};
 
 use crate::follow::{is_gone, wake, watch};
 use crate::runtime::run;
 use crate::standing::{FROM_CODE_CODE, cut};
 use crate::threads::connect;
+
+/// The MCP tool that runs tests where a workspace is.
+const RUN_TESTS: &str = "run_tests";
 
 /// How often a run is looked at.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
@@ -40,9 +45,10 @@ const REASON_LINES: usize = 40;
 /// A run that was asked for.
 pub struct Asked {
     pub id: TestRunId,
-    /// The thread it is kept in, whose parent's agent is told when it ends; `None` when it was
-    /// asked for in no thread of this machine.
+    /// The thread it is kept in; `None` when it was asked for in no thread of this machine.
     pub kept_in: Option<String>,
+    /// Whether the agent that asked for it is told when it ends.
+    pub wakes: bool,
 }
 
 /// Run `command` in `workspace`, as [`Workspace::run_tests`] does, for the agent of the
@@ -52,15 +58,58 @@ pub async fn start(ide: &Model<Ide>, workspace: &Model<Workspace>, command: Opti
         Some(thread) => open_tests(ide, thread).await?,
         None => None,
     };
+    begin(ide, workspace, command, asked_in, kept_in.map(|thread| thread.0))
+}
+
+/// Run `tests` of run `id` of `workspace` again: for the agent of the thread `asked_in` as
+/// [`start`] does, else for the user, kept where that run is.
+pub async fn start_again(ide: &Model<Ide>, workspace: &Model<Workspace>, id: TestRunId, tests: &TestsAgain, asked_in: Option<String>) -> anyhow::Result<Asked> {
+    let command = workspace.read().command_to_test_again(id, tests)?;
+    if asked_in.is_some() {
+        return start(ide, workspace, Some(&command), asked_in).await;
+    }
+    let kept_in = workspace.read().test_run(id).and_then(|run| run.kept_in().map(str::to_string));
+    begin(ide, workspace, Some(&command), None, kept_in)
+}
+
+/// Run the tests of `workspace` for the user: `again`, a run and which of its tests, or with
+/// the usual command.
+pub async fn run_for_user(ide: Model<Ide>, workspace: WorkspaceHandle, again: Option<(TestRunId, TestsAgain)>) -> anyhow::Result<()> {
+    match (workspace, again) {
+        (WorkspaceHandle::Local { workspace, .. }, Some((id, tests))) => start_again(&ide, &workspace, id, &tests, None).await.map(drop),
+        (WorkspaceHandle::Local { workspace, .. }, None) => start(&ide, &workspace, None, None).await.map(drop),
+        (WorkspaceHandle::Remote(remote), again) => {
+            let mut args = again.map_or_else(|| json!({}), |(id, tests)| again_args(id, &tests));
+            args["project"] = json!(remote.state().project_info().map(|project| project.path.clone()));
+            remote.call_tool(RUN_TESTS.to_string(), args).await.map(drop)
+        }
+    }
+}
+
+/// What [`RUN_TESTS`] is called with to run `tests` of run `id` again.
+fn again_args(id: TestRunId, tests: &TestsAgain) -> Value {
+    let id = id.to_string();
+    match tests {
+        TestsAgain::All => json!({ "again": id }),
+        TestsAgain::Failed => json!({ "again": id, "failed": true }),
+        TestsAgain::Named(name) => json!({ "again": id, "test": name }),
+    }
+}
+
+/// Run `command` in `workspace`, kept in the thread `kept_in`, for the agent of the thread
+/// `by`, or for the user.
+fn begin(ide: &Model<Ide>, workspace: &Model<Workspace>, command: Option<&str>, by: Option<String>, kept_in: Option<String>) -> anyhow::Result<Asked> {
     let id = workspace.update(|workspace| workspace.run_tests(command))?;
-    if let Some((asked_in, tests)) = asked_in.zip(kept_in.clone()) {
-        let awaited = AwaitedTests { by: asked_in, kept_in: tests.0, run: id.to_string() };
+    let wakes = by.is_some() && kept_in.is_some();
+    if let Some(thread) = &kept_in {
+        workspace.update(|workspace| workspace.keep_test_run_in(id, thread.clone()));
+        let awaited = AwaitedTests { by, kept_in: thread.clone(), run: id.to_string() };
         ide.update(|ide| ide.await_tests(awaited.clone()));
         watch(ide, None);
         let telling = Telling { ide: ide.downgrade(), awaited, client: None };
         runtime::spawn(follow(telling, workspace.downgrade(), id)).detach();
     }
-    Ok(Asked { id, kept_in: kept_in.map(|thread| thread.0) })
+    Ok(Asked { id, kept_in, wakes })
 }
 
 /// Tell the agents whose test runs ended with the last code-code, which cannot say how they
@@ -175,7 +224,8 @@ impl Telling {
         self.wake(format!("{FROM_CODE_CODE} The tests you asked for were interrupted: code-code ended while they ran. Run them again if you still need them.")).await;
     }
 
-    /// Wake the agent with `text`, trying until its host can be reached; it awaits the run no more.
+    /// Wake the agent with `text`, if one asked for the run, trying until its host can be
+    /// reached; it awaits the run no more.
     async fn wake(mut self, text: String) {
         while self.tell(text.clone()).await.is_err() {
             if self.ide.upgrade().is_none() {
@@ -188,8 +238,11 @@ impl Telling {
     }
 
     async fn tell(&mut self, text: String) -> anyhow::Result<()> {
+        let Some(by) = self.awaited.by.clone() else {
+            return Ok(());
+        };
         let client = self.client().await?;
-        wake(client, self.awaited.by.clone(), text).await.map(drop)
+        wake(client, by, text).await.map(drop)
     }
 
     /// The agent awaits the run no more.
@@ -200,40 +253,50 @@ impl Telling {
 
 /// `run` as the chat and agents are told of it.
 pub fn described(run: &EngineRun) -> TestRun {
-    let counts = run.counts();
-    let state = match run.state() {
-        EngineState::Queued => TestRunState::Queued,
-        EngineState::Running => TestRunState::Running,
-        EngineState::Ended(end) => state_of(end),
-    };
-    let exit_code = match run.end() {
-        Some(TestRunEnd::Passed) => Some(0),
-        Some(TestRunEnd::Failed(code)) => *code,
-        _ => None,
-    };
     let ended = run.end().is_some();
-    let failed = run.cases().iter().filter(|case| case.outcome == TestOutcome::Failed);
-    let failures = failed.take(if ended { FAILURES_KEPT } else { 0 }).map(|case| FailedTest { group: case.test.group.clone(), name: case.test.name.clone(), details: cut(&case.details) });
+    let failures = run.failed().take(if ended { FAILURES_KEPT } else { 0 });
     let reason = match run.end() {
         Some(TestRunEnd::NotStarted(reason)) => Some(reason.clone()),
-        Some(TestRunEnd::Failed(_)) if counts.failed == 0 => Some(last_lines(run.output(), REASON_LINES)),
+        Some(TestRunEnd::Failed(_)) if run.counts().failed == 0 => Some(last_lines(run.output(), REASON_LINES)),
         _ => None,
     };
     TestRun {
+        failures: failures.map(|case| FailedTest { group: case.test.group.clone(), name: case.test.name.clone(), details: cut(&case.details) }).collect(),
+        reason,
+        ..summarized(&run.summary(false))
+    }
+}
+
+/// `run` as the chat and agents are told of it, without the tests that failed and why.
+pub fn summarized(run: &TestRunSummary) -> TestRun {
+    let (state, exit_code) = match &run.state {
+        EngineState::Queued => (TestRunState::Queued, None),
+        EngineState::Running => (TestRunState::Running, None),
+        EngineState::Ended(end) => (state_of(end), exit_code(end)),
+    };
+    TestRun {
         progress: TestProgress {
-            run_id: run.id().to_string(),
+            run_id: run.id.to_string(),
             place: None,
             state,
-            passed: counts.passed as u32,
-            failed: counts.failed as u32,
-            ignored: counts.ignored as u32,
-            expected: run.expected() as u32,
+            passed: run.counts.passed as u32,
+            failed: run.counts.failed as u32,
+            ignored: run.counts.ignored as u32,
+            expected: run.expected as u32,
         },
-        command: run.command().to_string(),
+        command: run.command.clone(),
         exit_code,
-        took_ms: run.took().filter(|_| ended).map(|took| took.as_millis() as u64),
-        failures: failures.collect(),
-        reason,
+        took_ms: run.took_ms,
+        failures: Vec::new(),
+        reason: None,
+    }
+}
+
+fn exit_code(end: &TestRunEnd) -> Option<i32> {
+    match end {
+        TestRunEnd::Passed => Some(0),
+        TestRunEnd::Failed(code) => *code,
+        TestRunEnd::Stopped | TestRunEnd::NotStarted(_) => None,
     }
 }
 
@@ -298,11 +361,11 @@ mod followed {
     use code_code_core::events::TestRunId;
     use code_code_core::runtime::Model;
     use code_code_core::state::AwaitedTests;
-    use code_code_core::workspace::{TestRunEnd, Workspace};
+    use code_code_core::workspace::{TestRunEnd, TestsAgain, Workspace};
     use loft_protocol::{Request, ThreadActivity, ThreadId};
     use serde_json::json;
 
-    use super::{resume, start};
+    use super::{resume, start, start_again};
     use crate::follow::tests::{Fixture, HANG, play, said};
 
     /// Run `command` for the agent of `by`: the run, and the thread it is kept in.
@@ -345,6 +408,24 @@ mod followed {
     }
 
     #[test]
+    fn tests_the_user_runs_again_are_kept_with_the_first_and_wake_nobody() {
+        play(|fixture| async move {
+            let (workspace, lead) = (fixture.project(), fixture.start("hello", None).await);
+            fixture.rests_after(&lead, 1).await;
+            let (id, kept_in) = run_for(&fixture, &workspace, "exit 3", &lead).await;
+            fixture.rests_after(&lead, 2).await;
+            let again = start_again(&fixture.ide, &workspace, id, &TestsAgain::All, None).await.unwrap();
+            assert_eq!((again.kept_in.as_deref(), again.wakes), (Some(kept_in.as_str()), false));
+            while !fixture.ide.read().awaited_tests().is_empty() {
+                code_code_core::runtime::sleep(super::LOOK_EVERY).await;
+            }
+            assert_eq!(fixture.read(&lead).await["turns"], 2);
+            let some = start_again(&fixture.ide, &workspace, id, &TestsAgain::Failed, None).await;
+            assert!(some.is_err(), "the run has no test that failed");
+        });
+    }
+
+    #[test]
     fn closing_the_thread_of_the_tests_stops_them_and_tells_who_asked() {
         play(|fixture| async move {
             let (workspace, lead) = (fixture.project(), fixture.start("hello", None).await);
@@ -365,7 +446,7 @@ mod followed {
             fixture.rests_after(&closed, 1).await;
             fixture.request(Request::SetThreadActive { thread_id: ThreadId(closed.clone()), activity: ThreadActivity::Close, stop: false }).await;
             for by in [&lead, &closed] {
-                fixture.ide.update(|ide| ide.await_tests(AwaitedTests { by: by.clone(), kept_in: "gone".into(), run: format!("run of {by}") }));
+                fixture.ide.update(|ide| ide.await_tests(AwaitedTests { by: Some(by.clone()), kept_in: "gone".into(), run: format!("run of {by}") }));
             }
             resume(&fixture.ide);
             let woken = fixture.rests_after(&lead, 2).await;

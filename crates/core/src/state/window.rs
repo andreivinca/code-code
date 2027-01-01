@@ -31,11 +31,11 @@ pub struct WindowState {
     pub bottom_panel_height: Option<f32>,
     /// Height of the results under a query that ran, in pixels.
     pub results_height: Option<f32>,
-    /// Width of the right panel (Explorer, Search, Changes), in pixels.
+    /// Width of the right panel (Explorer, Search, Changes, Tests), in pixels.
     pub right_panel_width: Option<f32>,
     /// The right panel's tab shown; the Explorer when `None`.
     pub right_panel_tab: Option<RightPanelTab>,
-    /// Whether the right panel (Explorer, Search, Changes) is hidden.
+    /// Whether the right panel (Explorer, Search, Changes, Tests) is hidden.
     #[serde(default)]
     pub right_panel_hidden: bool,
     /// Whether the editor area (the open files and the terminal panel) is hidden.
@@ -76,11 +76,13 @@ pub enum RightPanelTab {
     Search,
     /// The working tree's changes, in a git repository.
     Changes,
+    /// The project's test runs, when it has some or a command for them.
+    Tests,
 }
 
 impl RightPanelTab {
     /// The tabs, in the order they show.
-    pub const ALL: [RightPanelTab; 3] = [RightPanelTab::Explorer, RightPanelTab::Search, RightPanelTab::Changes];
+    pub const ALL: [RightPanelTab; 4] = [RightPanelTab::Explorer, RightPanelTab::Search, RightPanelTab::Changes, RightPanelTab::Tests];
 
     /// The tab `by` tabs further, going round at the ends.
     pub fn stepped(self, by: isize) -> Self {
@@ -219,7 +221,7 @@ mod tests {
     #[test]
     fn the_right_panels_tabs_go_round() {
         assert_eq!(RightPanelTab::Explorer.stepped(1), RightPanelTab::Search);
-        assert_eq!(RightPanelTab::Explorer.stepped(-1), RightPanelTab::Changes);
+        assert_eq!(RightPanelTab::Explorer.stepped(-1), RightPanelTab::Tests);
     }
 
     #[test]

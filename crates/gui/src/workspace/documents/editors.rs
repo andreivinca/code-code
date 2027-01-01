@@ -32,12 +32,14 @@ use crate::theme;
 use crate::ui::icons;
 
 /// What a document's tab shows: a file to edit, a file's git changes (read-only), a
-/// plugin's view (a table's rows), which is drawn from the workspace's state, or an image.
+/// plugin's view (a table's rows) or the details of a test, which are drawn from the workspace's state,
+/// or an image.
 pub(in crate::workspace) enum DocView {
     Editor(Entity<EditorState>),
     Diff(Entity<DiffState>),
     View(ViewTarget),
     Image(Picture),
+    Test,
 }
 
 /// The view of one document.
@@ -88,7 +90,7 @@ impl DocEditor {
     pub(in crate::workspace) fn editor(&self) -> Option<&Entity<EditorState>> {
         match &self.view {
             DocView::Editor(editor) => Some(editor),
-            DocView::Diff(_) | DocView::View(_) | DocView::Image(_) => None,
+            DocView::Diff(_) | DocView::View(_) | DocView::Image(_) | DocView::Test => None,
         }
     }
 
@@ -146,7 +148,7 @@ impl Editors {
         match &doc.view {
             DocView::Editor(editor) => editor.update(cx, |e, cx| e.focus(window, cx)),
             DocView::Diff(state) => state.read(cx).focus_handle(cx).focus(window, cx),
-            DocView::View(_) | DocView::Image(_) => {}
+            DocView::View(_) | DocView::Image(_) | DocView::Test => {}
         }
     }
 
@@ -248,12 +250,13 @@ impl Editors {
     }
 }
 
-/// What a document shows, copied out of the engine; a view is read where it is drawn.
+/// What a document shows, copied out of the engine; a view and a test are read where they are drawn.
 enum Shown {
     Text(String),
     Diff(Option<String>),
     View,
     Image,
+    Test,
 }
 
 impl Shown {
@@ -263,6 +266,7 @@ impl Shown {
             Content::Diff { patch, .. } => Shown::Diff(patch.clone()),
             Content::View(_) => Shown::View,
             Content::Image => Shown::Image,
+            Content::Test(_) => Shown::Test,
         }
     }
 }
@@ -320,6 +324,7 @@ fn open(
             editor
         }
         Shown::View => DocEditor::new(path, DocView::View(ViewTarget::Document(id)), None, text_revision, None, Vec::new()),
+        Shown::Test => DocEditor::new(path, DocView::Test, None, text_revision, None, Vec::new()),
         Shown::Image => {
             image_tab::load(model, id, &path, text_revision, cx);
             DocEditor::new(path, DocView::Image(Picture::Loading), None, text_revision, None, Vec::new())

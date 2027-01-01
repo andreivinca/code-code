@@ -537,6 +537,12 @@ mod tests {
             )
         }
 
+        /// Switch to `branch` for the agent of the thread `id`, at work.
+        async fn switch_in_turn(&self, id: &ThreadId, branch: &str) -> CoreResult<Thread> {
+            let request = Request::SwitchBranchInTurn { thread_id: id.clone(), branch: branch.into() };
+            thread(self.core.handle(request).await)
+        }
+
         /// The branch checked out in `dir`'s checkout.
         fn checked_out(&self, dir: &Path) -> String {
             self.fixture
@@ -1349,6 +1355,33 @@ mod tests {
         )));
         let root = crate::worktrees::checkout_root(&host.fixture.repo).unwrap();
         drop(crate::checkout_gates::enter_switch(root).unwrap());
+    }
+
+    /// An agent at work switches the checkout its turn holds, unless another works there too,
+    /// and is not told later that somebody else did.
+    #[tokio::test]
+    async fn an_agent_switches_the_checkout_it_works_in_while_no_other_does() {
+        let host = Host::new().await;
+        host.fixture.git(&["branch", "feature"]);
+        let first = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
+        let second = host.pinned_thread(REUSE_ORIGINAL, "plus-2").await.unwrap();
+        host.send(&first.id, "approve").await.unwrap();
+
+        let switched = host.switch_in_turn(&first.id, "feature").await.unwrap();
+        assert_eq!(host.checked_out(&host.fixture.repo), "feature");
+        assert_eq!(switched.seen_branch.as_deref(), Some("feature"));
+        assert_eq!(switched.workspace_revision, first.workspace_revision);
+        let refused = host.set_branch(&second.id, Some("develop")).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict, "the first still works there");
+        let refused = host.switch_in_turn(&first.id, "missing").await.unwrap_err();
+        assert!(refused.message.contains("no branch missing"), "{}", refused.message);
+
+        host.send(&second.id, "approve").await.unwrap();
+        let refused = host.switch_in_turn(&first.id, "develop").await.unwrap_err();
+        assert!(refused.message.contains("another agent works there"), "{}", refused.message);
+        assert_eq!(host.checked_out(&host.fixture.repo), "feature");
+        let items = host.core.with_store(|s| s.items(&first.id)).unwrap();
+        assert!(!items.iter().any(|item| matches!(&item.body, ItemBody::Notice { .. })));
     }
 
     #[tokio::test]

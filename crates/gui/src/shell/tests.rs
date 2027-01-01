@@ -51,6 +51,7 @@ mod project_picker;
 mod projects_panel;
 mod renaming;
 mod sending;
+mod test_runs;
 mod thread_switch;
 mod thread_workspaces;
 

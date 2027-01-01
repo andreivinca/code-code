@@ -10,7 +10,7 @@ use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::paths::same_path;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, Configuration, DebugSetup, Diagnostic, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu, RunSection, STARTUP_TITLE, Scan,
-    Settings, StartPlan, saved_text, unknown_section,
+    Settings, StartPlan, TestName, TestReader, saved_text, unknown_section,
 };
 use code_code_core::state::{legacy_path_key, path_key};
 use serde_json::{Value, json};
@@ -20,7 +20,8 @@ use crate::diagnostics::parse_diagnostic;
 use crate::explorer::{project_of, scan};
 use crate::solution::{self, RunProfile, RunTarget, Solution, SolutionFile};
 use crate::startup::Startup;
-use crate::toolchain::TELEMETRY_OPTOUT;
+use crate::test_output::{self, DotNetTestReader, TestPlatform};
+use crate::toolchain::{TELEMETRY_OPTOUT, TEST_ENV};
 use crate::{netcoredbg, roslyn};
 
 const LAUNCH_PROFILE: &str = "Launch profile";
@@ -31,6 +32,7 @@ pub struct DotNetProject {
     startup: Option<Startup>,
     /// The launchSettings profile chosen per project, by the project's [`path_key`].
     run_profiles: HashMap<String, String>,
+    test_platform: TestPlatform,
 }
 
 impl DotNetProject {
@@ -38,7 +40,8 @@ impl DotNetProject {
         let solution = Solution::open(path)?;
         let configuration = solution.configurations.first().cloned().unwrap_or_else(|| "Debug".into());
         let startup = Startup::restore(None, &solution);
-        Ok(Self { solution, configuration, startup, run_profiles: HashMap::new() })
+        let test_platform = TestPlatform::of(&solution.dir);
+        Ok(Self { solution, configuration, startup, run_profiles: HashMap::new(), test_platform })
     }
 
     /// The solution's projects F5 starts.
@@ -274,6 +277,24 @@ impl ProjectModel for DotNetProject {
         };
         let command = solution::build_command(&self.solution, &paths, &self.configuration, rebuild)?;
         Ok(BuildPlan { command, dir: self.solution.dir.clone() })
+    }
+
+    /// All the tests of the solution, in the configuration F5 builds.
+    fn test_commands(&self) -> Vec<String> {
+        let file = self.solution.path.file_name().unwrap_or_default().to_string_lossy();
+        vec![self.test_platform.command(&file, &self.configuration)]
+    }
+
+    fn test_reader(&self, command: &str) -> Option<Box<dyn TestReader>> {
+        command.contains("dotnet test").then(|| Box::new(DotNetTestReader::default()) as Box<dyn TestReader>)
+    }
+
+    fn test_env(&self) -> &'static [(&'static str, &'static str)] {
+        &TEST_ENV
+    }
+
+    fn command_for_tests(&self, command: &str, tests: &[TestName]) -> Option<String> {
+        test_output::command_for(command, tests)
     }
 
     fn parse_diagnostic(&self, line: &str) -> Option<Diagnostic> {

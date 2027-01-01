@@ -114,14 +114,14 @@ threads that test at the same moment wait for each other, in place of loading th
 │R │ 0.0.41
 └──┘
  ● Fix the login form
- └ ⚗ Tests · testbox           ◐ 212/840
+ └ ⚗ Tests                       212/840
 ```
 
 - **One for each thread that starts runs, under it**, as the side questions of a thread have one
   (D-45). Every later run of that thread goes there, on any machine. Runs started with no thread shown
   go to one right under the project.
-- **Marked:** the test flask in place of a thread's dot, where it runs (`testbox`, `this machine`, or
-  `2 machines`), and how far it is.
+- **Marked:** the test flask in place of a thread's dot, with a small computer at its corner when the
+  run is on another machine (its tooltip names it), and how far it is.
 - **Its conversation is the runs:** for each, a card with where, the command, the version and the
   state, which becomes the **report** when it ends: passed or failed, how many of each, how long it
   took, and each failed test with its message. Reports are kept with the thread, so older runs stay
@@ -194,8 +194,8 @@ run opens on, and the output in the bottom panel.
 - **Menu:** **Stop**, **Run Again** (the files as they are now), **Run Failed Again**, and on the row
   **Open the Project**, when this window sees it, and **Close**.
 
-Each plugin reads the tests from what its tool writes: the lines of `cargo test`, `go test -json`, the
-report of `dotnet test`, and JUnit files for the many Node.js runners. A tool that only writes a
+Each plugin reads the tests from what its tool writes: the lines of `cargo test`, `go test -json`,
+`dotnet test`, and of Jest, Vitest, Mocha and `node --test`. A tool that only writes a
 report at the end fills the list at the end. A command nobody can read shows its output and exit
 code, and no list. The exit code decides in every case: a list that is incomplete never makes a
 failed run look passed.
@@ -347,7 +347,7 @@ Each one can be used when it is done.
 2. **Runs on a test machine:** the switch, sending the files, the rows there. Tried with code-code and
    with a project not in Git, on a machine added here and on one below it.
 3. **The way back:** Git history, `code-code fetch`, **Send It and Run Again**, lost connections.
-4. **The other toolchains' tests:** .NET, Go, Node.js.
+4. **The other toolchains' tests:** .NET, Go, Node.js. Done for runs on this machine.
 5. **The phone and the terminal UI.**
 6. **Ports and secrets.**
 7. **Several machines at once** (Linux, Windows, macOS) for one version.

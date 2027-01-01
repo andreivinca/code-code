@@ -47,7 +47,7 @@ pub(super) fn reveal_in_explorer(ide: &Model<Ide>, target: &Target, args: &ToolA
 
 /// Show the project a call acts on, in the workspace it acts in; that workspace and the
 /// project's name.
-fn show(ide: &Model<Ide>, target: &Target) -> anyhow::Result<(Model<Workspace>, String)> {
+pub(super) fn show(ide: &Model<Ide>, target: &Target) -> anyhow::Result<(Model<Workspace>, String)> {
     let workspace = target.workspace()?;
     let name = ide.update(|ide| {
         if target.editor().is_none() {

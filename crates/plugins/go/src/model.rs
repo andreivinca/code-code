@@ -10,13 +10,14 @@ use code_code_core::explorer::dir_id;
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProgramChoice, ProjectFolder, ProjectModel, RowAction, RowCommand,
-    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan,
+    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, TestName, TestReader,
 };
 use code_code_core::{explorer, paths};
 use serde_json::{Value, json};
 
 use crate::diagnostics::parse_diagnostic;
 use crate::packages::{MainPackage, MainPackages, packages_under, slash_rel};
+use crate::test_output::{self, GoTestReader};
 use crate::{delve, gopls, toolchain};
 
 /// Built for the debugger: no optimizations, nothing inlined.
@@ -208,6 +209,22 @@ impl ProjectModel for GoProject {
             }
         }
         Ok(self.go_build(&go, &rest))
+    }
+
+    fn test_commands(&self) -> Vec<String> {
+        vec![test_output::TEST_ALL.to_string()]
+    }
+
+    fn test_reader(&self, command: &str) -> Option<Box<dyn TestReader>> {
+        command.contains(" -json").then(|| Box::new(GoTestReader::new(self.module.clone())) as Box<dyn TestReader>)
+    }
+
+    fn command_for_tests(&self, command: &str, tests: &[TestName]) -> Option<String> {
+        test_output::command_for(command, tests)
+    }
+
+    fn tool_dirs(&self) -> Vec<PathBuf> {
+        toolchain::find_go().and_then(|go| go.parent().map(Path::to_path_buf)).into_iter().collect()
     }
 
     fn parse_diagnostic(&self, line: &str) -> Option<Diagnostic> {

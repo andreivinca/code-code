@@ -1,4 +1,4 @@
-//! The panel on the right: the Solution Explorer, Search and Changes, as tabs; or, for
+//! The panel on the right: the Solution Explorer, Search, Changes and Tests, as tabs; or, for
 //! a project whose plugin shows a tree in place of files (a SQL server), that tree.
 
 use std::path::PathBuf;
@@ -10,6 +10,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use agent_chat_ui::theme::Palette;
 use code_code_chat::changes::Since;
 use code_code_core::git::{Change, ChangeKind};
 use code_code_core::state::RightPanelTab;
@@ -40,13 +41,14 @@ struct RightTab {
     label: &'static str,
     tooltip: SharedString,
     /// The number beside the label, when there is one to show.
-    count: Option<usize>,
+    count: Option<Div>,
     /// The action that shows the tab, for the key in its tooltip.
-    action: Rc<dyn Action>,
+    action: Option<Rc<dyn Action>>,
 }
 
 impl WorkspaceView {
-    /// The right side: Solution Explorer, Search and (in a git repository) Changes, as tabs.
+    /// The right side: Solution Explorer, Search, (in a git repository) Changes and (for a
+    /// project with test runs, or a command for them) Tests, as tabs.
     fn render_right_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (sidebar, border, foreground, muted) = (theme.sidebar, theme.border, theme.foreground, theme.muted_foreground);
@@ -58,12 +60,18 @@ impl WorkspaceView {
         let current = self.right_tab_shown(cx);
 
         let mut panels = vec![
-            RightTab { tab: RightPanelTab::Explorer, label: "Explorer", tooltip: self.explorer_title().into(), count: None, action: Rc::new(ShowExplorer) },
-            RightTab { tab: RightPanelTab::Search, label: "Search", tooltip: "Search".into(), count: None, action: Rc::new(FindInFiles) },
+            RightTab { tab: RightPanelTab::Explorer, label: "Explorer", tooltip: self.explorer_title().into(), count: None, action: Some(Rc::new(ShowExplorer)) },
+            RightTab { tab: RightPanelTab::Search, label: "Search", tooltip: "Search".into(), count: None, action: Some(Rc::new(FindInFiles)) },
         ];
         if changes.is_some() {
-            let count = (change_count > 0).then_some(change_count);
-            panels.push(RightTab { tab: RightPanelTab::Changes, label: "Changes", tooltip: "Changes".into(), count, action: Rc::new(ShowChanges) });
+            let count = (change_count > 0).then(|| count_tag(change_count));
+            panels.push(RightTab { tab: RightPanelTab::Changes, label: "Changes", tooltip: "Changes".into(), count, action: Some(Rc::new(ShowChanges)) });
+        }
+        if self.has_right_tab(RightPanelTab::Tests, cx) {
+            let failed = self.tests.read(cx).failed();
+            let danger = Palette::of(cx).danger;
+            let count = (failed > 0).then(|| count_tag(failed).bg(danger.opacity(0.25)).text_color(danger));
+            panels.push(RightTab { tab: RightPanelTab::Tests, label: "Tests", tooltip: "Tests".into(), count, action: None });
         }
         let tab_row: Vec<_> = panels
             .into_iter()
@@ -86,17 +94,25 @@ impl WorkspaceView {
                     .text_color(text_color)
                     .when(!active, |el| el.hover(|s| s.text_color(foreground)))
                     .child(label)
-                    .when_some(count, |el, n| el.child(count_tag(n)))
+                    .children(count)
                     .when(active, |el| {
                         el.child(div().absolute().bottom_0().left(px(8.)).right(px(8.)).h(px(2.)).rounded_full().bg(rgb(theme::ACCENT)))
                     })
-                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).action(action.as_ref(), None).build(window, cx))
+                    .tooltip(move |window, cx| {
+                        let tooltip = Tooltip::new(tooltip.clone());
+                        match &action {
+                            Some(action) => tooltip.action(action.as_ref(), None).build(window, cx),
+                            None => tooltip.build(window, cx),
+                        }
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| this.show_right_tab(which, window, cx)))
+                    .test_support()
             })
             .collect();
         let body = match (current, changes) {
             (RightPanelTab::Search, _) => self.search.clone().into_any_element(),
             (RightPanelTab::Changes, Some(changes)) => changes.into_any_element(),
+            (RightPanelTab::Tests, _) => self.tests.clone().into_any_element(),
             _ => self.render_explorer(cx).into_any_element(),
         };
         v_flex()
@@ -129,21 +145,28 @@ impl WorkspaceView {
         self.state.borrow().window.right_panel_tab()
     }
 
-    /// The tab the right panel shows for this project: outside a git repository there is no
-    /// Changes tab.
-    pub(super) fn right_tab_shown(&self, cx: &App) -> RightPanelTab {
-        match self.right_tab() {
-            RightPanelTab::Changes if !self.changes.read(cx).is_repo() => RightPanelTab::Explorer,
-            tab => tab,
+    /// Whether the right panel has `tab` for this project: outside a git repository there is
+    /// no Changes tab, and no Tests tab without runs or a command for them.
+    fn has_right_tab(&self, tab: RightPanelTab, cx: &App) -> bool {
+        match tab {
+            RightPanelTab::Explorer | RightPanelTab::Search => true,
+            RightPanelTab::Changes => self.changes.read(cx).is_repo(),
+            RightPanelTab::Tests => self.tests.read(cx).has_tests(),
         }
+    }
+
+    /// The tab the right panel shows for this project: the Explorer in place of one it has not.
+    pub(super) fn right_tab_shown(&self, cx: &App) -> RightPanelTab {
+        Some(self.right_tab()).filter(|tab| self.has_right_tab(*tab, cx)).unwrap_or_default()
     }
 
     /// The tab `by` tabs after the one the right panel shows, among those the project has.
     pub(super) fn right_tab_beside(&self, by: isize, cx: &App) -> RightPanelTab {
-        match self.right_tab_shown(cx).stepped(by) {
-            RightPanelTab::Changes if !self.changes.read(cx).is_repo() => RightPanelTab::Changes.stepped(by),
-            tab => tab,
+        let mut tab = self.right_tab_shown(cx).stepped(by);
+        while !self.has_right_tab(tab, cx) {
+            tab = tab.stepped(by);
         }
+        tab
     }
 
     pub(super) fn show_right_tab(&mut self, tab: RightPanelTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -153,7 +176,7 @@ impl WorkspaceView {
             RightPanelTab::Changes => {
                 self.changes.update(cx, |c, cx| c.refresh(cx));
             }
-            RightPanelTab::Explorer => {}
+            RightPanelTab::Explorer | RightPanelTab::Tests => {}
         }
         cx.notify();
     }

@@ -160,10 +160,10 @@ fn ctrl_page_down_steps_the_tabs_of_the_right_panel(cx: &mut TestAppContext) {
     fixture.until_both_show(&id, &fixture.app, cx);
     press(&fixture, &alt(Panel::Right.letter()), cx);
     until_in(&fixture, Panel::Right, cx);
-    let shown = fixture.ide.read().window().right_panel_tab();
-    for by in 1..=RightPanelTab::ALL.len() as isize {
+    // The project has no tests, and no tab for them.
+    for tab in [RightPanelTab::Search, RightPanelTab::Changes, RightPanelTab::Explorer] {
         press(&fixture, "ctrl-pagedown", cx);
-        assert_eq!(fixture.ide.read().window().right_panel_tab(), shown.stepped(by));
+        assert_eq!(fixture.ide.read().window().right_panel_tab(), tab);
         until_in(&fixture, Panel::Right, cx);
     }
 }

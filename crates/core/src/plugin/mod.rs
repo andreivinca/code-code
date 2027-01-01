@@ -44,7 +44,7 @@ pub use run::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugAdapter, DebugLaunch, DebugSetup, Diagnostic, ProgramChoice, RunChoice, RunMenu, RunSection,
     STARTUP_TITLE, StartPlan, save_text, saved_text, unknown_section,
 };
-pub use test_output::{TestName, TestOutcome, TestReader, TestReading};
+pub use test_output::{TestName, TestOutcome, TestPlace, TestReader, TestReading, is_one_program, without_option};
 pub use thread_workspace::{ConfiguredThread, PreparedThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadContext, ThreadSettings};
 
 use crate::explorer::Node;
@@ -315,9 +315,20 @@ pub trait ProjectModel {
         Vec::new()
     }
 
-    /// Reads the tests from the output of one of its test commands, also one typed by
-    /// hand; `None` when its tools do not print them in a way it knows.
-    fn test_reader(&self) -> Option<Box<dyn TestReader>> {
+    /// Reads the tests from the output of `command`, one of its test commands or one typed
+    /// by hand; `None` when it does not print them in a way it knows.
+    fn test_reader(&self, _command: &str) -> Option<Box<dyn TestReader>> {
+        None
+    }
+
+    /// What its test commands find in their environment.
+    fn test_env(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
+    /// The command line that runs only `tests` of those `command` ran; `None` when it does
+    /// not know how to, for that command.
+    fn command_for_tests(&self, _command: &str, _tests: &[TestName]) -> Option<String> {
         None
     }
 
