@@ -59,7 +59,8 @@ pub trait PaletteDelegate: Sized + 'static {
     /// Shown in the empty query box.
     fn placeholder(&self) -> SharedString;
 
-    /// What the query box starts with, to edit.
+    /// What the query box starts with, to edit; selected in a palette without a list, so that
+    /// typing replaces it.
     fn query(&self) -> SharedString {
         SharedString::default()
     }
@@ -84,6 +85,14 @@ pub trait PaletteDelegate: Sized + 'static {
     /// Whether what is typed is hidden, as a password is.
     fn secret(&self) -> bool {
         false
+    }
+
+    /// Drawn before the query box of a palette without a list.
+    fn icon(&self) -> Icon {
+        Icon::new(match self.secret() {
+            true => IconName::EyeOff,
+            false => IconName::Search,
+        })
     }
 
     /// What Enter on the typed `text` yields in a palette without a list; `None`
@@ -123,7 +132,12 @@ impl<D: PaletteDelegate> Focusable for Palette<D> {
 impl<D: PaletteDelegate> Palette<D> {
     pub fn new(mut delegate: D, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = cx.new(|cx| CommandState::new(window, cx));
-        let prompt = cx.new(|cx| InputState::new(window, cx).masked(delegate.secret()).placeholder(delegate.placeholder()));
+        let query = delegate.query();
+        let prompt = cx.new(|cx| {
+            let mut prompt = InputState::new(window, cx).masked(delegate.secret()).placeholder(delegate.placeholder()).default_value(query.clone());
+            prompt.set_selected_range(0..query.len(), cx);
+            prompt
+        });
         let subscription = cx.subscribe_in(&prompt, window, |this, prompt, event: &InputEvent, _, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 let typed = this.delegate.typed(&prompt.read(cx).unmask_value());
@@ -132,7 +146,6 @@ impl<D: PaletteDelegate> Palette<D> {
                 }
             }
         });
-        let query = delegate.query();
         state.update(cx, |state, cx| state.set_query(query.clone(), window, cx));
         delegate.opened(cx);
         Self { state, prompt, delegate, query: query.to_string(), _subscription: subscription }
@@ -191,14 +204,10 @@ impl<D: PaletteDelegate> Palette<D> {
 
     /// The query box alone, drawn as the list's own box is (gpui-kit's `Command`).
     fn render_prompt(&self, cx: &mut Context<Self>) -> Div {
-        let icon = match self.delegate.secret() {
-            true => IconName::EyeOff,
-            false => IconName::Search,
-        };
         div().flex_none().px_3().child(
             Input::new(&self.prompt)
                 .with_size(Self::size())
-                .prefix(Icon::new(icon).text_color(cx.theme().muted_foreground))
+                .prefix(self.delegate.icon().text_color(cx.theme().muted_foreground))
                 .appearance(false)
                 .p_0(),
         )

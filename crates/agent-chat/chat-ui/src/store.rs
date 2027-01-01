@@ -134,6 +134,9 @@ pub enum StoreEvent {
     Progress { message: Option<String> },
     /// List what `thread_id` made and what its agent left running.
     ShowWork { thread_id: ThreadId },
+    /// Ask the user for a new title of `thread_id`
+    /// ([`ThreadRename`](crate::renaming::ThreadRename)).
+    RenameThread { thread_id: ThreadId },
     /// Ask the user how the new thread of `request` is made, as the program showing
     /// a project's chat offers ([`CreationState::Asks`]): the program answers
     /// [`AppStore::start_configured`] once the user chose; nothing, when they cancel.

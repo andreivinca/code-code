@@ -1,11 +1,13 @@
 //! What the window asks the user whatever project shows, in a palette over the view
 //! shown: the steps of a remote plugin's flow ("Add Remote code-code Machine...", opening
 //! a project on a machine), and a question asked meanwhile (ssh's password), which takes
-//! the palette's place; the flow goes on there once it is answered.
+//! the palette's place; the flow goes on there once it is answered. A thread's new name is
+//! asked for there too.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use agent_chat_ui::renaming::ThreadRename;
 use code_code_core::events::Question;
 use code_code_core::plugin::remote::{Flow, FlowStep};
 use code_code_core::runtime::LocalFuture;
@@ -15,6 +17,7 @@ use smol::channel::Sender;
 use super::Shell;
 use crate::palettes::flow::FlowPalette;
 use crate::palettes::question::QuestionPalette;
+use crate::palettes::rename::RenamePalette;
 use crate::ui::palette::{Palette, PaletteDelegate, PaletteEvent};
 use crate::ui::popup;
 
@@ -81,6 +84,19 @@ impl Shell {
                 true => this.show_waiting(window, cx),
                 false => this.close_flow(window, cx),
             }
+        };
+        self.show_flow_palette(asking, on_answer, window, cx);
+    }
+
+    /// Ask for the new name of the thread of `rename`, starting from the one it has.
+    pub(super) fn ask_to_rename(&mut self, rename: ThreadRename, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(current) = rename.current(cx) else {
+            return;
+        };
+        let asking = RenamePalette::new(current.clone());
+        let on_answer = move |this: &mut Self, typed: &String, window: &mut Window, cx: &mut Context<Self>| {
+            this.close_flow(window, cx);
+            rename.answer(&current, typed, window, cx);
         };
         self.show_flow_palette(asking, on_answer, window, cx);
     }

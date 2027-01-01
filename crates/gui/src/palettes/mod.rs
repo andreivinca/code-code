@@ -7,6 +7,7 @@ pub mod implementations;
 pub mod question;
 pub mod quick_open;
 pub mod references;
+pub mod rename;
 
 use std::path::Path;
 

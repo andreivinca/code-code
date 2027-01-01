@@ -154,7 +154,8 @@ Open a nested folder separately to use its own Makefile.
   closed threads at a time. Select one to read it: it stays closed, with the project's own files,
   and **Reopen** in place of the composer opens it again.
   A right click on a thread, here, in the Projects panel or in the Lead's list, renames it, whether it is open or
-  closed and on whichever machine. It keeps the name you gave: none is made for it from its messages any more.
+  closed and on whichever machine: type the new name in the box at the top of the window, then press **Enter**, or **Escape** to
+  leave it as it was. It keeps the name you gave: none is made for it from its messages any more.
   Hold **Ctrl** and press **Tab** to cycle through active threads, in the order you last used them, or **Shift+Tab** to go
   backwards. Release **Ctrl** to open the highlighted thread or press **Escape** to cancel.
   Choose a thread to switch to its project and workspace. If Chat is hidden, it stays hidden,

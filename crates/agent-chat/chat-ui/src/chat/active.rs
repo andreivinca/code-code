@@ -23,8 +23,9 @@ use crate::active::{ActiveDot, DOT_SIZE, DotState, ThreadSet, dot, shown_dots};
 use crate::brand::agent_logo;
 use crate::closing::{ThreadClose, close_idle};
 use crate::press::ClaimsPress as _;
-use crate::renaming::{ThreadMenu as _, ThreadRename};
+use crate::renaming::ThreadMenu as _;
 use crate::spinner::Spinner;
+use crate::store::StoreEvent;
 use crate::theme::Palette;
 
 /// The height of the switch on a desktop: its title bar, 34 tall, keeps 2 above and below it.
@@ -676,8 +677,9 @@ impl ThreadSwitch for ChatView {
         close_idle(threads, cx);
     }
 
-    fn rename(&mut self, _: &(), id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
-        ThreadRename::new(self.store.clone(), id.clone()).ask(window, cx);
+    fn rename(&mut self, _: &(), id: &ThreadId, _: &mut Window, cx: &mut Context<Self>) {
+        let thread_id = id.clone();
+        self.store.update(cx, |_, cx| cx.emit(StoreEvent::RenameThread { thread_id }));
     }
 }
 

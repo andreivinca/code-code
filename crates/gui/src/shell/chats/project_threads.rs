@@ -423,9 +423,13 @@ impl ProjectThreads {
     /// Ask in `window` for a new title of the thread `id` of the chat of `owner`, open in this
     /// window or not: its host is watched.
     pub fn rename(&mut self, owner: &ThreadOwner, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(store) = self.agents.store(owner.machine()) {
-            ThreadRename::new(store.clone(), id.clone()).ask(window, cx);
-        }
+        let Some(store) = self.agents.store(owner.machine()) else {
+            return;
+        };
+        let (shell, rename) = (self.shell.clone(), ThreadRename::new(store.clone(), id.clone()));
+        window.defer(cx, move |window, cx| {
+            let _ = shell.update(cx, |shell, cx| shell.ask_to_rename(rename, window, cx));
+        });
     }
 
     /// Start a new thread in the chat shown last, else in that of the project shown.

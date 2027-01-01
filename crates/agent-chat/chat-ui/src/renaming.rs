@@ -1,5 +1,5 @@
-//! Renaming a thread from where it is listed: the menu of its row, and the prompt for its new
-//! title, which it has at once.
+//! Renaming a thread from where it is listed: the menu of its row, and the phone's prompt for
+//! its new title, which it has at once.
 
 use agent_chat_model::renaming::new_title;
 use agent_chat_model::threads::row_title;
@@ -46,10 +46,15 @@ impl ThreadRename {
         Self { store, thread }
     }
 
-    /// Ask in `window` for its new title, starting from the one it has. Nothing typed, or the
-    /// same, leaves it as it is.
+    /// The title it has; `None` once it is gone.
+    pub fn current(&self, cx: &App) -> Option<String> {
+        self.store.read(cx).workspace.thread(&self.thread).map(|thread| row_title(thread).to_owned())
+    }
+
+    /// Ask in `window` for its new title, starting from the one it has, in a dialog a finger
+    /// can use. The desktop asks in its palette.
     pub fn ask(self, window: &mut Window, cx: &mut App) {
-        let Some(current) = self.store.read(cx).workspace.thread(&self.thread).map(|thread| row_title(thread).to_owned()) else {
+        let Some(current) = self.current(cx) else {
             return;
         };
         let input = cx.new(|cx| {
@@ -66,13 +71,20 @@ impl ThreadRename {
                 .show_cancel(true)
                 .ok_text("Rename")
                 .on_ok(move |_, window, cx| {
-                    if let Some(title) = new_title(&current, &input.read(cx).value()) {
-                        rename.rename(title, window, cx);
-                    }
+                    let typed = input.read(cx).value();
+                    rename.answer(&current, &typed, window, cx);
                     true
                 })
         });
         field.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    /// The user, asked for a new title while it was called `current`, typed `typed`. Nothing,
+    /// or the same, leaves it as it is.
+    pub fn answer(&self, current: &str, typed: &str, window: &mut Window, cx: &mut App) {
+        if let Some(title) = new_title(current, typed) {
+            self.rename(title, window, cx);
+        }
     }
 
     /// Call it `title`, saying in `window` when that fails.

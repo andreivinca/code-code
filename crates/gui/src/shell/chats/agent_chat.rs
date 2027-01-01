@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::project_threads::{ChatScope, CreationState};
+use agent_chat_ui::renaming::ThreadRename;
 use agent_chat_ui::store::{AppStore, ChatDefaults, ProjectGit, StoreEvent};
 use agent_chat_ui::windows;
 use code_code_chat::bindings::{self, Proposal};
@@ -200,6 +201,12 @@ impl AgentChat {
                 let (store, request) = (store.downgrade(), request.clone());
                 window.defer(cx, move |window, cx| {
                     let _ = shell.update(cx, |shell, cx| shell.configure_chat_thread(project, store, request, window, cx));
+                });
+            }
+            (StoreEvent::RenameThread { thread_id }, _) => {
+                let rename = ThreadRename::new(store.clone(), thread_id.clone());
+                window.defer(cx, move |window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.ask_to_rename(rename, window, cx));
                 });
             }
             (StoreEvent::OpenArtifact { thread_id, title }, _) => {

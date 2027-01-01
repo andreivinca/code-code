@@ -12,14 +12,14 @@ impl Fixture {
         let rename = 0_usize;
         cx.update_window(self.window, |_, window, cx| window.within("popup-menu").click(rename, cx)).unwrap();
         cx.run_until_parked();
-        self.wait("thread-title", false, cx);
+        self.wait("rename-palette", false, cx);
     }
 
     /// Type `title` over the one asked about, then press `key`.
     fn type_title(&self, title: &str, key: &str, cx: &mut TestAppContext) {
         cx.simulate_input(self.window, title);
         cx.update_window(self.window, |_, window, cx| window.press(key, cx)).unwrap();
-        self.wait("thread-title", true, cx);
+        self.wait("rename-palette", true, cx);
     }
 
     /// What the title bar's list calls the thread `id`, closed or not.
@@ -57,7 +57,7 @@ fn a_thread_is_renamed_from_its_row_in_the_projects_panel(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn the_title_switch_renames_open_and_closed_threads_and_stays_open(cx: &mut TestAppContext) {
+fn the_title_switch_renames_open_and_closed_threads(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, _, second) = fixture.two_threads(cx);
     fixture.press_close(&first, cx);
@@ -67,7 +67,7 @@ fn the_title_switch_renames_open_and_closed_threads_and_stays_open(cx: &mut Test
         fixture.choose_rename(row.clone(), cx);
         fixture.type_title(title, "enter", cx);
         fixture.until_titled(id, title, cx);
-        assert!(fixture.shows(row, cx), "the list closed");
+        fixture.show_active_threads(cx);
     }
     assert_eq!(fixture.thread(&first).active_at_ms, Some(0), "the rename opened the thread");
 }

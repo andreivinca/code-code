@@ -7,6 +7,7 @@ use std::rc::Rc;
 use agent_chat_ui::chat::{ChatView, started_by};
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::project_threads::{ChatScope, CreationState, NewThreadRequest};
+use agent_chat_ui::renaming::ThreadRename;
 use agent_chat_ui::store::{AppStore, ChatDefaults, HostActions, StoreEvent};
 use agent_chat_ui::windows::{self, AppEnv};
 use code_code_core::plugin::remote::RemoteProjectInfo;
@@ -126,7 +127,8 @@ impl ProjectScreen {
 
     /// Do what the chat's `event` asks of the phone: show a file of the
     /// machine, a turn's changes, the project's, another of its pages, a
-    /// subagent, a thread of another project, an artifact, or a link the user tapped.
+    /// subagent, a thread of another project, an artifact, or a link the user tapped; or ask
+    /// for a thread's new title.
     fn follow(&mut self, store: &Entity<AppStore>, event: &StoreEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             StoreEvent::OpenFile { thread_id, rel_path } | StoreEvent::OpenTurnDiff { thread_id, path: Some(rel_path), .. } => {
@@ -163,6 +165,7 @@ impl ProjectScreen {
                 }
             }
             StoreEvent::OpenArtifact { thread_id, title } => self.open_artifact(store, thread_id.to_string(), title, cx),
+            StoreEvent::RenameThread { thread_id } => ThreadRename::new(store.clone(), thread_id.clone()).ask(window, cx),
             StoreEvent::ConfigureThread { request } => self.configure_thread(store, request.clone(), cx),
             StoreEvent::Browse { url } => cx.open_url(url),
             _ => {}
