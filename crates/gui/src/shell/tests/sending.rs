@@ -249,7 +249,7 @@ fn unsent_messages_survive_a_restart(cx: &mut TestAppContext) {
     let fixture = fixture.restart_after(another_run, cx);
     fixture.until("the threads are known", cx, |this, cx| this.store(&this.app, cx).is_some_and(|store| store.read(cx).listed_threads().next().is_some()));
     assert!(fixture.told().is_empty());
-    drop(started);
+    started.unwrap().unlock().unwrap();
     cx.executor().advance_clock(LOOK_EVERY);
     fixture.until_told(&["First", "Second"], cx);
     assert!(!fixture.shows("chat-panel", cx));

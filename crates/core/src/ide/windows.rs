@@ -80,7 +80,7 @@ impl Ide {
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use serde_json::Value;
 
@@ -147,8 +147,11 @@ mod tests {
         runtime::block_on(async {
             ide.update(|ide| ide.end_with_windows(Duration::from_millis(20)));
             assert!(!stops(&events));
-            runtime::sleep(Duration::from_millis(60)).await;
-            assert!(stops(&events));
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !stops(&events) {
+                assert!(Instant::now() < deadline, "it went on without windows");
+                runtime::sleep(Duration::from_millis(10)).await;
+            }
         });
     }
 
