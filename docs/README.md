@@ -15,6 +15,7 @@ code itself is written by coding agents.
 | [Roadmap](roadmap.md) | What is done, what is next, known issues |
 | [Original thread workspace plan](thread-workspaces.md) | Initial design and acceptance matrix before the product changes in D-35 |
 | [Mobile implementation plan](mobile.md) | Remote-only GPUI client for Android and iPhone, shared chat and milestones |
+| [Test machines plan](test-machines.md) | Running a project's tests on another machine: design, not built yet |
 | [Development](development.md) | Building, testing, conventions, pitfalls |
 
 ## Keeping these docs current
