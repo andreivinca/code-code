@@ -91,7 +91,8 @@ impl Link for Way {
             let hears = async {
                 let mut said = vec![0; BUFFER];
                 while let Ok(count @ 1..) = from_host.read(&mut said).await {
-                    if line.wait_for(|line| *line != Line::Holds).await.is_err() || to_client.write_all(&said[..count]).await.is_err() {
+                    let passes = line.wait_for(|line| *line != Line::Holds).await.is_ok_and(|line| *line == Line::Open);
+                    if !passes || to_client.write_all(&said[..count]).await.is_err() {
                         break;
                     }
                 }
@@ -138,8 +139,9 @@ impl Fixture {
 
     /// Have the store take the news until `done`.
     async fn until(&mut self, done: impl Fn(&Store) -> bool) {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
         while !done(&self.store) {
-            let next = tokio::time::timeout(PATIENCE, self.news.recv()).await.expect("not in time").unwrap();
+            let next = tokio::time::timeout_at(deadline, self.news.recv()).await.expect("not in time").unwrap();
             self.store.take(next);
         }
     }
@@ -188,6 +190,24 @@ async fn a_message_whose_answer_was_lost_and_those_after_it_reach_the_agent_once
     fixture.way.line.send_replace(Line::Open);
     fixture.until(|store| checks(store, &id).iter().all(|checks| *checks == Checks::Two)).await;
     fixture.until_heard(&["First", "Second"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_as_the_connection_ends_goes_over_the_next_one() {
+    let mut fixture = Fixture::start().await;
+    let id = fixture.thread.clone();
+    fixture.way.line.send_replace(Line::Holds);
+    let asked = fixture.store.client.as_ref().unwrap().request(Request::ListProjects);
+    // Once it is on its way, the client goes on taking requests after the connection ended.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    fixture.way.line.send_replace(Line::Cut);
+    assert!(asked.await.is_err());
+    fixture.write("First");
+    assert_eq!(fixture.checks(), [Checks::One], "the store knows already that the connection ended");
+    fixture.until(|store| store.client.is_none() && checks(store, &id) == [Checks::None]).await;
+
+    fixture.way.line.send_replace(Line::Open);
+    fixture.until_heard(&["First"]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
