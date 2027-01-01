@@ -205,8 +205,10 @@ impl App {
     // The threads.
 
     /// Close the thread `id` of the chat of `of` with everything it started, asking first when
-    /// something of it still runs.
+    /// something of it still runs. It leaves the lists at once, and comes back when it stays
+    /// open.
     pub(super) fn close_thread(&mut self, of: ChatOf, id: ThreadId) {
+        self.chats.starts_closing(&of, &id);
         self.closing(of, id, false, |app, of, id, running| {
             if running.is_empty() {
                 return;
@@ -216,29 +218,46 @@ impl App {
             let detail: Vec<String> = std::iter::once(question.detail.to_string()).chain(lines).collect();
             app.ask(Prompt::confirm(question.title, &detail.join("\n"), &["Close Thread", "Keep Open"], move |app, button| {
                 if button == 0 {
+                    app.chats.starts_closing(&of, &id);
                     app.closing(of, id, true, |_, _, _, _| {});
                 }
             }));
         });
     }
 
-    /// Close `threads`, one after the other: two may share a workspace, which ends with the
-    /// last. One of which something still runs stays open.
-    pub(super) fn close_idle_threads(&mut self, mut threads: VecDeque<(ChatOf, ThreadId)>) {
-        if let Some((of, id)) = threads.pop_front() {
-            self.closing(of, id, false, move |app, _, _, _| app.close_idle_threads(threads));
+    /// Close `threads`, which leave the lists together and close one after the other: two may
+    /// share a workspace, which ends with the last. One of which something still runs stays
+    /// open.
+    pub(super) fn close_idle_threads(&mut self, threads: VecDeque<(ChatOf, ThreadId)>) {
+        for (of, id) in &threads {
+            self.chats.starts_closing(of, id);
+        }
+        self.close_next_idle(threads);
+    }
+
+    /// Close the first of `threads`, whose closes started, then the others; one opened again
+    /// meanwhile stays open.
+    fn close_next_idle(&mut self, mut threads: VecDeque<(ChatOf, ThreadId)>) {
+        while let Some((of, id)) = threads.pop_front() {
+            if self.chats.close_is_wanted(&of, &id) {
+                return self.closing(of, id, false, move |app, _, _, _| app.close_next_idle(threads));
+            }
+            self.chats.answered_close(&of, &id, false);
         }
     }
 
-    /// Close the thread `id` of the chat of `of` on its machine, ending what still runs of it
-    /// when `stop`; `then` runs with what still does, for which it stays open.
+    /// Close the thread `id` of the chat of `of`, whose close started, on its machine, ending
+    /// what still runs of it when `stop`; `then` runs with what still does, for which it stays
+    /// open.
     fn closing(&mut self, of: ChatOf, id: ThreadId, stop: bool, then: impl FnOnce(&mut App, ChatOf, ThreadId, Vec<String>) + 'static) {
         let Some(closing) = self.chats.close_thread(&of, &id, stop) else {
-            return;
+            self.chats.answered_close(&of, &id, false);
+            return then(self, of, id, Vec::new());
         };
         self.after(closing, move |app, answer| {
-            if let Some(chat) = app.chats.chat(&of) {
-                chat.store.answered_close(&id, answer.as_ref().is_ok_and(Vec::is_empty));
+            app.chats.answered_close(&of, &id, answer.as_ref().is_ok_and(Vec::is_empty));
+            if let Some((of, id)) = app.chats.stays_open() {
+                app.show_thread(of, id);
             }
             let running = answer.unwrap_or_else(|error| {
                 app.tell("Could not close the thread", format!("{error:#}"));
@@ -248,7 +267,7 @@ impl App {
         });
     }
 
-    /// The thread `closed` of the chat of `of` was closed. When that chat is the one in its
+    /// The thread `closed` of the chat of `of` was closed, or is to. When that chat is the one in its
     /// panel and shows none now, show another of its active threads, else one of the other
     /// projects, or hide the panel. A Lead's chat lists all its threads instead.
     fn show_after_closing(&mut self, of: &ChatOf, closed: &ThreadId) {
@@ -257,10 +276,12 @@ impl App {
             return;
         };
         if let Some(next) = chat.store.used_last(closed) {
-            return chat.store.select_thread(next);
+            chat.store.select_thread(next.clone());
+            return self.chats.stands_in(of.clone(), closed.clone(), Some((of.clone(), next)));
         }
         if matches!(of, ChatOf::Lead(_)) {
-            return chat.perform(ChatAction::Open(PopupOf::Threads));
+            chat.perform(ChatAction::Open(PopupOf::Threads));
+            return self.chats.stands_in(of.clone(), closed.clone(), None);
         }
         // The host may still list here those that closed with it, which the chat heard of.
         let mut rows = self.chats.active_threads();
@@ -268,9 +289,10 @@ impl App {
             let is_closed = |id: &ThreadId| chat.store.thread(id).is_some_and(|thread| thread.active_at_ms == Some(0));
             rows.retain(|row| row.of.machine() != of.machine() || (row.dot.id != *closed && !is_closed(&row.dot.id)));
         }
-        let next = rows.into_iter().find(|row| matches!(row.of, ChatOf::Project(_)));
+        let next = rows.into_iter().find(|row| matches!(row.of, ChatOf::Project(_))).map(|row| (row.of, row.dot.id));
+        self.chats.stands_in(of.clone(), closed.clone(), next.clone());
         match next {
-            Some(next) => self.show_thread(next.of, next.dot.id),
+            Some((of, id)) => self.show_thread(of, id),
             None => self.show_chat(None),
         }
     }

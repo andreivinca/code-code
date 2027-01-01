@@ -145,6 +145,8 @@ pub struct ChatView {
     progress: Option<String>,
     /// The list of threads or one thread's chat.
     screen: Screen,
+    /// The list shows because the thread whose chat showed closes.
+    list_after_close: bool,
     /// Keep the list offset while the conversation replaces it.
     thread_list_scroll: gpui_kit::ScrollHandle,
     /// The list's search box.
@@ -270,6 +272,7 @@ impl ChatView {
             work_shown: None,
             progress: None,
             thread_list_scroll: Default::default(),
+            list_after_close: false,
             screen: match phone {
                 true => Screen::Threads,
                 false => Screen::Chat,
@@ -346,7 +349,16 @@ impl ChatView {
             }
             StoreEvent::ActiveThreadClosed { .. } => {
                 self.active_list.close();
+                self.list_after_close = self.screen == Screen::Chat;
                 self.show_threads(cx);
+            }
+            // The program whose title bar has the switch shows the thread itself.
+            StoreEvent::ThreadStaysOpen { thread_id } if !self.switch_in_title_bar => {
+                self.store.update(cx, |store, cx| store.select_thread(thread_id.clone(), cx));
+                if self.list_after_close {
+                    self.screen = Screen::Chat;
+                }
+                cx.notify();
             }
             StoreEvent::Notify { message, error } => {
                 self.notice = Some((message.clone(), *error));

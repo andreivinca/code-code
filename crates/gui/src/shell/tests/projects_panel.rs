@@ -14,7 +14,7 @@ fn a_projects_chat_shown_again_resumes_the_last_thread_and_its_worktree(cx: &mut
     fixture.until("first visit starts a notes thread", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
     fixture.show_active_threads(cx);
     fixture.click(format!("close-active-{first}"), cx);
-    fixture.until("the background worktree thread closed", cx, |this, cx| this.chat_thread(&this.app, cx).is_none());
+    fixture.until("the background worktree thread closed", cx, |this, cx| this.chat_thread(&this.app, cx).is_none() && this.thread(&first).active_at_ms == Some(0));
     fixture.show_chat_of(&fixture.app, cx);
     fixture.reopen_shown(&first, cx);
     fixture.until_both_show(&first, &worktree, cx);
@@ -126,7 +126,7 @@ fn only_the_hovered_project_thread_shows_a_close_button(cx: &mut TestAppContext)
         cx.update_window(this.window, |_, window, _| window.try_find(row(&first)).is_none()).unwrap()
     });
     fixture.until_both_show(&second, &fixture.app, cx);
-    assert_eq!(fixture.thread(&first).active_at_ms, Some(0));
+    fixture.until("the host closed it", cx, |this, _| this.thread(&first).active_at_ms == Some(0));
 }
 
 #[gpui_kit::test]

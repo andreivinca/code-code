@@ -127,7 +127,7 @@ impl Shell {
         self.reveal_chat(project, cx);
     }
 
-    /// The thread `closed`, which the chat of `project` showed, was closed, and its `store`
+    /// The thread `closed`, which the chat of `project` showed, closes, and its `store`
     /// shows none: show another of its active threads, else the first of the other projects,
     /// once the chat's update is over.
     fn after_thread_closed(&mut self, project: &ProjectRef, closed: &ThreadId, store: &Entity<AppStore>, cx: &mut Context<Self>) {
@@ -140,7 +140,7 @@ impl Shell {
         }
         let next = store.read(cx).active_threads().first().map(|(active, _)| active.id.clone());
         match next {
-            Some(next) => store.update(cx, |store, cx| store.select_thread(next, cx)),
+            Some(next) => store.update(cx, |store, cx| store.select_next(next, cx)),
             None => {
                 let (threads, project, closed, store) = (self.threads.clone(), project.clone(), closed.clone(), store.clone());
                 cx.defer(move |cx| threads.update(cx, |threads, cx| threads.show_after(&project, &closed, &store, cx)));

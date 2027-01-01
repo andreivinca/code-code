@@ -67,6 +67,10 @@ impl AppStore {
     }
 
     fn on_thread_updated(&mut self, thread: &Thread, changes: ThreadChanges, cx: &mut Context<Self>) {
+        let reopened = changes.activity && thread.active_at_ms != Some(0);
+        if reopened {
+            self.closes.told_open(&thread.id);
+        }
         let was_active = self.is_active(&thread.id);
         let shown_closed = self.take_closes(thread, changes.activity);
         if thread.active_at_ms != Some(0) {
@@ -127,6 +131,9 @@ impl AppStore {
             .collect();
         for id in gone {
             self.forget_thread(&id, cx);
+        }
+        for thread in self.workspace.threads.iter().filter(|thread| thread.active_at_ms != Some(0)) {
+            self.closes.told_open(&thread.id);
         }
         self.ws_ready = true;
         self.resume_creation(cx);

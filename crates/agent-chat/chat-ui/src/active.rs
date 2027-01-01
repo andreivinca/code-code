@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 pub use agent_chat_model::active::{ActiveDot, ActiveThread, ActiveThreads, DotState, KeptInMemory, ThreadSet, is_working, shown_dots};
-use agent_chat_model::active::{dots_of, history_of, is_closed, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
+use agent_chat_model::active::{dots_of, history_of, is_closed, is_worked_in, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
 use agent_chat_model::threads::{closing_as_idle, started_by};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _};
@@ -53,7 +53,9 @@ impl AppStore {
         elsewhere: &[String],
         shown: Option<&ThreadId>,
     ) -> Vec<ActiveDot> {
-        dots_of(&self.workspace, scope, in_folder, active, elsewhere, shown)
+        let mut dots = dots_of(&self.workspace, scope, in_folder, active, elsewhere, shown);
+        dots.retain(|dot| !self.closing().has(&dot.id));
+        dots
     }
 }
 
@@ -103,16 +105,28 @@ impl AppStore {
         self.active = threads;
     }
 
-    /// The active threads the chat lists, the latest to become active first.
-    pub fn active_threads(&self) -> Vec<(ActiveThread, &Thread)> {
-        with_records(self.active.list(), &self.workspace.threads).filter(|(_, thread)| self.lists(thread)).collect()
+    /// The active threads kept for the chat, but those closing.
+    pub(crate) fn open_threads(&self) -> Vec<ActiveThread> {
+        let mut active = self.active.list();
+        active.retain(|entry| !self.closing().has(&entry.id));
+        active
     }
 
-    /// Whether the thread `id` is closed: the chat shows its conversation, without a
-    /// composer, till [`Self::reopen`].
+    /// The active threads the chat lists, the latest to become active first.
+    pub fn active_threads(&self) -> Vec<(ActiveThread, &Thread)> {
+        with_records(self.open_threads(), &self.workspace.threads).filter(|(_, thread)| self.lists(thread)).collect()
+    }
+
+    /// Whether the thread `id` is closed, or closing: the chat shows its conversation,
+    /// without a composer, till [`Self::reopen`].
     pub fn is_closed(&self, id: &ThreadId) -> bool {
-        let closed = self.workspace.threads.iter().find(|thread| thread.id == *id).is_some_and(|thread| is_closed(thread, now_ms()));
-        closed && !self.is_active(id)
+        let Some(thread) = self.workspace.threads.iter().find(|thread| thread.id == *id) else {
+            return false;
+        };
+        match self.closing().has(id) {
+            true => is_worked_in(thread),
+            false => is_closed(thread, now_ms()) && !self.is_active(id),
+        }
     }
 
     /// Whether `id` is one of the chat's active threads.
@@ -132,7 +146,7 @@ impl AppStore {
     }
 
     pub(crate) fn publish_active(&mut self, id: &ThreadId, activity: ThreadActivity, cx: &mut Context<Self>) {
-        if activity == ThreadActivity::Open && self.client().is_some() && !self.closes.opens(id) {
+        if activity == ThreadActivity::Open && !self.opens(id, cx) {
             return;
         }
         self.request(loft_protocol::Request::SetThreadActive { thread_id: id.clone(), activity, stop: false }, cx, |_, _, _| {});
@@ -166,7 +180,7 @@ impl AppStore {
             let empty = self.workspace.threads.iter().find(|thread| thread.id == left).is_some_and(|thread| !thread.is_started() && thread.draft_text().is_none());
             match empty {
                 true => {
-                    if active.iter().any(|a| a.id == left) {
+                    if active.iter().any(|a| a.id == left) && !self.closing().has(&left) {
                         active.retain(|thread| thread.id != left);
                         self.close_unused(&left, cx);
                     }

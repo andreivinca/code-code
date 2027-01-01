@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use agent_chat_connect::Where;
 use agent_chat_model::active::{ActiveThread, ShownBefore, dots_of, history_of};
-use agent_chat_model::closing::{Closed, Closes, close_together};
+use agent_chat_model::closing::{Closed, Closes, ClosingThreads, close_together};
 use agent_chat_model::limits::PlanLimits;
 use agent_chat_model::scope::{ChatScope, CreationState, NewThreadRequest, PendingCreation};
 use agent_chat_model::threads::started_by;
@@ -48,19 +48,22 @@ pub struct Kept {
     pub choices: Box<dyn choice::AgentChoices>,
     /// The threads the chat started in other folders, which it lists with its own.
     pub elsewhere: Box<dyn Fn() -> Vec<String>>,
+    /// The threads closing, which the program's chats and the stores watching their hosts
+    /// share.
+    pub closing: ClosingThreads,
 }
 
 impl Default for Kept {
     /// Kept for as long as the chat is open.
     fn default() -> Self {
-        Self { active: Box::new(active::KeptInMemory::default()), choices: Box::new(choice::KeptInMemory::default()), elsewhere: Box::new(Vec::new) }
+        Self { active: Box::new(active::KeptInMemory::default()), choices: Box::new(choice::KeptInMemory::default()), elsewhere: Box::new(Vec::new), closing: ClosingThreads::default() }
     }
 }
 
 /// What the chat asks whoever shows it to do.
 #[derive(Clone, Debug)]
 pub enum StoreEvent {
-    /// The thread shown was closed, and none shows in its place.
+    /// The thread shown closed, or is to, and none shows in its place.
     ActiveThreadClosed(ThreadId),
     /// Close the thread with everything it started, asking the user first when something
     /// of it still runs.
@@ -208,9 +211,10 @@ impl Store {
         Self::open(runtime, place, Some(defaults), scope, kept)
     }
 
-    /// A store that only hears how the threads of the host at `place` stand.
-    pub fn watching(runtime: Handle, place: Where) -> (Self, UnboundedReceiver<News>) {
-        Self::open(runtime, place, None, ChatScope::Standalone, Kept::default())
+    /// A store that only hears how the threads of the host at `place` stand, those `closing`
+    /// left out.
+    pub fn watching(runtime: Handle, place: Where, closing: ClosingThreads) -> (Self, UnboundedReceiver<News>) {
+        Self::open(runtime, place, None, ChatScope::Standalone, Kept { closing, ..Kept::default() })
     }
 
     fn open(runtime: Handle, place: Where, defaults: Option<ChatDefaults>, scope: ChatScope, kept: Kept) -> (Self, UnboundedReceiver<News>) {
@@ -235,7 +239,7 @@ impl Store {
             start_when_empty: true,
             moving: HashSet::new(),
             unmoved: HashMap::new(),
-            closes: Closes::default(),
+            closes: Closes::sharing(kept.closing.clone()),
             shown_before: ShownBefore::default(),
             unsent: HashMap::new(),
             models: HashMap::new(),
@@ -527,9 +531,12 @@ impl Store {
     }
 
     fn on_thread_updated(&mut self, thread: &Thread, before: Option<Before>) {
+        let activity = before.as_ref().and_then(|before| before.active_at_ms) != thread.active_at_ms;
+        if activity && thread.active_at_ms != Some(0) {
+            self.closes.told_open(&thread.id);
+        }
         let was_active = self.is_active(&thread.id);
         let status = before.as_ref().map(|before| before.status);
-        let activity = before.as_ref().and_then(|before| before.active_at_ms) != thread.active_at_ms;
         let shown_closed = self.take_closes(thread, activity);
         if thread.active_at_ms != Some(0) {
             self.follow_status(thread, status);
@@ -571,6 +578,9 @@ impl Store {
         let gone: Vec<ThreadId> = self.conversations.keys().filter(|id| !listed.contains(*id)).cloned().collect();
         for id in gone {
             self.forget_thread(&id);
+        }
+        for thread in self.workspace.threads.iter().filter(|thread| thread.active_at_ms != Some(0)) {
+            self.closes.told_open(&thread.id);
         }
         self.knows_threads = true;
         self.resume_creation();
@@ -645,7 +655,9 @@ impl Store {
     /// watches the host for every chat of its machine.
     pub fn dots_of(&self, scope: &ChatScope, in_folder: impl Fn(&Project) -> bool, active: Vec<ActiveThread>, elsewhere: &[String], shown: Option<&ThreadId>) -> Vec<active::ActiveDot> {
         let live = active::without_idle(active, &self.workspace.threads, shown, active::now_ms());
-        dots_of(&self.workspace, scope, in_folder, &live, elsewhere, shown)
+        let mut dots = dots_of(&self.workspace, scope, in_folder, &live, elsewhere, shown);
+        dots.retain(|dot| !self.closes.closing().has(&dot.id));
+        dots
     }
 
     /// The threads of the chat `scope` that were worked in, as [`Self::dots_of`] finds them.

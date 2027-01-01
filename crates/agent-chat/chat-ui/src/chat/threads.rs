@@ -186,7 +186,7 @@ fn connection_trouble(
 
 /// The threads of the chat of `store` that its list shows.
 fn threads_in_list(store: &AppStore) -> Vec<&Thread> {
-    let active: HashSet<_> = store.active.list().into_iter().map(|entry| entry.id).collect();
+    let active: HashSet<_> = store.open_threads().into_iter().map(|entry| entry.id).collect();
     store.listed_threads().filter(|thread| in_tree(thread, active.contains(&thread.id))).collect()
 }
 
@@ -410,7 +410,7 @@ impl ChatView {
         let query = search.read(cx).value().to_string();
         let store = self.store.read(cx);
         let threads = threads_in_list(store);
-        let active = store.active.list();
+        let active = store.open_threads();
         let listing = Listing::new(threads, &store.workspace.projects, &active, &query, self.listed);
         let shown = listing.shown();
         let changed = self.listed_changes.needs_refresh(&shown);

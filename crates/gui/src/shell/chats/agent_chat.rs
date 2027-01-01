@@ -184,6 +184,12 @@ impl AgentChat {
             (StoreEvent::ActiveThreadClosed { thread_id }, Some(project)) => {
                 let _ = shell.update(cx, |shell, cx| shell.after_thread_closed(&project, thread_id, store, cx));
             }
+            (StoreEvent::ThreadStaysOpen { thread_id }, Some(project)) => {
+                let thread = thread_id.clone();
+                cx.defer(move |cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.threads.update(cx, |threads, cx| threads.show_again(&project, &thread, cx)));
+                });
+            }
             (StoreEvent::SelectWorkspace { thread_id }, Some(project)) => {
                 let (thread, store) = (thread_id.clone(), store.downgrade());
                 window.defer(cx, move |window, cx| {

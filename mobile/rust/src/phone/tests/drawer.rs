@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use code_code_chat::closing::CLOSE_CHAT_THREAD;
+
 use super::machines::{ADDED, connect_behind, connect_through, until, until_threads_known};
 use super::*;
 
@@ -599,7 +601,7 @@ fn the_drawer_closes_background_and_visible_threads_without_leaving_the_list(cx:
         assert!(!fixture.shows(&key("active-threads"), cx));
         assert!(!fixture.shows(&key("drawer-close-thread"), cx));
         assert_eq!(fixture.machine.calls("OpenChat"), calls);
-        assert!(fixture.threads_in(&dir).iter().any(|t| t.id == id && t.active_at_ms == Some(0)));
+        fixture.wait_until("the thread closes", || fixture.threads_in(&dir).iter().any(|t| t.id == id && t.active_at_ms == Some(0)), cx);
         if !visible {
             fixture.tap(key("closed-threads"), cx);
             fixture.wait("reopen-thread", false, cx);
@@ -634,8 +636,41 @@ fn the_drawer_asks_before_closing_a_thread_whose_agent_is_at_work(cx: &mut TestA
     fixture.tap("ok", cx);
     fixture.wait(key("closed-threads"), false, cx);
     let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
-    let closed = fixture.threads_in(&dir).into_iter().find(|thread| thread.id == id).unwrap();
-    assert_eq!((closed.active_at_ms, closed.status), (Some(0), loft_protocol::ThreadStatus::Idle));
+    fixture.wait_until("the thread closes and its agent stops", || {
+        fixture.threads_in(&dir).iter().any(|thread| thread.id == id && thread.active_at_ms == Some(0) && thread.status == loft_protocol::ThreadStatus::Idle)
+    }, cx);
+}
+
+#[gpui_kit::test]
+fn a_thread_leaves_the_drawer_before_its_machine_answers(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    let id = watcher.thread_id().clone();
+    let key = |list: &'static str| ElementId::NamedChild(ElementId::from(list).into(), format!("{}/{}", fixture.profile.id, id).into());
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait(key("drawer-close-thread"), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let answer = fixture.machine.hold_next(CLOSE_CHAT_THREAD);
+    fixture.tap(key("drawer-close-thread"), cx);
+    fixture.wait(key("active-threads"), true, cx);
+    fixture.wait_until("the machine is asked", || fixture.machine.received_held(CLOSE_CHAT_THREAD), cx);
+    assert!(!fixture.shows(&key("active-threads"), cx) && !fixture.shows(&"still-running".into(), cx));
+
+    // Its agent is at work: it comes back with the question.
+    answer.notify_one();
+    fixture.wait("still-running", false, cx);
+    fixture.wait(key("active-threads"), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let answer = fixture.machine.hold_next(CLOSE_CHAT_THREAD);
+    fixture.tap("ok", cx);
+    fixture.wait(key("closed-threads"), false, cx);
+    let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
+    let closed = || fixture.threads_in(&dir).iter().any(|thread| thread.id == id && thread.active_at_ms == Some(0));
+    assert!(!closed(), "the thread closed before the machine answered");
+    answer.notify_one();
+    fixture.wait_until("the thread closes", closed, cx);
+    assert!(!fixture.shows(&key("active-threads"), cx));
 }
 
 #[gpui_kit::test]

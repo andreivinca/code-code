@@ -176,7 +176,8 @@ Open a nested folder separately to use its own Makefile.
   terminals and language server of its own worktree; the conversation and the files stay, and
   **Reopen** under the conversation starts them again. The threads on branches under
   it, those it started and its `/btw` thread, close with it. If any of them still runs something,
-  or has an unsaved file in its own worktree, code-code says what and asks first. Closing the selected thread
+  or has an unsaved file in its own worktree, code-code says what and asks first. The thread leaves the
+  lists at once, on another machine too, and comes back when it has to ask or could not close it. Closing the selected thread
   shows the active thread you used last in the same project, or, after the project's last one, the
   first in the menu, with its project. Closing the last active thread of all hides Chat. **Close idle** removes idle threads across
   projects and keeps the selected thread, agents that are working or waiting for you,
@@ -727,7 +728,8 @@ copied may not reach the clipboard from the older console window.
   search both and go to one. A thread an agent started is on a branch under the one that started
   it. A closed one only shows its conversation, till **Reopen** under it, or Enter, opens it again.
   **Load more** shows older closed threads, Delete or × closes an
-  active one, asking first when something of it still runs, and **Close idle** closes all that
+  active one, which leaves the list at once and comes back when something of it still runs, to ask
+  first, and **Close idle** closes all that
   are neither shown nor at work and run nothing. **+** starts a
   thread in the project shown. How many agents work is said before the dots.
 - **Projects:** each project's active threads hang under it, those an agent started under the one

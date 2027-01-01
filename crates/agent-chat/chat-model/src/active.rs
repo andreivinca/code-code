@@ -267,7 +267,12 @@ pub fn touched(mut active: Vec<ActiveThread>, id: &ThreadId, unread: bool, now_m
 /// shows as it was left until the user opens it again. One its host never heard opened,
 /// as a fork just made, is not.
 pub fn is_closed(thread: &Thread, now: i64) -> bool {
-    (thread.is_started() || thread.draft_text().is_some()) && thread.shared_activity(now) == Some(false)
+    is_worked_in(thread) && thread.shared_activity(now) == Some(false)
+}
+
+/// Whether anything was ever written in `thread`.
+pub fn is_worked_in(thread: &Thread) -> bool {
+    thread.is_started() || thread.draft_text().is_some()
 }
 
 /// Merge host membership with local read markers. A recorded close wins

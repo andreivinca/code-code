@@ -12,9 +12,10 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use agent_chat_model::active::{ActiveDot, DotState, ThreadSet};
+use agent_chat_model::closing::ClosingThreads;
 use agent_chat_model::scope::{ChatScope, CreationState};
 use agent_chat_model::threads::closing_as_idle;
-use agent_chat_tui::{Chat, News, StoreEvent};
+use agent_chat_tui::{Chat, News, Store, StoreEvent};
 use code_code_chat::kept::KeptChat;
 use code_code_chat::link::Opener;
 use code_code_core::Ide;
@@ -79,6 +80,15 @@ struct LeftProject {
     thread: Option<String>,
 }
 
+/// What shows in place of the thread `closing` of the chat of `of`, which its panel showed,
+/// while that one closes.
+struct StandIn {
+    of: ChatOf,
+    closing: ThreadId,
+    /// `None` when no thread shows.
+    shown: Option<(ChatOf, ThreadId)>,
+}
+
 /// Passes on what a chat's connection brings, until it is dropped: the connection ends
 /// then.
 struct Feed {
@@ -107,12 +117,15 @@ pub struct Chats {
     /// What the project shown was when the user chose a Lead's thread, the one used last
     /// until they show another project or thread.
     left: Option<LeftProject>,
+    /// The threads closing, which every chat and list leaves out.
+    closing: ClosingThreads,
+    stand_in: Option<StandIn>,
 }
 
 impl Chats {
     pub fn new(ide: Model<Ide>, messages: Sender<Message>) -> Self {
         let opener = Opener::new(&ide);
-        Self { ide, opener, messages, open: HashMap::new(), watch: Watch::default(), shown: None, notice: None, feeds: 0, left: None }
+        Self { ide, opener, messages, open: HashMap::new(), watch: Watch::default(), shown: None, notice: None, feeds: 0, left: None, closing: ClosingThreads::default(), stand_in: None }
     }
 
     /// Follow what the engine shows now, and do what it asks of the chat of the project
@@ -194,7 +207,7 @@ impl Chats {
         }
         let of = opening.of.clone();
         let place = self.opener.place(of.machine().clone());
-        let (chat, news) = AgentChat::connect(opening, place);
+        let (chat, news) = AgentChat::connect(opening, place, self.closing.clone());
         let feed = self.feed(news);
         self.open.insert(of, chat.fed_by(feed));
     }
@@ -312,7 +325,7 @@ impl Chats {
             if self.watch.has(&machine) {
                 continue;
             }
-            let (store, news) = watch::connect(self.opener.place(machine.clone()));
+            let (store, news) = watch::connect(self.opener.place(machine.clone()), self.closing.clone());
             let feed = self.feed(news);
             self.watch.add(machine, store, feed);
         }
@@ -447,10 +460,62 @@ impl Chats {
         Ok(())
     }
 
-    /// Close the active thread `id` of the chat of `of`, open here or not, with everything it
-    /// started: the future says what still runs, for which it stays open unless `stop`.
-    /// `None` when that chat is gone.
-    pub fn close_thread(&mut self, of: &ChatOf, id: &ThreadId, stop: bool) -> Option<impl Future<Output = anyhow::Result<Vec<String>>> + use<>> {
+    /// The user closes the thread `id` of the chat of `of`, open here or not: nothing shows
+    /// it any more, nor those that close with it, until [`Self::answered_close`].
+    pub fn starts_closing(&mut self, of: &ChatOf, id: &ThreadId) {
+        if let Some(store) = self.closing_stores(of).next() {
+            store.starts_closing(id);
+        }
+    }
+
+    /// The clients the close of a thread of the chat of `of` may have started in
+    /// ([`Self::starts_closing`]): the chat may have opened here since.
+    fn closing_stores(&mut self, of: &ChatOf) -> impl Iterator<Item = &mut Store> {
+        let chat = self.open.get_mut(of).map(|open| &mut open.chat.store);
+        chat.into_iter().chain(self.watch.store_mut(of.machine()))
+    }
+
+    /// Whether the thread `id` of the chat of `of`, whose close started, was not opened again
+    /// since.
+    pub fn close_is_wanted(&mut self, of: &ChatOf, id: &ThreadId) -> bool {
+        self.closing_stores(of).any(|store| store.close_is_wanted(id))
+    }
+
+    /// The close of the thread `id` of the chat of `of` is over: it `closed`, or stays open.
+    pub fn answered_close(&mut self, of: &ChatOf, id: &ThreadId, closed: bool) {
+        for store in self.closing_stores(of) {
+            store.answered_close(id, closed);
+        }
+        if closed {
+            self.stand_in.take_if(|stand_in| stand_in.of == *of);
+        }
+    }
+
+    /// The panel of the chat of `of` shows `shown` (nothing for `None`) in place of the
+    /// thread `closing`.
+    pub fn stands_in(&mut self, of: ChatOf, closing: ThreadId, shown: Option<(ChatOf, ThreadId)>) {
+        self.stand_in = Some(StandIn { of, closing, shown });
+    }
+
+    /// The thread to show again, and whose it is: the one shown until it was to close, which
+    /// stays open, unless the user went elsewhere since.
+    pub fn stays_open(&mut self) -> Option<(ChatOf, ThreadId)> {
+        let StandIn { of, closing, shown } = self.stand_in.take_if(|stand_in| !self.closing.has(&stand_in.closing))?;
+        let is_still_shown = match &shown {
+            Some((of, thread)) => self.thread_shown(of).is_none_or(|now| now == thread) && self.shows_chat_of(of),
+            None => self.thread_shown(&of).is_none() && (matches!(of, ChatOf::Lead(_)) || self.shown.is_none()),
+        };
+        is_still_shown.then_some((of, closing))
+    }
+
+    fn shows_chat_of(&self, of: &ChatOf) -> bool {
+        [Panel::Lead, Panel::Chat].into_iter().any(|panel| self.shown_in(panel).as_ref() == Some(of))
+    }
+
+    /// Ask the machine of the chat of `of` to close its active thread `id`, open here or not,
+    /// with everything it started: the future says what still runs, for which it stays open
+    /// unless `stop`. `None` when that chat is gone.
+    pub fn close_thread(&self, of: &ChatOf, id: &ThreadId, stop: bool) -> Option<impl Future<Output = anyhow::Result<Vec<String>>> + use<>> {
         let opening = {
             let ide = self.ide.read();
             match of {
@@ -458,9 +523,6 @@ impl Chats {
                 ChatOf::Lead(machine) => ide.lead_dir(machine.as_deref()).ok().map(|dir| self.opening_of_lead(machine.clone(), dir.to_string_lossy().into_owned())),
             }
         }?;
-        if let Some(chat) = self.chat(of) {
-            chat.store.starts_closing(id);
-        }
         Some(opening.kept.close(id.clone(), stop))
     }
 }

@@ -1,6 +1,7 @@
 //! Which thread the chat shows, which are active, and making new ones.
 
-use agent_chat_model::active::{ActiveThread, is_closed, is_working, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
+use agent_chat_model::active::{ActiveThread, is_closed, is_worked_in, is_working, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
+use agent_chat_model::closing::open_under;
 use agent_chat_model::defaults::HostDefaults;
 use agent_chat_model::scope::{ChatScope, CreationState, Making, NewThreadRequest, PendingCreation};
 use agent_chat_model::threads::{closing_as_idle, started_by};
@@ -74,12 +75,22 @@ impl Store {
 
     pub fn select_thread(&mut self, id: ThreadId) {
         self.pending = None;
+        self.keep_open(&id);
         match self.selection {
             Selection::Immediate => self.display_thread(Some(id)),
             _ => {
                 self.selection = Selection::Thread(id);
                 self.refresh_selection();
             }
+        }
+    }
+
+    /// The chat was asked for `id`, which has it stay open when it only closes yet: one the
+    /// host said is closed is there to be read.
+    fn keep_open(&mut self, id: &ThreadId) {
+        let is_closed = self.workspace.thread(id).is_some_and(|thread| is_closed(thread, now_ms()));
+        if self.closes.closing().has(id) && !is_closed && self.selected.as_ref() != Some(id) {
+            self.closes.opens(id);
         }
     }
 
@@ -132,7 +143,7 @@ impl Store {
         }
     }
 
-    /// The thread shown was closed, here or by another client of the host.
+    /// The thread shown closed, or is to, here or by another client of the host.
     pub(super) fn follow_close(&mut self) {
         let Some(id) = self.selected.clone() else {
             return;
@@ -177,15 +188,24 @@ impl Store {
 
     // The active threads.
 
-    /// The active threads the chat lists, the latest to become active first.
+    /// The active threads the chat lists, the latest to become active first, but those
+    /// closing.
     pub fn active_threads(&self) -> Vec<(ActiveThread, &Thread)> {
-        with_records(self.kept.active.list(), &self.workspace.threads).filter(|(_, thread)| self.lists(thread)).collect()
+        let mut active = self.kept.active.list();
+        active.retain(|entry| !self.closes.closing().has(&entry.id));
+        with_records(active, &self.workspace.threads).filter(|(_, thread)| self.lists(thread)).collect()
     }
 
-    /// Whether the thread `id` is closed: the chat shows its conversation, without a
-    /// composer, till [`Self::reopen`].
+    /// Whether the thread `id` is closed, or closing: the chat shows its conversation,
+    /// without a composer, till [`Self::reopen`].
     pub fn is_closed(&self, id: &ThreadId) -> bool {
-        self.workspace.thread(id).is_some_and(|thread| is_closed(thread, now_ms())) && !self.is_active(id)
+        let Some(thread) = self.workspace.thread(id) else {
+            return false;
+        };
+        match self.closes.closing().has(id) {
+            true => is_worked_in(thread),
+            false => is_closed(thread, now_ms()) && !self.is_active(id),
+        }
     }
 
     pub(super) fn is_active(&self, id: &ThreadId) -> bool {
@@ -208,29 +228,47 @@ impl Store {
     }
 
     fn publish_active(&mut self, id: &ThreadId, activity: ThreadActivity) {
-        if self.client.is_none() {
+        if activity == ThreadActivity::Open && !self.closes.opens(id) {
             return;
         }
-        if activity == ThreadActivity::Open && !self.closes.opens(id) {
+        if self.client.is_none() {
             return;
         }
         self.request(Request::SetThreadActive { thread_id: id.clone(), activity, stop: false });
     }
 
-    /// The program showing the chat closes thread `id`; it says how that ended with
-    /// [`Self::answered_close`].
+    /// The program showing the chat closes thread `id`: from now on the lists are without it
+    /// and the threads under it, and the chat shows none of them. The program says how that
+    /// ended with [`Self::answered_close`].
     pub fn starts_closing(&mut self, id: &ThreadId) {
-        self.closes.start(id.clone(), false);
+        let under = open_under(&self.workspace.threads, id);
+        let is_shown = self.selected.as_ref().is_some_and(|shown| shown == id || under.contains(shown));
+        self.closes.start(id.clone(), under, false);
+        if is_shown {
+            self.follow_close();
+        }
     }
 
-    /// The close of thread `id` is over: it `closed`, or stays open.
+    /// Whether the close of `id`, which started, is still to be asked for: neither it nor a
+    /// thread that would close with it was opened again.
+    pub fn close_is_wanted(&self, id: &ThreadId) -> bool {
+        self.closes.is_wanted(id)
+    }
+
+    /// The close of thread `id` is over: it `closed` with those under it, or they stay open.
     pub fn answered_close(&mut self, id: &ThreadId, closed: bool) {
-        if self.closes.answered(id, closed) {
-            self.publish_active(id, ThreadActivity::Open);
+        let shown_closing = self.requested_thread().is_some_and(|shown| self.closes.closing().has(shown));
+        let reopened = self.closes.answered(id, closed);
+        for thread in &reopened {
+            self.publish_active(thread, ThreadActivity::Open);
+        }
+        let shown_opens = self.requested_thread().is_some_and(|shown| match closed {
             // The workspace that showed with it ended with the close.
-            if closed && self.requested_thread() == Some(id) {
-                self.refresh_selection();
-            }
+            true => reopened.contains(shown),
+            false => shown_closing && !self.closes.closing().has(shown),
+        });
+        if shown_opens {
+            self.refresh_selection();
         }
     }
 
@@ -241,7 +279,7 @@ impl Store {
         let mut active = self.kept.active.list();
         if let Some(left) = left {
             self.shown_before.left(&left);
-            let empty = self.workspace.thread(&left).is_some_and(is_empty);
+            let empty = self.workspace.thread(&left).is_some_and(|thread| !is_worked_in(thread)) && !self.closes.closing().has(&left);
             if empty && active.iter().any(|entry| entry.id == left) {
                 active.retain(|entry| entry.id != left);
                 self.ask(StoreEvent::CloseIdle(vec![left]));
@@ -464,14 +502,9 @@ impl Store {
     }
 }
 
-/// Whether nothing was ever written in `thread`.
-fn is_empty(thread: &Thread) -> bool {
-    !thread.is_started() && thread.draft_text().is_none()
-}
-
-/// Whether `thread` is as good as a new one: empty, and still where new ones work.
+/// Whether `thread` is as good as a new one: nothing was ever written in it, and still where new ones work.
 fn is_unused(thread: &Thread) -> bool {
-    is_empty(thread) && thread.workspace == ThreadWorkspace::Local && thread.status == ThreadStatus::Idle
+    !is_worked_in(thread) && thread.workspace == ThreadWorkspace::Local && thread.status == ThreadStatus::Idle
 }
 
 #[cfg(test)]
@@ -496,7 +529,7 @@ pub(crate) mod tests {
     /// An empty chat whose host lists `threads`.
     fn chat_of(runtime: &tokio::runtime::Runtime, threads: Vec<Thread>) -> Store {
         let nowhere = agent_chat_connect::Where::Here { host_bin: "/nowhere/agent-chat-host".into() };
-        let (mut store, _news) = Store::watching(runtime.handle().clone(), nowhere);
+        let (mut store, _news) = Store::watching(runtime.handle().clone(), nowhere, Default::default());
         store.conn = ConnState::Connected;
         store.folder = Some(ProjectId("p".into()));
         store.workspace.threads = threads;
@@ -567,6 +600,42 @@ pub(crate) mod tests {
         assert_eq!(store.active_threads().len(), 1);
         let asked = store.take_events();
         assert!(matches!(asked.as_slice(), [.., StoreEvent::ActiveThreadClosed(closed)] if *closed == id("aside")), "{asked:?}");
+    }
+
+    #[test]
+    fn a_thread_leaves_the_chat_and_its_list_before_the_program_closed_it() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let open = |thread: &mut Thread| {
+            thread.started_at_ms = Some(1);
+            thread.active_at_ms = Some(now_ms());
+        };
+        let id = |id: &str| ThreadId(id.into());
+        let mut store = chat_of(&runtime, vec![thread("parent", open), thread("other", open), thread("child", |thread| {
+            open(thread);
+            thread.parent = serde_json::from_value(serde_json::json!({ "thread_id": "parent", "kind": "spawned" })).unwrap();
+        })]);
+        store.selected = Some(id("child"));
+        store.knows_threads = true;
+        store.follow_host_threads();
+        store.starts_closing(&id("parent"));
+        let listed = |store: &Store| {
+            let mut listed: Vec<_> = store.active_threads().into_iter().map(|(entry, _)| entry.id.0).collect();
+            listed.sort();
+            listed
+        };
+        assert_eq!((store.selected(), listed(&store)), (None, vec!["other".to_owned()]));
+        assert!(store.is_closed(&id("parent")));
+        let asked = store.take_events();
+        assert!(matches!(asked.as_slice(), [StoreEvent::ActiveThreadClosed(closed)] if *closed == id("child")), "{asked:?}");
+
+        store.answered_close(&id("parent"), false);
+        assert_eq!(listed(&store), ["child", "other", "parent"]);
+        assert!(!store.is_closed(&id("parent")));
+
+        store.starts_closing(&id("parent"));
+        store.select_thread(id("child"));
+        assert_eq!((store.selected(), listed(&store)), (Some(&id("child")), vec!["child".to_owned(), "other".to_owned()]));
+        assert!(!store.close_is_wanted(&id("parent")), "it would close the one opened again");
     }
 
     #[test]

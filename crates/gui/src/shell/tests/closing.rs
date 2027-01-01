@@ -1,15 +1,56 @@
 //! Closing a thread ends everything it started, once the user agreed to stop what runs.
 
+use agent_chat_ui::closing::ThreadCloser;
 use code_code_core::runtime::block_on;
 use code_code_core::workspace::WorkspaceState as _;
+use gpui_kit::Task;
 use loft_protocol::ThreadStatus;
+use smol::channel::{Receiver, Sender, unbounded};
 
 use super::*;
 
 /// A message the agent works on until it is interrupted.
 const LONG_WORK: &str = "Wait for interrupt";
 
+/// What a machine far away answers a close with: that the thread closed with everything,
+/// what still runs, or why it could not.
+type Answer = anyhow::Result<Vec<String>>;
+
+/// Closes the threads of `app` as a machine far away does: each once the test answers. An
+/// answer that the thread closed closes it.
+struct FarCloser {
+    ide: Model<Ide>,
+    app: PathBuf,
+    answers: Receiver<Answer>,
+}
+
+impl ThreadCloser for FarCloser {
+    fn close(&self, thread: ThreadId, stop: bool, cx: &mut App) -> Task<Answer> {
+        let (ide, app, answers) = (self.ide.clone(), self.app.clone(), self.answers.clone());
+        cx.foreground_executor().spawn(async move {
+            let running = answers.recv().await??;
+            match running.is_empty() {
+                true => code_code_chat::closing::close(ide, None, Some(app), thread, stop).await,
+                false => Ok(running),
+            }
+        })
+    }
+}
+
 impl Fixture {
+    /// Have the closes of the threads of `app` wait for the answers sent.
+    fn close_far_away(&self, cx: &mut TestAppContext) -> Sender<Answer> {
+        let (answer, answers) = unbounded();
+        let closer = Rc::new(FarCloser { ide: self.ide.clone(), app: self.app.clone(), answers });
+        cx.update(|cx| self.store(&self.app, cx).unwrap().update(cx, |store, _| store.set_thread_closer(closer)));
+        answer
+    }
+
+    /// Whether the title bar's menu, open, lists `id` among the active threads.
+    fn lists_active(&self, id: &ThreadId, cx: &mut TestAppContext) -> bool {
+        self.shows(format!("active-{id}"), cx)
+    }
+
     /// Have the agent of the thread `id` of `app` work until it is interrupted.
     fn keep_working(&self, id: &ThreadId, cx: &mut TestAppContext) {
         let store = cx.update(|cx| self.store(&self.app, cx).unwrap());
@@ -282,4 +323,132 @@ fn a_thread_closed_from_elsewhere_closes_in_the_window(cx: &mut TestAppContext) 
     assert!(running.is_empty());
     assert_eq!(fixture.thread(&id).active_at_ms, Some(0));
     fixture.until("closing the last thread hides Chat", cx, |this, cx| this.shows_files_only(&this.app, cx));
+}
+
+#[gpui_kit::test]
+fn a_thread_leaves_the_lists_and_the_chat_before_its_machine_answers(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let other = fixture.new_thread(cx);
+    fixture.until_both_show(&other, &fixture.app, cx);
+    fixture.send(&other, cx);
+    let (about, aside) = fixture.thread_with_aside(cx);
+    let answer = fixture.close_far_away(cx);
+    fixture.press_close(&about, cx);
+    fixture.until_both_show(&other, &fixture.app, cx);
+    assert!(fixture.lists_active(&other, cx));
+    assert!(!fixture.lists_active(&about, cx) && !fixture.lists_active(&aside, cx));
+    assert!([&about, &aside].iter().all(|id| fixture.thread(id).active_at_ms != Some(0)), "the threads closed before the answer");
+
+    answer.try_send(Ok(Vec::new())).unwrap();
+    fixture.until("both close", cx, |this, _| [&about, &aside].iter().all(|id| this.thread(id).active_at_ms == Some(0)));
+    assert!(!fixture.lists_active(&about, cx) && !fixture.lists_active(&aside, cx));
+    assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(other));
+}
+
+#[gpui_kit::test]
+fn a_thread_something_runs_of_shows_again_with_the_question(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, _, second) = fixture.two_threads(cx);
+    let answer = fixture.close_far_away(cx);
+    fixture.press_close(&second, cx);
+    fixture.until("the other thread shows", cx, |this, cx| this.chat_thread(&this.app, cx).as_ref() == Some(&first));
+    assert!(!fixture.lists_active(&second, cx));
+
+    answer.try_send(Ok(vec!["The app web".to_owned()])).unwrap();
+    fixture.wait("still-running", false, cx);
+    fixture.until_both_show(&second, &fixture.app, cx);
+    fixture.click("cancel", cx);
+    fixture.wait("still-running", true, cx);
+    fixture.show_active_threads(cx);
+    fixture.wait(format!("active-{second}"), false, cx);
+    assert!(fixture.lists_active(&first, cx));
+
+    fixture.press_close(&second, cx);
+    answer.try_send(Ok(vec!["The app web".to_owned()])).unwrap();
+    fixture.wait("still-running", false, cx);
+    fixture.click("ok", cx);
+    fixture.until("the thread leaves once the user agreed", cx, |this, cx| this.chat_thread(&this.app, cx).as_ref() == Some(&first));
+    assert!(fixture.thread(&second).active_at_ms != Some(0));
+    answer.try_send(Ok(Vec::new())).unwrap();
+    fixture.until("the thread closes", cx, |this, _| this.thread(&second).active_at_ms == Some(0));
+}
+
+#[gpui_kit::test]
+fn the_last_thread_shows_again_when_it_could_not_close(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    fixture.send(&id, cx);
+    let answer = fixture.close_far_away(cx);
+    fixture.press_close(&id, cx);
+    fixture.until("closing the last thread hides Chat at once", cx, |this, cx| this.shows_files_only(&this.app, cx));
+    assert!(fixture.thread(&id).active_at_ms != Some(0));
+
+    answer.try_send(Err(anyhow::anyhow!("The connection was lost"))).unwrap();
+    fixture.until_both_show(&id, &fixture.app, cx);
+    assert!(fixture.ide.read().chat_shown().is_some());
+    fixture.until_composer_shows(cx);
+}
+
+#[gpui_kit::test]
+fn a_thread_that_stays_open_does_not_take_the_user_from_the_one_they_chose(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, _, second) = fixture.two_threads(cx);
+    let third = fixture.new_thread(cx);
+    fixture.until_both_show(&third, &fixture.app, cx);
+    fixture.send(&third, cx);
+    let answer = fixture.close_far_away(cx);
+    fixture.press_close(&third, cx);
+    fixture.until_both_show(&second, &fixture.app, cx);
+    cx.update(|cx| fixture.store(&fixture.app, cx).unwrap().update(cx, |store, cx| store.select_thread(first.clone(), cx)));
+    fixture.until("the thread chosen shows", cx, |this, cx| this.chat_thread(&this.app, cx).as_ref() == Some(&first));
+
+    answer.try_send(Err(anyhow::anyhow!("The connection was lost"))).unwrap();
+    fixture.show_active_threads(cx);
+    fixture.wait(format!("active-{third}"), false, cx);
+    assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(first));
+}
+
+#[gpui_kit::test]
+fn a_thread_opened_before_its_machine_answers_is_open_after_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    let before = fixture.thread(&first).active_at_ms;
+    let answer = fixture.close_far_away(cx);
+    fixture.press_close(&first, cx);
+    fixture.until("the thread leaves the list", cx, |this, cx| {
+        cx.update_window(this.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(format!("active-{first}")).is_none() && window.try_find(format!("active-{second}")).is_some()
+        }).unwrap()
+    });
+    cx.update(|cx| fixture.store(&fixture.app, cx).unwrap().update(cx, |store, cx| store.select_thread(first.clone(), cx)));
+    fixture.until_both_show(&first, &worktree, cx);
+    fixture.wait("composer-card", false, cx);
+
+    answer.try_send(Ok(Vec::new())).unwrap();
+    fixture.until("the host opens the thread after it closed", cx, |this, _| this.thread(&first).active_at_ms > before);
+    fixture.until_both_show(&first, &worktree, cx);
+}
+
+#[gpui_kit::test]
+fn the_idle_threads_leave_the_list_together(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, _, second) = fixture.two_threads(cx);
+    let third = fixture.new_thread(cx);
+    fixture.until_both_show(&third, &fixture.app, cx);
+    fixture.send(&third, cx);
+    let answer = fixture.close_far_away(cx);
+    fixture.show_active_threads(cx);
+    fixture.click("close-idle", cx);
+    assert!(!fixture.lists_active(&first, cx) && !fixture.lists_active(&second, cx));
+    assert!(fixture.lists_active(&third, cx));
+
+    // What of the first of them still runs keeps that one alone.
+    answer.try_send(Ok(vec!["The app web".to_owned()])).unwrap();
+    answer.try_send(Ok(Vec::new())).unwrap();
+    fixture.until("one closes", cx, |this, _| [&first, &second].iter().filter(|id| this.thread(id).active_at_ms == Some(0)).count() == 1);
+    let kept = [&first, &second].into_iter().find(|id| fixture.thread(id).active_at_ms != Some(0)).unwrap();
+    fixture.wait(format!("active-{kept}"), false, cx);
+    assert!(!fixture.shows("still-running", cx), "closing the idle threads asked something");
 }

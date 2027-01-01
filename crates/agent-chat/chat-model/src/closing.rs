@@ -2,7 +2,9 @@
 //! closing it at its host, which ends its agent, and the closes a chat has under way
 //! ([`Closes`]).
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use agent_chat_connect::thread_workspace;
 use loft_client::Client;
@@ -10,7 +12,7 @@ use loft_protocol::{Request, Response, Thread, ThreadActivity, ThreadId, ThreadS
 use serde_json::Value;
 
 use crate::active::now_ms;
-use crate::threads::row_title;
+use crate::threads::{row_title, started_by};
 
 /// What of `thread` ends when it closes, for people, one line each: what its agent does,
 /// waits for or is to do.
@@ -107,9 +109,62 @@ pub enum Closed {
     Plain,
 }
 
-/// A close a chat asked for.
+/// The threads a program's chats have closing, the ones that close with them too: none of
+/// its lists shows them among the active ones, from when the user closes them. Its chats
+/// and what watches their hosts share it, each hearing from the host over a connection of
+/// its own.
+#[derive(Clone, Default)]
+pub struct ClosingThreads(Rc<RefCell<HashMap<ThreadId, Step>>>);
+
+/// How far the close of a thread is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Asked,
+    /// It closed. The host's word of it may still be on its way to some of the chats.
+    Closed,
+}
+
+impl ClosingThreads {
+    /// Whether `thread` is among them.
+    pub fn has(&self, thread: &ThreadId) -> bool {
+        self.0.borrow().contains_key(thread)
+    }
+
+    fn step(&self, thread: &ThreadId) -> Option<Step> {
+        self.0.borrow().get(thread).copied()
+    }
+
+    fn set(&self, thread: &ThreadId, step: Step) {
+        self.0.borrow_mut().insert(thread.clone(), step);
+    }
+
+    /// `thread` is open: the lists show it again.
+    fn remove(&self, thread: &ThreadId) {
+        self.0.borrow_mut().remove(thread);
+    }
+}
+
+/// The open ones of `threads` started from `thread`, and from those, which close with it.
+pub fn open_under(threads: &[Thread], thread: &ThreadId) -> Vec<ThreadId> {
+    let now = now_ms();
+    let mut family = vec![thread];
+    let mut next = 0;
+    while let Some(parent) = family.get(next).copied() {
+        let under: Vec<_> = threads.iter().filter(|thread| started_by(thread) == Some(parent) && !family.contains(&&thread.id)).map(|thread| &thread.id).collect();
+        family.extend(under);
+        next += 1;
+    }
+    let is_open = |id: &ThreadId| threads.iter().any(|thread| thread.id == *id && thread.shared_activity(now) == Some(true));
+    family.into_iter().skip(1).filter(|under| is_open(under)).cloned().collect()
+}
+
+/// The close of a thread, asked for by a chat for it or for one it is under.
 struct Close {
     thread: ThreadId,
+    /// The thread the close was asked for, with which this one closes.
+    asked: ThreadId,
+    /// Which of the closes asked for it is part of.
+    number: u64,
     /// The chat's next active thread shows in its place.
     shows_next: bool,
     /// The chat opened the thread again since: this close is over by the time it comes.
@@ -118,6 +173,8 @@ struct Close {
     answered: bool,
     /// The host told it as a change of the thread.
     told: bool,
+    /// Another client opened the thread after the host told that it closed.
+    opened_elsewhere: bool,
 }
 
 /// The closes a chat asked for, each until it is answered and the host told it, which come
@@ -129,19 +186,57 @@ pub struct Closes {
     under_way: Vec<Close>,
     /// The threads to open at the host once their closes are over.
     reopening: HashSet<ThreadId>,
+    closing: ClosingThreads,
+    /// How many closes were asked for.
+    asked: u64,
+}
+
+/// The chat goes away, as when its machine does: the answers it waits for reach nobody, so the
+/// other chats list the threads until their hosts tell that they closed.
+impl Drop for Closes {
+    fn drop(&mut self) {
+        for close in self.under_way.iter().filter(|close| !close.answered && !close.reopened) {
+            if self.closing.step(&close.thread) == Some(Step::Asked) {
+                self.closing.remove(&close.thread);
+            }
+        }
+    }
 }
 
 impl Closes {
-    /// A close of `thread` is asked for, after which the chat shows its next active thread
-    /// when `shows_next`.
-    pub fn start(&mut self, thread: ThreadId, shows_next: bool) {
-        self.reopening.remove(&thread);
-        self.under_way.push(Close { thread, shows_next, reopened: false, answered: false, told: false });
+    /// Those of one of the chats that share `closing`.
+    pub fn sharing(closing: ClosingThreads) -> Self {
+        Self { under_way: Vec::new(), reopening: HashSet::new(), closing, asked: 0 }
+    }
+
+    /// The threads the chats sharing them have closing.
+    pub fn closing(&self) -> &ClosingThreads {
+        &self.closing
+    }
+
+    /// A close of `thread` is asked for, with which the threads `under` it close, but those
+    /// closing already; the chat shows its next active thread after it when `shows_next`.
+    pub fn start(&mut self, thread: ThreadId, under: Vec<ThreadId>, shows_next: bool) {
+        self.asked += 1;
+        let with: Vec<_> = under.into_iter().filter(|under| self.closing.step(under) != Some(Step::Asked)).map(|under| (under, false)).collect();
+        for (closing, shows_next) in std::iter::once((thread.clone(), shows_next)).chain(with) {
+            self.reopening.remove(&closing);
+            self.closing.set(&closing, Step::Asked);
+            self.under_way.push(Close { thread: closing, asked: thread.clone(), number: self.asked, shows_next, reopened: false, answered: false, told: false, opened_elsewhere: false });
+        }
+    }
+
+    /// Whether the close of `thread`, not asked of the host yet, still is to be: neither it
+    /// nor one that would close with it was opened again.
+    pub fn is_wanted(&self, thread: &ThreadId) -> bool {
+        let mut closes = self.under_way.iter().filter(|close| close.asked == *thread && !close.answered).peekable();
+        closes.peek().is_some() && closes.all(|close| !close.reopened)
     }
 
     /// The chat opens `thread`; whether the host is to hear it now, rather than once
     /// [`Self::answered`] says so.
     pub fn opens(&mut self, thread: &ThreadId) -> bool {
+        self.closing.remove(thread);
         for close in self.under_way.iter_mut().filter(|close| close.thread == *thread) {
             close.reopened = true;
         }
@@ -170,20 +265,41 @@ impl Closes {
         closed
     }
 
-    /// The close asked for `thread` was answered: it `closed`, or stays open. Returns
-    /// whether to open it at the host now, having been opened again here meanwhile.
-    pub fn answered(&mut self, thread: &ThreadId, closed: bool) -> bool {
-        if let Some(ix) = self.under_way.iter().position(|close| close.thread == *thread && !close.answered) {
-            let close = &mut self.under_way[ix];
-            close.answered = true;
-            if close.told || !closed {
-                self.under_way.remove(ix);
-            }
+    /// The host says that `thread`, which was closed, is open.
+    pub fn told_open(&mut self, thread: &ThreadId) {
+        for close in self.under_way.iter_mut().filter(|close| close.thread == *thread && close.told) {
+            close.opened_elsewhere = true;
         }
-        !self.is_unanswered(thread) && self.reopening.remove(thread)
+        if self.closing.step(thread) == Some(Step::Closed) {
+            self.closing.remove(thread);
+        }
     }
 
-    fn is_unanswered(&self, thread: &ThreadId) -> bool {
+    /// The close asked for `thread` was answered: it `closed` with those under it, or they
+    /// all stay open. Returns those of them to open at the host now, having been opened
+    /// again here meanwhile.
+    pub fn answered(&mut self, thread: &ThreadId, closed: bool) -> Vec<ThreadId> {
+        let Some(number) = self.under_way.iter().find(|close| close.asked == *thread && !close.answered).map(|close| close.number) else {
+            return Vec::new();
+        };
+        let mut over = Vec::new();
+        for close in self.under_way.iter_mut().filter(|close| close.number == number) {
+            over.push(close.thread.clone());
+            close.answered = true;
+            if self.closing.has(&close.thread) && !close.reopened {
+                match closed && !close.opened_elsewhere {
+                    true => self.closing.set(&close.thread, Step::Closed),
+                    false => self.closing.remove(&close.thread),
+                }
+            }
+        }
+        self.under_way.retain(|close| !close.answered || (closed && !close.told));
+        over.retain(|thread| !self.is_unanswered(thread) && self.reopening.remove(thread));
+        over
+    }
+
+    /// Whether a close of `thread`, or of one it is under, was asked for and has no answer yet.
+    pub fn is_unanswered(&self, thread: &ThreadId) -> bool {
         self.under_way.iter().any(|close| close.thread == *thread && !close.answered)
     }
 
@@ -191,11 +307,16 @@ impl Closes {
     pub fn forget(&mut self, thread: &ThreadId) {
         self.under_way.retain(|close| close.thread != *thread);
         self.reopening.remove(thread);
+        self.closing.remove(thread);
     }
 
-    /// The host is gone, and with it what it had to tell.
+    /// The host is gone, and with it what it had to tell. The answers still come.
     pub fn clear(&mut self) {
-        *self = Self::default();
+        self.reopening.clear();
+        self.under_way.retain(|close| !close.answered);
+        for close in &mut self.under_way {
+            close.told = true;
+        }
     }
 }
 
@@ -239,12 +360,12 @@ mod tests {
         for told_first in [false, true] {
             let mut closes = Closes::default();
             assert!(closes.opens(&id), "nothing closes it");
-            closes.start(id.clone(), true);
+            closes.start(id.clone(), Vec::new(), true);
             if told_first {
                 assert_eq!(closes.told(&id), Closed::ShowsNext);
             }
             assert!(!closes.opens(&id), "the open would overtake the close");
-            assert!(closes.answered(&id, true));
+            assert_eq!(closes.answered(&id, true), std::slice::from_ref(&id));
             if !told_first {
                 assert_eq!(closes.told(&id), Closed::Reopened);
             }
@@ -257,11 +378,12 @@ mod tests {
     fn a_thread_closed_again_stays_closed_whichever_close_ends_first() {
         let id = ThreadId("one".into());
         let mut closes = Closes::default();
-        closes.start(id.clone(), false);
+        closes.start(id.clone(), Vec::new(), false);
         assert!(!closes.opens(&id));
-        closes.start(id.clone(), false);
-        assert!(!closes.answered(&id, true));
-        assert!(!closes.answered(&id, true));
+        closes.start(id.clone(), Vec::new(), false);
+        assert!(closes.answered(&id, true).is_empty());
+        assert!(closes.closing().has(&id), "the first close showed it again");
+        assert!(closes.answered(&id, true).is_empty());
         assert_eq!((closes.told(&id), closes.told(&id)), (Closed::Reopened, Closed::Plain));
     }
 
@@ -269,9 +391,91 @@ mod tests {
     fn a_thread_that_stays_open_is_not_taken_for_one_closed_here() {
         let id = ThreadId("one".into());
         let mut closes = Closes::default();
-        closes.start(id.clone(), true);
-        assert!(!closes.answered(&id, false));
+        closes.start(id.clone(), Vec::new(), true);
+        assert!(closes.closing().has(&id));
+        assert!(closes.answered(&id, false).is_empty());
+        assert!(!closes.closing().has(&id));
         assert_eq!(closes.told(&id), Closed::Plain, "another client closed it");
+    }
+
+    #[test]
+    fn a_thread_is_among_the_closing_of_every_chat_until_it_opens() {
+        let [parent, child] = ["parent", "child"].map(|id| ThreadId(id.into()));
+        let closing = ClosingThreads::default();
+        let mut asks = Closes::sharing(closing.clone());
+        let mut hears = Closes::sharing(closing.clone());
+        asks.start(parent.clone(), vec![child.clone()], true);
+        assert!(closing.has(&parent) && closing.has(&child));
+        hears.told_open(&parent);
+        assert!(closing.has(&parent), "an opening from before the close showed it again");
+        assert!(asks.answered(&parent, true).is_empty());
+        assert!(closing.has(&parent) && closing.has(&child), "the host's word of the close is still to come");
+        assert_eq!((asks.told(&parent), asks.told(&child)), (Closed::ShowsNext, Closed::Plain));
+        hears.told_open(&child);
+        assert!(closing.has(&parent) && !closing.has(&child), "another client opened it");
+    }
+
+    #[test]
+    fn a_thread_another_client_opened_before_the_answer_shows() {
+        let id = ThreadId("one".into());
+        let mut closes = Closes::default();
+        closes.start(id.clone(), Vec::new(), false);
+        closes.told(&id);
+        closes.told_open(&id);
+        closes.answered(&id, true);
+        assert!(!closes.closing().has(&id));
+    }
+
+    #[test]
+    fn a_thread_opened_again_waits_for_the_close_of_the_one_it_is_under() {
+        let [parent, child] = ["parent", "child"].map(|id| ThreadId(id.into()));
+        let mut closes = Closes::default();
+        closes.start(parent.clone(), vec![child.clone()], false);
+        assert!(closes.is_wanted(&parent));
+        assert!(!closes.opens(&child), "the open would overtake the close");
+        assert!(!closes.is_wanted(&parent), "it would close the one opened again");
+        assert!(closes.closing().has(&parent) && !closes.closing().has(&child));
+        assert_eq!(closes.answered(&parent, true), std::slice::from_ref(&child));
+        assert_eq!((closes.told(&parent), closes.told(&child)), (Closed::Plain, Closed::Reopened));
+    }
+
+    #[test]
+    fn the_threads_a_chat_was_closing_are_listed_once_it_is_gone() {
+        let [unanswered, closed] = ["unanswered", "closed"].map(|id| ThreadId(id.into()));
+        let closing = ClosingThreads::default();
+        let mut closes = Closes::sharing(closing.clone());
+        for id in [&unanswered, &closed] {
+            closes.start(id.clone(), Vec::new(), false);
+        }
+        closes.answered(&closed, true);
+        drop(closes);
+        assert!(!closing.has(&unanswered) && closing.has(&closed));
+    }
+
+    #[test]
+    fn a_close_whose_host_is_gone_ends_with_its_answer() {
+        let id = ThreadId("one".into());
+        let mut closes = Closes::default();
+        closes.start(id.clone(), Vec::new(), true);
+        closes.clear();
+        assert!(closes.closing().has(&id));
+        closes.answered(&id, false);
+        assert!(!closes.closing().has(&id));
+        assert_eq!(closes.told(&id), Closed::Plain);
+    }
+
+    #[test]
+    fn the_open_threads_under_one_close_with_it() {
+        let under = |id: &str, parent: &str, active_at_ms: i64| {
+            let mut under = thread(ThreadStatus::Idle);
+            under.id = ThreadId(id.into());
+            under.active_at_ms = Some(active_at_ms);
+            under.parent = serde_json::from_value(serde_json::json!({ "thread_id": parent, "kind": "spawned" })).unwrap();
+            under
+        };
+        let now = now_ms();
+        let threads = [thread(ThreadStatus::Idle), under("closed", "one", 0), under("grandchild", "closed", now), under("child", "one", now), under("other", "two", now)];
+        assert_eq!(open_under(&threads, &ThreadId("one".into())), ["child", "grandchild"].map(|id| ThreadId(id.into())));
     }
 
     #[test]

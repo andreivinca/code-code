@@ -2,6 +2,7 @@
 //! panel show it. It starts where it was left last time. A project's chat has its project
 //! show the workspace of the thread it shows.
 
+use agent_chat_model::closing::ClosingThreads;
 use agent_chat_model::scope::{ChatScope, CreationState};
 use agent_chat_tui::{Chat, ChatDefaults, Kept, News, Store};
 use code_code_chat::bindings::{self, Proposal};
@@ -31,12 +32,12 @@ pub struct AgentChat {
 
 impl AgentChat {
     /// The chat of `opening`, whose host is at `place`, on the thread it showed last, and
-    /// what it is to take.
-    pub(super) fn connect(opening: Opening, place: agent_chat_tui::Where) -> (Self, UnboundedReceiver<News>) {
+    /// what it is to take. It leaves out the threads `closing`.
+    pub(super) fn connect(opening: Opening, place: agent_chat_tui::Where, closing: ClosingThreads) -> (Self, UnboundedReceiver<News>) {
         let Opening { scope, kept, dir, .. } = opening;
         let of_project = matches!(scope, ChatScope::Project { .. });
         let elsewhere = kept.clone();
-        let keeps = Kept { active: Box::new(kept.clone()), choices: Box::new(kept.clone()), elsewhere: Box::new(move || elsewhere.elsewhere()) };
+        let keeps = Kept { active: Box::new(kept.clone()), choices: Box::new(kept.clone()), elsewhere: Box::new(move || elsewhere.elsewhere()), closing };
         let defaults = ChatDefaults { dir, harness: HarnessId(DEFAULT_AGENT.to_string()) };
         let (mut store, news) = Store::new(code_code_chat::runtime::handle(), place, defaults, scope, keeps);
         if of_project {

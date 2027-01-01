@@ -829,15 +829,23 @@ Short records of choices that are not obvious from the code. Newest last.
   something. The host closes them all in one change for one request, and each closed thread says
   which closed with it (`closed_with`), so a UI takes them all as closed at the first it hears of.
   Reopening it opens none of them.
+  A UI does not wait for the machine to answer: the thread and the open ones under it leave its
+  lists as the user closes them, and the next active thread shows. When something still runs, or
+  the close fails, they come back where they were, with the question or the error, and the thread
+  shows again unless the user went elsewhere meanwhile. The threads **Close idle** closes leave
+  together and close one after another.
 - **Alternatives:** the host alone cannot end what the core runs, nor the core the agent without
   the host. Asking in each UI from what it knows would have missed what runs in a workspace that
-  UI does not show.
+  UI does not show. Hiding only the threads that UI knows to be idle would keep the others waiting
+  for a machine far away, though the user mostly closes them for good.
 - **Consequences:** the files and the conversation stay. Choosing a closed thread only shows its
   conversation, beside the project's original; **Reopen** under it loads its workspace, and its
   next message starts its agent. A UI that showed the workspace shows the project's original
   in its place (`Closed` with `for_good`). A close reaches the host through the core and an open
   directly, so a UI that opens a thread again while it closes tells the host once the close was
-  answered, and then asks for its workspace anew. What runs in the project's original checkout is
+  answered, and then asks for its workspace anew. Every store of a UI shares which threads it is
+  closing (`ClosingThreads`), as each hears of the host by a connection of its own; other UIs see
+  the thread go once the host closed it. What runs in the project's original checkout is
   not the thread's, being shared with the user and other threads. A thread idle for a day closes by
   itself and ends its agent, but not its workspace: nobody is there to be asked. A command put in
   the background of a shell on Linux or macOS is not seen as running. A machine with an older

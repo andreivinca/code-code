@@ -21,6 +21,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 use crate::agent_choice::Pick;
+use crate::closing::{StandIn, closes_of_program};
 use crate::project_threads::{ChatScope, CreationState, Making, NewThreadRequest, PendingCreation};
 
 mod timeline;
@@ -63,6 +64,8 @@ pub enum StoreEvent {
     ChatSaved,
     /// The thread shown was closed, and none shows in its place.
     ActiveThreadClosed { thread_id: ThreadId },
+    /// The thread shown until it was to close stays open, and none shows in its place.
+    ThreadStaysOpen { thread_id: ThreadId },
     /// The host created the thread requested by the current gesture.
     ThreadCreated { thread_id: ThreadId },
     /// A desktop project requests a selection, or the selected destination changed.
@@ -228,6 +231,8 @@ pub struct AppStore {
     pub(crate) moving: HashSet<ThreadId>,
     /// The closes asked of the host that have not come back yet, in the order asked.
     pub(crate) closes: Closes,
+    /// What shows in place of a thread the chat showed, while that one closes.
+    pub(crate) stand_in: Option<StandIn>,
     /// The threads shown before the one shown now.
     pub(crate) shown_before: ShownBefore,
     /// Commands an agent offers in a folder, asked without a session
@@ -386,7 +391,8 @@ impl AppStore {
             selected: None,
             selection: Selection::Immediate,
             moving: Default::default(),
-            closes: Closes::default(),
+            closes: closes_of_program(cx),
+            stand_in: None,
             shown_before: ShownBefore::default(),
             commands: HashMap::new(),
             unsent: HashMap::new(),
@@ -1036,6 +1042,7 @@ impl AppStore {
     /// Show a known conversation immediately while the IDE resolves its files.
     pub fn select_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
         self.pending = None;
+        self.keep_open(&id, cx);
         if matches!(self.selection, Selection::Immediate) {
             self.display_thread(Some(id), cx);
         } else {

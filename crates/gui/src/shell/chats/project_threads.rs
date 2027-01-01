@@ -52,6 +52,15 @@ struct LeftProject {
     thread: Option<String>,
 }
 
+/// What the window shows in place of the thread `closing` of the chat of `project`, which it
+/// showed, while that one closes.
+struct StandIn {
+    project: ProjectRef,
+    closing: ThreadId,
+    /// `None` when no chat shows.
+    shown: Option<(ThreadOwner, ThreadId)>,
+}
+
 /// The threads of the projects' and the Leads' chats, as the hosts of their machines
 /// report them.
 pub struct ProjectThreads {
@@ -64,11 +73,12 @@ pub struct ProjectThreads {
     /// What the project shown was when the user chose a Lead's thread, the one used last
     /// until they show another project or thread.
     left: Option<LeftProject>,
+    stand_in: Option<StandIn>,
 }
 
 impl ProjectThreads {
     pub(in crate::shell) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, chats: Entity<ChatPanel>, leads: Entity<LeadPanel>, opener: Opener) -> Self {
-        Self { shell, ide, chats, leads, agents: AgentWatch::new(opener), left: None }
+        Self { shell, ide, chats, leads, agents: AgentWatch::new(opener), left: None, stand_in: None }
     }
 
     /// Watch for agents at work on this machine and on each one added, for its projects'
@@ -320,12 +330,40 @@ impl ProjectThreads {
         let next = self.rows(ThreadSet::Active, cx).into_iter().find(|row| {
             matches!(row.owner, ThreadOwner::Project(_)) && (*row.owner.machine() != owner.machine || (row.dot.id != *closed && !store.is_closed(&row.dot.id)))
         });
+        let shown = next.as_ref().map(|next| (next.owner.clone(), next.dot.id.clone()));
+        self.stand_in = Some(StandIn { project: owner.clone(), closing: closed.clone(), shown });
         match next {
             Some(next) => self.select(&next.owner, next.dot.id, cx),
             None => {
                 let _ = self.shell.update(cx, |shell, cx| shell.show_chat(None, cx));
             }
         }
+    }
+
+    /// The thread `id` of the chat of `project`, in whose place [`Self::show_after`] had
+    /// another shown, stays open: show it again, unless the user went elsewhere since.
+    pub(super) fn show_again(&mut self, project: &ProjectRef, id: &ThreadId, cx: &mut Context<Self>) {
+        let Some(stand_in) = self.stand_in.take_if(|stand_in| stand_in.project == *project && stand_in.closing == *id) else {
+            return;
+        };
+        let (shows_chat, active) = {
+            let ide = self.ide.read();
+            (ide.chat_shown().is_some(), ide.active().map(|ix| ide.projects()[ix].reference()))
+        };
+        let is_still_shown = match &stand_in.shown {
+            // The chat of the other project may still be opening.
+            Some((owner, thread)) => active.clone().map(ThreadOwner::Project).as_ref() == Some(owner)
+                && active.and_then(|project| self.shown_thread(&project, cx)).is_none_or(|shown| shown == *thread),
+            None => !shows_chat && active.as_ref() == Some(project),
+        };
+        if !is_still_shown {
+            return;
+        }
+        let shown = self.ide.update(|ide| ide.index_of(project).and_then(|ix| ide.show_chat(Some(ix), Some(id.0.clone()))));
+        if let Err(error) = shown {
+            let _ = self.shell.update(cx, |shell, cx| shell.show_error("Could not show the thread", &format!("{error:#}"), cx));
+        }
+        cx.notify();
     }
 
     /// Close the thread `id` of the chat of `owner` with everything it started, asking in
@@ -352,18 +390,24 @@ impl ProjectThreads {
     /// Closing the thread `id` of the chat of `owner`, which need not be open in this
     /// window: its host is watched.
     fn closing(&self, owner: &ThreadOwner, id: &ThreadId, cx: &App) -> Option<ThreadClose> {
-        let (kept, open) = match owner {
+        let open = match owner {
+            ThreadOwner::Project(project) => self.chats.read(cx).chats.get(project),
+            ThreadOwner::Lead(machine) => self.leads.read(cx).chats.get(machine),
+        };
+        if let Some(chat) = open {
+            return Some(ThreadClose::of_chat(chat.store.clone(), id.clone(), cx));
+        }
+        let kept = match owner {
             ThreadOwner::Project(project) => {
                 let ide = self.ide.read();
-                let ix = ide.index_of(project).ok()?;
-                (KeptChat::of_project(self.ide.clone(), &ide.projects()[ix]), self.chats.read(cx).chats.get(project))
+                KeptChat::of_project(self.ide.clone(), &ide.projects()[ide.index_of(project).ok()?])
             }
             ThreadOwner::Lead(machine) => {
                 let home = self.ide.read().lead_dir(machine.as_deref()).ok()?;
-                (self.kept_lead(machine, &home), self.leads.read(cx).chats.get(machine))
+                self.kept_lead(machine, &home)
             }
         };
-        let store = open.map(|chat| &chat.store).or_else(|| self.agents.store(kept.machine()))?.clone();
+        let store = self.agents.store(kept.machine())?.clone();
         Some(ThreadClose::new(store, Rc::new(ChatCloser::new(kept)), id.clone()))
     }
 
