@@ -6,11 +6,13 @@
 mod controls;
 mod file;
 mod image;
+mod palette;
 mod rem_size;
 
 pub use controls::*;
 pub use file::{TextFile, save_bytes, save_text};
 pub use image::{file_image, image_format};
+pub use palette::{PALETTE_RADIUS, palette_box, palette_prompt};
 pub use rem_size::{WithRemSize, with_rem_size};
 
 #[cfg(target_os = "android")]

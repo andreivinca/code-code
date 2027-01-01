@@ -1,6 +1,7 @@
 //! The new name of a thread, typed over the one it has, as a palette without a list: the
 //! palette's query box alone, as for ssh's password.
 
+use agent_chat_ui::renaming::NEW_NAME;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
@@ -25,7 +26,7 @@ impl PaletteDelegate for RenamePalette {
     const ID: &'static str = "rename-palette";
 
     fn placeholder(&self) -> SharedString {
-        "New name of the thread".into()
+        NEW_NAME.into()
     }
 
     fn query(&self) -> SharedString {

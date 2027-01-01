@@ -3,16 +3,22 @@
 
 use agent_chat_model::renaming::new_title;
 use agent_chat_model::threads::row_title;
-use code_code_touch_kit::{ContextSheetExt, SheetHeader, open_menu};
+use code_code_touch_kit::{ContextSheetExt, SheetHeader, open_menu, palette_box, palette_prompt};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::notification::{Notification, NotificationType};
-use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Task, TestSupportExt as _, Window, div};
+use gpui_kit::component::{Icon, Size, WindowExt as _};
+use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, Task, TestSupportExt as _, TextInputAction, Window, px};
 use loft_protocol::{Request, ThreadId};
 
 use crate::store::AppStore;
+
+/// What the box a thread's new title is typed in says while it is empty.
+pub const NEW_NAME: &str = "New name of the thread";
+
+/// How far under the top of a phone's screen that box is.
+const FROM_TOP: Pixels = px(44.);
 
 /// The row of a thread in a list, which a right click, or a long press on a phone, opens a
 /// menu on.
@@ -51,25 +57,26 @@ impl ThreadRename {
         self.store.read(cx).workspace.thread(&self.thread).map(|thread| row_title(thread).to_owned())
     }
 
-    /// Ask in `window` for its new title, starting from the one it has, in a dialog a finger
-    /// can use. The desktop asks in its palette.
+    /// Ask in the phone's `window` for its new title, starting from the one it has: the box of
+    /// the desktop's palette, near the top, clear of the keyboard, whose Enter answers.
     pub fn ask(self, window: &mut Window, cx: &mut App) {
         let Some(current) = self.current(cx) else {
             return;
         };
         let input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).default_value(current.clone());
+            let mut input = InputState::new(window, cx).placeholder(NEW_NAME).default_value(current.clone()).input_action(TextInputAction::Done);
             input.set_selected_range(0..current.len(), cx);
             input
         });
         let field = input.clone();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let prompt = palette_prompt(&input, Icon::new(IconName::Pencil), Size::Large, cx);
             let (rename, input, current) = (self.clone(), input.clone(), current.clone());
-            alert
-                .title("Rename Thread")
-                .child(div().id("thread-title").test_support().child(Input::new(&input)))
-                .show_cancel(true)
-                .ok_text("Rename")
+            palette_box(dialog, cx)
+                .min_h_0()
+                .margin_top(window.insets().effective().top + FROM_TOP)
+                .close_button(false)
+                .child(prompt.id("thread-title").test_support())
                 .on_ok(move |_, window, cx| {
                     let typed = input.read(cx).value();
                     rename.answer(&current, &typed, window, cx);

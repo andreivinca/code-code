@@ -622,7 +622,7 @@ fn rename_from(fixture: &Fixture, row: ElementId, before: &str, title: &str, cx:
     fixture.tap_label("Rename", cx);
     fixture.wait("thread-title", false, cx);
     fixture.type_text(title, cx);
-    fixture.tap("ok", cx);
+    cx.update_window(fixture.window, |_, window, cx| window.press("enter", cx)).unwrap();
     fixture.wait("thread-title", true, cx);
 }
 

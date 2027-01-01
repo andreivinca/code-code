@@ -5,8 +5,9 @@
 //! a row means, comes from its [`PaletteDelegate`]. A palette without a list is
 //! only its query box, as a question to type the answer to (ssh's password).
 
+use code_code_touch_kit::palette_prompt;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Size, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -202,15 +203,9 @@ impl<D: PaletteDelegate> Palette<D> {
         command.with_size(Self::size())
     }
 
-    /// The query box alone, drawn as the list's own box is (gpui-kit's `Command`).
+    /// The query box alone.
     fn render_prompt(&self, cx: &mut Context<Self>) -> Div {
-        div().flex_none().px_3().child(
-            Input::new(&self.prompt)
-                .with_size(Self::size())
-                .prefix(self.delegate.icon().text_color(cx.theme().muted_foreground))
-                .appearance(false)
-                .p_0(),
-        )
+        palette_prompt(&self.prompt, self.delegate.icon(), Self::size(), cx)
     }
 }
 
