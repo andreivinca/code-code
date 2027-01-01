@@ -455,7 +455,7 @@ Open a nested folder separately to use its own Makefile.
   sign. The panel at the left lists the parents and the blocked connections with the same buttons; on the phone the
   blocked ones are at the bottom of the graph. Blocking does not take its ssh
   access away, and those that reach this machine through it stay connected. A parent with an older code-code can only be blocked.
-  The phone has the same button at the top of its first screen. Nothing connects to a phone, so there the
+  The phone has the same button at the top left of its first screen. Nothing connects to a phone, so there the
   parents are those of the machines added on it, and their menu says which machine each entry is for.
 - The machines another machine added show under it, with their own Lead buttons: go on to their Leads and projects as far as they go. That machine's code-code
   connects to them for you, so it needs to reach them, not this one. When one asks it for a password, you

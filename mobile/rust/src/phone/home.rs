@@ -2,8 +2,9 @@
 //! knows as a band (how its connection is, the buttons to its Lead and to
 //! open a project there), its projects under it while expanded, each with the
 //! dots of its chat's threads, then the machines that machine added, as bands
-//! of their own; and in the header the dots of the active threads of them all, which
-//! open their drawer, the network with how many parents the machines have, the bell with what waits for the user, and the + to add a machine. A long press on the band
+//! of their own; and in the header, at its left, the network with how many parents the machines
+//! have, then the dots of the active threads of them all, which open their drawer, the bell
+//! with what waits for the user, and the + to add a machine. A long press on the band
 //! of a machine edits it, disconnects from it or removes it, one on a project removes it from
 //! its machine's list. The same list of one machine
 //! alone, under its name and a way back, is what is below its Lead.
@@ -328,12 +329,13 @@ impl HomeScreen {
         ui::drawn_action("inbox-button", bell, label, p, cx.listener(|_, _, _, cx| cx.emit(Ask::Inbox))).into_any_element()
     }
 
-    /// The button that opens the network's graph, with how many parents the machines have.
+    /// The button that opens the network's graph, with how many parents the machines have: round
+    /// without any, and longer by their number, with the same space at the sides.
     fn network_button(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let parents = network::parents(self.fleet.read(cx).network(cx));
         let icon = Icon::new(IconName::Network).with_size(ui::ICON_SIZE).text_color(p.foreground);
         let count = (parents > 0).then(|| div().text_sm().text_color(p.foreground).child(parents.to_string()));
-        let drawn = h_flex().gap_1().child(icon).children(count).into_any_element();
+        let drawn = h_flex().px((TOUCH_TARGET - ui::ICON_SIZE) / 2.).gap_1().child(icon).children(count).into_any_element();
         ui::drawn_action("network-button", drawn, network::described(parents), p, cx.listener(|_, _, _, cx| cx.emit(Ask::Network))).into_any_element()
     }
 
@@ -535,7 +537,8 @@ impl Render for HomeScreen {
             None => {
                 let machines = Listed::all(self.fleet.read(cx), cx);
                 let add = ui::icon_action("add-machine", Symbol::ADD, ADD, &p, cx.listener(|_, _, _, cx| cx.emit(Ask::AddMachine)));
-                let header = ui::app_bar("projects-header", "Projects", self.threads_button(cx).into_iter().chain([self.network_button(&p, cx), self.inbox_button(&p, cx), add.into_any_element()]));
+                let start = h_flex().flex_1().child(self.network_button(&p, cx));
+                let header = ui::header_row(None, start, self.threads_button(cx).into_iter().chain([self.inbox_button(&p, cx), add.into_any_element()]));
                 (header.into_any_element(), machines.into_iter().map(|machine| self.machine(machine, &p, cx)).collect())
             }
         };

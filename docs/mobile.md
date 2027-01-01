@@ -22,7 +22,7 @@ MCP listener or local project picker belongs on the phone.
 ### Reusable phone controls
 
 Use GPUI Kit and [Material 3](https://github.com/mizorewww/gpui-kit-material)
-for standard controls. Projects uses a small Material app bar, icon buttons
+for standard controls. Projects uses icon buttons
 and interactive tiles. Each thread dot keeps the chat's status colors and
 uses a GPUI Base button with a Material ripple.
 
@@ -204,7 +204,7 @@ Projects (from a Lead, by the list of its machine), whatever screen it was chose
 
 ### Network
 
-The [network screen](../mobile/rust/src/phone/network.rs), behind the button beside the bell, draws
+The [network screen](../mobile/rust/src/phone/network.rs), behind the button at the left of the header of Projects, draws
 the desktop's graph ([view-ui](../crates/view-ui/src/network.rs)) from top to bottom. Nothing connects
 to a phone: the parents it counts and can remove or block are those the machines added on the phone
 say they have (`Request::WatchCallers`), the phone itself left out. A machine with an older code-code
@@ -398,7 +398,7 @@ Keep the same hierarchy and vocabulary. Put the current machine and project in t
 header so the user always knows where a message or action goes.
 
 ```text
-Projects    [● ●] +       Add remote machine      api · Work PC
+⛬           [● ●] +       Add remote machine      api · Work PC
                           ‹                       ‹ Threads       ⋯
 ▭ ● Work PC   ⚇ +         ┌ Name   Work PC  ┐     Fix login
   ▣ api       main        │ Host   workpc   │     Agent response
@@ -411,7 +411,8 @@ Projects    [● ●] +       Add remote machine      api · Work PC
 - The first screen is the desktop's Projects panel: each machine as a band (a
   green dot while online, otherwise what keeps it from being; its Lead and
   Open buttons), its projects under it with their tiles, or a line saying that none is
-  open; tapping the band hides and shows them. The header's + adds
+  open; tapping the band hides and shows them. The header
+  has no title: the network is at its left, and its + adds
   a machine on a form of grouped fields, and the dots beside it open the drawer of the
   active threads. The list keeps its place while other screens are above it. A machine's
   Lead opens on its active thread used last, or on its list of threads when none is active.

@@ -1,12 +1,11 @@
 //! The phone's headers and back buttons.
 
-use code_code_touch_kit::{TOUCH_TARGET, with_rem_size};
+use code_code_touch_kit::TOUCH_TARGET;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{StyledExt as _, h_flex};
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px};
-use gpui_kit_material::components::{Badge, ButtonSize, ButtonVariant, IconButton, MaterialButton, MaterialTooltip, TOP_APP_BAR_HEIGHT, TopAppBar, TopAppBarVariant};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, Hsla, ParentElement as _, Pixels, SharedString, Styled as _, Window, div, px};
+use gpui_kit_material::components::{Badge, ButtonSize, ButtonVariant, IconButton, MaterialButton, MaterialTooltip};
 use gpui_kit_material::icons::Icon as MaterialIcon;
-use gpui_kit_material::tokens::typography::BASE_PX;
 
 use super::{LG, MD, SM};
 use crate::phone::Ask;
@@ -24,24 +23,6 @@ pub(in crate::phone) fn round_button(id: impl Into<ElementId>, icon: impl Into<M
     IconButton::new(id, icon, label).flex_none().rounded_full().bg(surface)
 }
 
-/// A small Material app bar with the same title and action insets as the
-/// phone's headers, its `actions` as far apart as theirs. The library supplies
-/// 16dp before the title and 4dp after the actions at the default scale.
-pub(in crate::phone) fn app_bar(id: &'static str, title: &'static str, actions: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
-    let scale = f32::from(TOUCH_TARGET + SM * 2.) / TOP_APP_BAR_HEIGHT;
-    let title = div()
-        .id((ElementId::from(id), "title"))
-        .role(Role::Heading)
-        .aria_label(title)
-        .pl(MD + LG - px(16. * scale))
-        .truncate()
-        .font_semibold()
-        .text_size(TITLE_SIZE)
-        .child(title);
-    let bar = TopAppBar::new(id, TopAppBarVariant::Small).title_content(title).action(h_flex().gap(SM).mr(MD - px(4. * scale)).children(actions));
-    with_rem_size(px(BASE_PX * scale), bar)
-}
-
 /// The round actions in the header and machine bands share their touch size
 /// and surface. Material supplies the tooltip, focus ring and press feedback.
 pub(in crate::phone) fn icon_action(
@@ -56,7 +37,8 @@ pub(in crate::phone) fn icon_action(
     MaterialTooltip::plain((id, "tip"), label).trigger(button)
 }
 
-/// An [`icon_action`] showing `drawing` in place of an icon of one color.
+/// An [`icon_action`] showing `drawing` in place of an icon of one color, as wide as a
+/// `drawing` that does not fit in the circle.
 pub(in crate::phone) fn drawn_action(
     id: impl Into<ElementId>,
     drawing: AnyElement,
@@ -69,7 +51,7 @@ pub(in crate::phone) fn drawn_action(
         .variant(ButtonVariant::Text)
         .accessibility_label(label.clone())
         .flex_none()
-        .size(TOUCH_TARGET)
+        .h(TOUCH_TARGET)
         .min_w(TOUCH_TARGET)
         .p_0()
         .rounded_full()
@@ -126,7 +108,7 @@ fn top_button(id: impl Into<ElementId>, icon: MaterialIcon, label: &'static str,
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Render, TestAppContext, rgb};
+    use gpui_kit::{IntoElement, Render, TestAppContext, rgb};
     use gpui_kit_material::components::InteractionPreview;
     use gpui_material_symbols::Symbol;
 
