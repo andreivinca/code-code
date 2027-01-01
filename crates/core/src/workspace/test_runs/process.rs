@@ -27,15 +27,6 @@ pub(super) enum Heard {
     Ended(Exit),
 }
 
-impl Heard {
-    pub(super) fn line(&self) -> Option<&str> {
-        match self {
-            Heard::Line(line) => Some(line),
-            Heard::Ended(_) => None,
-        }
-    }
-}
-
 /// The process while it runs. Dropping it ends it, with all it started.
 pub(super) struct TestProcess {
     pid: u32,
@@ -43,12 +34,12 @@ pub(super) struct TestProcess {
 }
 
 impl TestProcess {
-    /// Run `command_line` in `dir`, with the folders `tools` searched for programs after
-    /// those of the `PATH`.
-    pub(super) fn start(command_line: &str, dir: &Path, tools: &[PathBuf]) -> anyhow::Result<(Self, Receiver<Heard>)> {
+    /// Run `command_line` in `dir` with `env`, and with the folders `tools` searched for
+    /// programs after those of the `PATH`.
+    pub(super) fn start(command_line: &str, dir: &Path, tools: &[PathBuf], env: &[(&str, &str)]) -> anyhow::Result<(Self, Receiver<Heard>)> {
         let (output, written) = std::io::pipe().context("Could not read the command's output")?;
         let mut command = shell(command_line);
-        command.current_dir(dir).stdout(written.try_clone()?).stderr(written).env("PATH", path_with(tools)?);
+        command.current_dir(dir).stdout(written.try_clone()?).stderr(written).env("PATH", path_with(tools)?).envs(env.iter().copied());
         let child = command.spawn().with_context(|| format!("Could not run {command_line}"))?;
         // The command holds the pipe's other end, which must close with the process.
         drop(command);

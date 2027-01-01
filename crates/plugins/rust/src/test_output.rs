@@ -20,7 +20,7 @@
 
 use std::path::{Path, PathBuf};
 
-use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader, TestReading};
+use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader, TestReading, is_one_program};
 
 /// The line between the tests and what the failed ones printed, and again before their names.
 const FAILURES: &str = "failures:";
@@ -128,7 +128,7 @@ fn place(text: &str) -> Option<TestPlace> {
 /// The `cargo test` command line that runs only `tests` of those `command` did; `None` when
 /// `command` is not one, or the shell does more with it than start it.
 pub fn command_for(command: &str, tests: &[TestName]) -> Option<String> {
-    let is_plain = command.starts_with("cargo test") && !command.contains(['|', '&', ';', '<', '>', '\n', '`', '$', '#']);
+    let is_plain = command.starts_with("cargo test") && is_one_program(command);
     let has_plain_names = tests.iter().all(|test| test.name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | ':')));
     if !is_plain || !has_plain_names {
         return None;

@@ -10,6 +10,7 @@ mod netcoredbg;
 mod roslyn;
 pub mod solution;
 mod startup;
+mod test_output;
 mod toolchain;
 
 use std::path::Path;

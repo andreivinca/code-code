@@ -257,10 +257,9 @@ impl TestRun {
         self.started = Some(Instant::now());
     }
 
-    /// The command printed `line`, which told `readings`.
-    pub(super) fn heard(&mut self, line: &str, readings: Vec<TestReading>) {
-        self.output.push_str(line);
-        self.output.push('\n');
+    /// The command printed `text`, which told `readings`.
+    pub(super) fn heard(&mut self, text: &str, readings: Vec<TestReading>) {
+        self.output.push_str(text);
         if self.output.len() > OUTPUT_KEPT {
             self.cut_output();
         }
@@ -317,11 +316,11 @@ mod tests {
     #[test]
     fn a_long_output_keeps_its_end_in_whole_lines() {
         let mut run = run();
-        let line = "é".repeat(500);
+        let line = format!("{}\n", "é".repeat(500));
         for _ in 0..=OUTPUT_KEPT / line.len() {
             run.heard(&line, Vec::new());
         }
-        run.heard("last", Vec::new());
+        run.heard("last\n", Vec::new());
         assert!(run.is_output_cut() && run.output().len() <= OUTPUT_KEPT);
         assert!(run.output().starts_with('é') && run.output().ends_with("é\nlast\n"));
     }
@@ -331,7 +330,7 @@ mod tests {
         let test = TestName { group: "g".into(), name: "t".into() };
         let passed = TestReading::Ended { test, outcome: TestOutcome::Passed };
         let mut run = run();
-        run.heard("t ok", vec![TestReading::Expected(1), passed]);
+        run.heard("t ok\n", vec![TestReading::Expected(1), passed]);
         run.exited(Exit::Code(101));
         assert_eq!(run.counts().failed, 0);
         assert_eq!(run.end(), Some(&TestRunEnd::Failed(Some(101))));

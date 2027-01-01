@@ -49,7 +49,7 @@ impl Tool {
                 "description": "Run the project's tests, in place of running them in a shell: in its folder, with the files as they are (unsaved documents are saved first), once the runs before it on this machine ended, since they take turns. Answers at once with run_id and state. When you are the agent of a thread, wakes_you says that a message starting with [code-code, not the user] tells you how it went: end your turn meanwhile, and do not poll. The run shows in the thread named Tests under yours (kept_in). Otherwise wait with get_test_run.",
                 "inputSchema": schema(json!({
                     "project": project(),
-                    "command": { "type": "string", "description": "The command line, run in the system's shell, e.g. to run only some tests. Default: the usual one of the project's kind (cargo test --workspace --no-fail-fast); a kind without one needs it." },
+                    "command": { "type": "string", "description": "The command line, run in the system's shell, e.g. to run only some tests. Default: the usual one of the project's kind (cargo test, dotnet test, go test -json, or the package's test script); a kind without one needs it." },
                     "again": { "type": "string", "description": "A run (run_id) to run again with its own command, in place of command." },
                     "failed": { "type": "boolean", "description": "With again: only its tests that failed (default false).", "default": false },
                     "test": { "type": "string", "description": "With again: only its test of this name, as failures names it." },

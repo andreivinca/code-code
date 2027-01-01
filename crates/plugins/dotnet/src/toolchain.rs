@@ -13,6 +13,9 @@ pub const DOTNET: &str = "dotnet";
 /// The environment variable that keeps the CLI from sending telemetry, and its value.
 pub const TELEMETRY_OPTOUT: (&str, &str) = ("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
 
+/// What `dotnet test` finds in its environment: the language its output is read in, too.
+pub const TEST_ENV: [(&str, &str); 2] = [TELEMETRY_OPTOUT, ("DOTNET_CLI_UI_LANGUAGE", "en")];
+
 /// The CLI on the `PATH`, when the .NET SDK is installed.
 pub fn find_dotnet() -> Option<PathBuf> {
     find_program(DOTNET)

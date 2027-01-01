@@ -129,7 +129,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `get_status` | `project` | Project path and kind, status text, `language_server` while the project's language server starts, loads or indexes (`language`, `work`, `message`, `percentage`), open files, terminal tabs (including stable IDs and input capabilities), `bottom_panel` (all tabs and Debug sections), `navigation` (current location and available history directions), and `run`: its `state`, what it `starts`, `how`, the run menu's `options` (each section with its choices, `id`, `label`, `selected`), the plugin's `details` (for .NET: solution, startup projects, `project_details`, `launch_profile_details`; for Node.js: `package`, `package_manager`, `script`, `scripts`, `dependencies_installed`; for Go: `module`, `main_packages`, `startup`, `configuration`, `go`; for Rust: `workspace_root`, `target_dir`, `packages` with their `programs` (binaries and examples, each with its `choice` id), `startup`, `configuration`, `cargo`) and the last build's counts. |
 | `build` | `project`, `target` (`all` or `startup`), `rebuild`, `severity` (`all`, `error` or `warning`; default all), `max_diagnostics` (default 200), `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project`, `severity`, `max_diagnostics` | Build report of the last build. |
-| `run_tests` | `project`, `command` (default the usual one of the project's kind: `cargo test --workspace --no-fail-fast`), or `again` (a `run_id`) with `failed` or `test` for only some of its tests | Saves the documents and runs the command in the project's folder, once the runs asked for before it on the machine ended. Returns at once: `run_id`, `state`, `wakes_you` and `kept_in`. Only some of a run's tests run again when its command is a plain `cargo test`. See [Testing](#testing). |
+| `run_tests` | `project`, `command` (default the usual one of the project's kind, see [Testing](#testing)), or `again` (a `run_id`) with `failed` or `test` for only some of its tests | Saves the documents and runs the command in the project's folder, once the runs asked for before it on the machine ended. Returns at once: `run_id`, `state`, `wakes_you` and `kept_in`. Only some of a run's tests run again when its command is a plain one of those. |
 | `list_test_runs` | `project` | `runs`, those that wait or run and the last 20 that ended, each with `run_id`, `state` (`queued`, `running`, `passed`, `failed`, `stopped`, `not_started`), `command`, `passed`, `failed`, `ignored` and `expected`; and `commands`, those known to test the project. |
 | `get_test_run` | `project`, `run_id` (default the last asked for), `lines` (default 0), `wait` (default false), `timeout_seconds` (default 600) | As `list_test_runs`, with `exit_code`, `took_ms`, `failures` (at most 50: `group`, `name`, `details`, each cut to its start) and `reason`, the end of the output when it failed and no test did. `lines` adds `output`, the last lines printed. |
 | `stop_test_run` | `project`, `run_id` (default the last asked for) | Ends the run with all it started, or takes it out of the queue. |
@@ -314,8 +314,15 @@ thread's agent is kept in the thread of the first one, and wakes nobody.
 
 Stopping or closing the thread that asked, or closing its **Tests** thread, stops its runs. An agent
 whose run ended because code-code did is told so when code-code starts again. The tests
-themselves are read from the output of `cargo test`; of any other command, only how it
+themselves are read from the output of the commands below; of any other command, only how it
 ended and what it printed.
+
+| Project | Default command | Read and run again by name |
+| --- | --- | --- |
+| Rust | `cargo test --workspace --no-fail-fast` | `cargo test` |
+| .NET | `dotnet test` on the solution, in the chosen configuration | `dotnet test` with `--logger "console;verbosity=normal"`; with Microsoft.Testing.Platform (`global.json`), `--output Detailed`, which cannot run only some tests again |
+| Go | `go test -json ./...` | `go test` with `-json` |
+| Node.js | the package's `test` script, after installing missing dependencies | a script that starts Jest, Vitest, Mocha or `node --test` |
 
 #### Working together
 

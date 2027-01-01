@@ -2,6 +2,7 @@
 //! its turn in the machine's queue, and the tests read from what it prints. A run ends
 //! with its workspace.
 
+mod plain;
 mod process;
 mod report;
 
@@ -15,6 +16,7 @@ use crate::plugin::{TestName, TestReader};
 use crate::runtime::{self, Task, WeakModel};
 use crate::terminal::{Exit, TerminalKind};
 use crate::test_queue::{TestQueue, Turn};
+use plain::plain_text;
 use process::{Heard, TestProcess};
 
 /// How many runs that ended are kept.
@@ -229,10 +231,10 @@ impl Workspace {
     /// Run `id`'s turn came: start its command. `None` when it did not start, which ends it.
     fn start_test_run(&mut self, id: TestRunId) -> Option<Started> {
         let model = self.project.as_ref()?.model();
-        let (reader, tools) = (model.test_reader(), model.tool_dirs());
         let run = self.test_runs.run_mut(id)?;
+        let (reader, tools) = (model.test_reader(run.command()), model.tool_dirs());
         run.start();
-        let started = TestProcess::start(run.command(), run.dir(), &tools);
+        let started = TestProcess::start(run.command(), run.dir(), &tools, model.test_env());
         let (process, heard) = match started {
             Ok(started) => started,
             Err(error) => {
@@ -312,20 +314,30 @@ async fn carry_out(workspace: WeakModel<Workspace>, id: TestRunId, places: Recei
             batch.push(more);
         }
         let taken = workspace.update(|workspace| {
-            let output: String = batch.iter().filter_map(Heard::line).flat_map(|line| [line, "\n"]).collect();
-            if let Some(tab) = workspace.test_output_tab(id) {
-                workspace.feed_terminal(tab, &output);
-            }
+            let mut output = String::new();
+            let mut end = None;
             for heard in batch {
                 match heard {
                     Heard::Line(line) => {
-                        let readings = reader.as_mut().map(|reader| reader.read(&line)).unwrap_or_default();
+                        let readings = reader.as_mut().map(|reader| reader.read(&plain_text(&line))).unwrap_or_default();
+                        let shown = reader.as_ref().map_or_else(|| format!("{line}\n"), |reader| reader.shown(&line));
                         if let Some(run) = workspace.test_runs.run_mut(id) {
-                            run.heard(&line, readings);
+                            run.heard(&plain_text(&shown), readings);
                         }
+                        output.push_str(&shown);
                     }
-                    Heard::Ended(exit) => workspace.test_run_exited(id, exit),
+                    Heard::Ended(exit) => end = Some(exit),
                 }
+            }
+            if let Some(tab) = workspace.test_output_tab(id) {
+                workspace.feed_terminal(tab, &output);
+            }
+            if let Some(exit) = end {
+                let readings = reader.as_mut().map(|reader| reader.end()).unwrap_or_default();
+                if let Some(run) = workspace.test_runs.run_mut(id) {
+                    run.heard("", readings);
+                }
+                workspace.test_run_exited(id, exit);
             }
             workspace.changed();
         });

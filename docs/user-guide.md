@@ -625,8 +625,16 @@ asked for it: how far it is, the tests that failed first, then the others by pac
 details in a tab: what it printed, and a link to the line where it failed. Stop ends the run; **Run Again**
 repeats it, **Run These Again** only the tests that failed, and a test's own **Run Again** only that one. What you
 run yourself wakes no agent. Earlier runs are listed below; click one to see its tests. The **Tests** tab
-of the terminal panel has the command's output. code-code reads the tests of `cargo test`; of any other command it
-shows how it ended and its output.
+of the terminal panel has the command's output.
+
+code-code reads the tests of these commands; of any other it shows how it ended and its output:
+
+| Project | Command | Notes |
+| --- | --- | --- |
+| Rust | `cargo test --workspace --no-fail-fast` | |
+| .NET | `dotnet test` on the solution | xUnit, NUnit and MSTest. When `global.json` chooses Microsoft.Testing.Platform, only the whole run can be repeated |
+| Go | `go test -json ./...` | Another `go test` is read only with `-json` |
+| Node.js | the package's `test` script | With Jest, Vitest, Mocha or `node --test`. Missing dependencies are installed first |
 
 ## Debugging
 
