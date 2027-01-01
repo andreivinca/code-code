@@ -43,6 +43,7 @@ mod closing;
 mod data;
 mod documents;
 mod flows;
+mod lead;
 mod panel_keys;
 mod program;
 mod project_picker;

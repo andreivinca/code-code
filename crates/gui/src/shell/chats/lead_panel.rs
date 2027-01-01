@@ -114,9 +114,11 @@ impl LeadPanel {
     }
 
     /// Connect to the Lead's machine again, after the connection ended.
-    fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let machine = self.shown.machine.clone();
-        let _ = self.shell.update(cx, |shell, cx| shell.connect_machine(machine.as_deref(), window, cx));
+    fn reconnect(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let (shell, machine) = (self.shell.clone(), self.shown.machine.clone());
+        window.defer(cx, move |window, cx| {
+            let _ = shell.update(cx, |shell, cx| shell.connect_machine(machine.as_deref(), window, cx));
+        });
     }
 
     /// What shows while there is no chat to show: the Lead's machine being reached, or
