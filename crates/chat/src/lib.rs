@@ -6,7 +6,8 @@
 //! it, and makes a project's threads bound to the workspace its plugin offered;
 //! [`branches`] switches the branch of the folder a thread works in, and [`closing`] closes
 //! a thread with everything it started. [`follow`] tells an agent that sent work to
-//! another thread what came of it, as [`standing`] reads it. [`kept`] is what the engine
+//! another thread what came of it, as [`standing`] reads it, and [`test_runs`] one that ran
+//! tests. [`kept`] is what the engine
 //! remembers of a chat, and [`shown`] where the thread one shows works.
 
 pub mod bindings;
@@ -20,5 +21,6 @@ pub mod link;
 pub mod runtime;
 pub mod shown;
 pub mod standing;
+pub mod test_runs;
 pub mod threads;
 mod waiting;

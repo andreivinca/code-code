@@ -10,12 +10,13 @@ use agent_chat_model::names::{effort_label, harness_name, pretty_model};
 use agent_chat_model::outbox::{Checks, Unsent};
 use agent_chat_model::reports::{completed_label, local_time_ms, time_written};
 use agent_chat_model::spawned::spawned_thread_id;
+use agent_chat_model::test_runs;
 use agent_chat_model::threads::row_title;
 use code_code_tui_kit::markdown::{self, Line, width_of};
 use code_code_tui_kit::text;
 use code_code_tui_kit::theme::{self, rgb};
 use loft_client::model::ThreadModel;
-use loft_protocol::{Item, ItemBody, ItemStatus, NoticeLevel, QueuedMessage, Thread, ThreadStatus, ToolKind, Turn, TurnStatus, split_cut_output};
+use loft_protocol::{Item, ItemBody, ItemStatus, NoticeLevel, QueuedMessage, TestRun, TestRunState, Thread, ThreadStatus, ToolKind, Turn, TurnStatus, split_cut_output};
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::Value;
 
@@ -180,6 +181,7 @@ impl Look<'_> {
                 self.note("ℹ", text, color)
             }
             ItemBody::Error { text } => self.note("✗", text, theme::ERROR),
+            ItemBody::TestRun { run } => self.test_run(run),
             ItemBody::ContextSummary { text } => self.folded(item, "≡ Context of the thread this one was forked from", text),
             ItemBody::Handoff { from_harness, to_harness, text, .. } => self.folded(item, &format!("⇄ {} handed over to {}", harness_name(from_harness), harness_name(to_harness)), text),
         }
@@ -232,6 +234,27 @@ impl Look<'_> {
         let glyphs = std::iter::once(glyph).chain(std::iter::repeat(" "));
         let mut rows: Vec<Row> = lines.into_iter().zip(glyphs).map(|(line, glyph)| Row::of(color, format!("{glyph} {line}"))).collect();
         rows.push(Row::default());
+        rows
+    }
+
+    /// A test run: how it stands, the command, and why it did not pass.
+    fn test_run(&self, run: &TestRun) -> Vec<Row> {
+        let (glyph, color) = match run.progress.state {
+            TestRunState::Queued | TestRunState::Running => ("◐", theme::MUTED),
+            TestRunState::Passed => ("✓", theme::FOREGROUND),
+            TestRunState::Failed | TestRunState::NotStarted => ("✗", theme::ERROR),
+            TestRunState::Stopped | TestRunState::Interrupted => ("■", theme::WARNING),
+        };
+        let mut rows = self.note(glyph, &format!("{} · {}", test_runs::headline(run), test_runs::place(&run.progress)), color);
+        rows.pop();
+        rows.extend(self.note(" ", &run.command, theme::MUTED));
+        for test in &run.failures {
+            rows.pop();
+            rows.extend(self.note("✗", &format!("{}\n{}", test_runs::full_name(test), test.details), theme::ERROR));
+        }
+        if let Some(reason) = &run.reason {
+            rows.extend(self.note(" ", reason, theme::MUTED));
+        }
         rows
     }
 

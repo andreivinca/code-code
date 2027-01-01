@@ -631,6 +631,7 @@ mod tests {
             private_created: false,
             seen_branch: None,
             dropped_messages: Vec::new(),
+            tests: None,
         };
         let items = vec![
             item(ItemBody::UserMessage {

@@ -997,3 +997,19 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Consequences:** it holds only while that engine is connected, since nobody else wakes the agent, and
   is gone when the host starts again, until it is said again. A host from before this refuses it, and its threads keep the
   plain ring. It changes only what is shown: such a thread still counts as idle for closing and for agents that read its `status`.
+
+## D-50 The engine runs the tests, and a thread of their own keeps them
+
+- **Context:** an agent ran tests in its own shell: the user saw a command's output at most, several
+  agents tested at once on one machine, and the agent waited, or polled, for as long as they took.
+- **Decision:** the engine runs them (`Workspace::run_tests`), one run at a time on the machine, and a
+  project's plugin reads the tests from what the command prints. The runs an agent asks for go to one thread under its
+  own (`Request::OpenTests`), each as an item that follows it to its report, with no agent
+  working there. The agent ends its turn and is woken once, with the report. The engine saves who waits for
+  which run, so after a restart it can tell them that it was interrupted.
+- **Alternatives:** a thread whose agent runs the tests spends tokens on watching, and its words in
+  place of the result. A terminal tab shows the output but not the tests, and is gone with the
+  workspace. Keeping the reports in the asking thread would fill its conversation.
+- **Consequences:** a command code-code cannot read still runs, with its output and exit code only. Runs end
+  with their workspace, and with the thread that asked (D-40). Running them on another machine is planned over the same
+  mechanism ([plan](test-machines.md)).

@@ -72,7 +72,8 @@ The handshake's `instructions` are made for the caller, who is one of three:
   project or of another machine's Lead, runs in `auto` unless its call gives a
   `permission_mode`, so it doesn't wait for approvals the user, who talks to the Lead, does not see.
 
-Both kinds of agents of a chat are told how sending work to another thread wakes them, and any
+Both kinds of agents of a chat are told how sending work to another thread wakes them, those of a
+project with files that they test it with `run_tests`, and any
 caller working in a project hears of the project's memory, with its notes in a line each
 ([Project memory](#project-memory)).
 
@@ -128,6 +129,10 @@ work on workpc. Every tool that acts on a project takes it.
 | `get_status` | `project` | Project path and kind, status text, `language_server` while the project's language server starts, loads or indexes (`language`, `work`, `message`, `percentage`), open files, terminal tabs (including stable IDs and input capabilities), `bottom_panel` (all tabs and Debug sections), `navigation` (current location and available history directions), and `run`: its `state`, what it `starts`, `how`, the run menu's `options` (each section with its choices, `id`, `label`, `selected`), the plugin's `details` (for .NET: solution, startup projects, `project_details`, `launch_profile_details`; for Node.js: `package`, `package_manager`, `script`, `scripts`, `dependencies_installed`; for Go: `module`, `main_packages`, `startup`, `configuration`, `go`; for Rust: `workspace_root`, `target_dir`, `packages` with their `programs` (binaries and examples, each with its `choice` id), `startup`, `configuration`, `cargo`) and the last build's counts. |
 | `build` | `project`, `target` (`all` or `startup`), `rebuild`, `severity` (`all`, `error` or `warning`; default all), `max_diagnostics` (default 200), `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project`, `severity`, `max_diagnostics` | Build report of the last build. |
+| `run_tests` | `project`, `command` (default the usual one of the project's kind: `cargo test --workspace --no-fail-fast`) | Saves the documents and runs the command in the project's folder, once the runs asked for before it on the machine ended. Returns at once: `run_id`, `state`, `wakes_you` and `kept_in`. See [Testing](#testing). |
+| `list_test_runs` | `project` | `runs`, those that wait or run and the last 20 that ended, each with `run_id`, `state` (`queued`, `running`, `passed`, `failed`, `stopped`, `not_started`), `command`, `passed`, `failed`, `ignored` and `expected`; and `commands`, those known to test the project. |
+| `get_test_run` | `project`, `run_id` (default the last asked for), `lines` (default 0), `wait` (default false), `timeout_seconds` (default 600) | As `list_test_runs`, with `exit_code`, `took_ms`, `failures` (at most 50: `group`, `name`, `details`, each cut to its start) and `reason`, the end of the output when it failed and no test did. `lines` adds `output`, the last lines printed. |
+| `stop_test_run` | `project`, `run_id` (default the last asked for) | Ends the run with all it started, or takes it out of the queue. |
 | `start` | `project`, `options`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. Optionally choose run options in the same call (as `set_run_options`); choices are remembered. With `wait`, returns after the build: either the apps are running or the errors. |
 | `restart` | `project`, `options`, `debug`, `wait`, `timeout_seconds` | Validate optional run options, then stop and start. |
 | `stop` | `project` | Ends the build and all started apps; returns the build report. |
@@ -296,6 +301,19 @@ same threads. A call for a project of another machine runs there, like every pro
 
 An approval or a question the agent waits for (`status: "waiting_for_approval"`) is answered
 by the person in the Chat panel, or by an agent they gave that authority to (`answer_chat_request`).
+
+#### Testing
+
+`run_tests` is for agents and people alike: one run at a time goes on a machine, whoever asks, the
+others wait for their turn. When the agent of a chat's thread calls it, `wakes_you` is true: it ends
+its turn, and a message in its thread wakes it with the report. The run shows in the thread
+`kept_in`, named **Tests**, under its own, where no agent works meanwhile. Any other caller, one on
+another machine too, waits with `get_test_run` and `wait: true`.
+
+Stopping or closing the thread that asked, or closing its **Tests** thread, stops its runs. An agent
+whose run ended because code-code did is told so when code-code starts again. The tests
+themselves are read from the output of `cargo test`; of any other command, only how it
+ended and what it printed.
 
 #### Working together
 
@@ -492,6 +510,7 @@ for it instead of polling: start the app, then `wait_for_events` with `events: [
 | `thread_finished` | `thread_id`, `title`, `spawned_by`, `outcome` (what its agent reported, if it did), `stopped`: the agent of a thread of the project's chat ended its turn |
 | `thread_failed` | `thread_id`, `title`, `spawned_by`, `error`: its turn failed |
 | `thread_needs_answer` | `thread_id`, `title`, `spawned_by`, `requests`: it waits for these approvals or answers |
+| `test_run_ended` | `run_id`, `command`, `state`, `passed`, `failed`, `ignored`: a test run ended; `get_test_run` has its report |
 | `error` | `title`, `message`: something failed that the window shows the user (a file that cannot be saved, a branch git refuses, a remote project that cannot open) |
 
 Without `since`, only what happens after the call counts. Passing each answer's `next` as the

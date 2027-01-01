@@ -11,7 +11,7 @@
 //! ([`code_code_core::phone_notifications`]).
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::pending;
@@ -167,7 +167,7 @@ enum Heard {
 }
 
 /// Whether an agent was told something.
-enum Told {
+pub(crate) enum Told {
     Yes,
     /// Its thread is closed, archived or stopped by the user: it is left alone.
     LeftAlone,
@@ -448,9 +448,10 @@ impl Watcher {
         standing
     }
 
-    /// Have the stopped `thread` follow none, and stop those it started on other machines:
-    /// its own host stopped those it started there.
+    /// Have the stopped `thread` follow none, and stop its test runs and the threads it started
+    /// on other machines: its own host stopped those it started there.
     fn stop_followed_by(&self, thread: &str) {
+        let _ = self.ide.update(|ide| ide.stop_tests_of(thread));
         let followed = self.ide.read_with(Ide::followed_threads).unwrap_or_default();
         for followed in followed.into_iter().filter(|followed| followed.by == thread) {
             let _ = self.ide.update(|ide| ide.unfollow_thread(&followed.by, followed.machine.as_deref(), &followed.thread));
@@ -516,23 +517,29 @@ impl Watcher {
             None => client.clone(),
             Some(_) => run(connect(self.open_link(None).await?)).await?,
         };
-        run(async move {
-            let thread_id = ThreadId(thread);
-            let kept = match thread_workspace(&client, thread_id.clone()).await {
-                Ok(kept) => kept,
-                Err(error) if is_gone(&error) => return Ok(Told::Gone),
-                Err(error) => return Err(error),
-            };
-            let closed = kept.active_at_ms == Some(0) || kept.status == ThreadStatus::Archived;
-            let stopped = || async { anyhow::Ok(matches!(Standing::of(&outcome_of(&client, &thread_id).await?), Standing::Ended { ending: Ending::Stopped, .. })) };
-            if closed || stopped().await? {
-                return Ok(Told::LeftAlone);
-            }
-            client.request(Request::Enqueue { thread_id, text, attachments: Vec::new() }).await?;
-            Ok(Told::Yes)
-        })
-        .await
+        wake(client, thread, text).await
     }
+}
+
+/// Queue `text` for the agent of `thread` of the host `client` is connected to, which starts
+/// a turn when it rests.
+pub(crate) async fn wake(client: Client, thread: String, text: String) -> anyhow::Result<Told> {
+    run(async move {
+        let thread_id = ThreadId(thread);
+        let kept = match thread_workspace(&client, thread_id.clone()).await {
+            Ok(kept) => kept,
+            Err(error) if is_gone(&error) => return Ok(Told::Gone),
+            Err(error) => return Err(error),
+        };
+        let closed = kept.active_at_ms == Some(0) || kept.status == ThreadStatus::Archived;
+        let stopped = || async { anyhow::Ok(matches!(Standing::of(&outcome_of(&client, &thread_id).await?), Standing::Ended { ending: Ending::Stopped, .. })) };
+        if closed || stopped().await? {
+            return Ok(Told::LeftAlone);
+        }
+        client.request(Request::Enqueue { thread_id, text, attachments: Vec::new() }).await?;
+        Ok(Told::Yes)
+    })
+    .await
 }
 
 /// Show at the computer that the user's phone could not be told, for `error`.

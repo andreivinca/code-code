@@ -30,8 +30,8 @@ pub const CLOSE_CHAT_THREAD: &str = "close_chat_thread";
 pub const LEAD: &str = "@lead";
 
 /// Close `thread` of the chat of the project at `project` of this machine's `ide`, or of its
-/// Lead: its agent ends, and the workspace of its own it works in, with what runs there,
-/// unless another open thread works in it. Its files stay. The open threads started from
+/// Lead: its agent ends, with the test runs it asked for, and the workspace of its own it
+/// works in, with what runs there, unless another open thread works in it. Its files stay. The open threads started from
 /// it, by its agent or for the user's side questions, and those started from them, close so
 /// with it. While something of any of them still runs, or is unsaved, all stay open unless
 /// `stop` says to end that; answers what.
@@ -63,6 +63,9 @@ pub async fn close_here(ide: &Model<Ide>, project: Option<usize>, thread: Thread
         }
     }
     runtime::run(async move { ask_to_close(&client, asked_id, stop).await }).await?;
+    for (_, thread) in &closing {
+        ide.update(|ide| ide.stop_tests_of(&thread.id.0));
+    }
     for (owner, thread) in &ending {
         ide.update(|ide| ide.close_thread_workspace(owner, &thread.0));
     }

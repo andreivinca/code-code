@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, HashMap};
 use smol::channel::{Receiver, Sender, unbounded};
 
 use super::Ide;
-use crate::state::FollowedThread;
+use crate::state::{AwaitedTests, FollowedThread};
+
+/// What the thread test runs are kept in is titled.
+const TESTS: &str = "Tests";
 
 /// What of following lasts only as long as the engine.
 #[derive(Default)]
@@ -75,14 +78,50 @@ impl Ide {
 
     /// The agents of this machine's threads that are woken once a thread they sent work to is
     /// done, with the titles of those threads: what they wait for when they rest. One told of
-    /// an approval or a question there does not wait for that thread, as above.
+    /// an approval or a question there does not wait for that thread, as above. One that is
+    /// woken once its test runs end waits for the thread those are kept in.
     pub fn waited_threads(&self) -> BTreeMap<String, Vec<String>> {
         let mut waited: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for followed in self.state.borrow().followed_threads.iter().filter(|followed| followed.told.is_empty()) {
             let title = self.following.titles.get(&(followed.machine.clone(), followed.thread.clone()));
             waited.entry(followed.by.clone()).or_default().push(title.cloned().unwrap_or_default());
         }
+        for awaited in &self.state.borrow().awaited_tests {
+            waited.entry(awaited.by.clone()).or_default().push(TESTS.to_string());
+        }
         waited
+    }
+
+    /// The test runs whose end an agent is woken for, the one asked for last at the end.
+    pub fn awaited_tests(&self) -> Vec<AwaitedTests> {
+        self.state.borrow().awaited_tests.clone()
+    }
+
+    /// Have `awaited.by` be told once that run ends; saved.
+    pub fn await_tests(&mut self, awaited: AwaitedTests) {
+        let by = awaited.by.clone();
+        self.save_chats(|state| state.awaited_tests.push(awaited));
+        self.look_at_thread(None, &by);
+    }
+
+    /// The end of `run` was told to the agent that awaited it; saved.
+    pub fn told_of_tests(&mut self, run: &str) {
+        let Some(ix) = self.state.borrow().awaited_tests.iter().position(|awaited| awaited.run == run) else {
+            return;
+        };
+        let by = self.state.borrow().awaited_tests[ix].by.clone();
+        self.save_chats(|state| drop(state.awaited_tests.remove(ix)));
+        self.look_at_thread(None, &by);
+    }
+
+    /// Stop the test runs the agent of `thread` asked for, and those kept in it.
+    pub fn stop_tests_of(&mut self, thread: &str) {
+        let workspaces = self.loaded_here();
+        for awaited in self.awaited_tests().into_iter().filter(|awaited| awaited.by == thread || awaited.kept_in == thread) {
+            for workspace in &workspaces {
+                workspace.update(|workspace| workspace.stop_test_run_named(&awaited.run));
+            }
+        }
     }
 
     /// The followed `thread` of `machine` is titled `title` now.
@@ -100,9 +139,12 @@ impl Ide {
 
     /// Whether `thread` of this machine waits for the work of a thread it started: its own
     /// is not done while its agent rests. One told of an approval or a question there
-    /// waits no more until that is answered: the next move is its agent's.
+    /// waits no more until that is answered: the next move is its agent's. So does one whose
+    /// test runs go on.
     pub fn waits_for_its_threads(&self, thread: &str) -> bool {
-        self.state.borrow().followed_threads.iter().any(|followed| followed.by == thread && followed.started && followed.told.is_empty())
+        let state = self.state.borrow();
+        let runs_tests = state.awaited_tests.iter().any(|awaited| awaited.by == thread);
+        runs_tests || state.followed_threads.iter().any(|followed| followed.by == thread && followed.started && followed.told.is_empty())
     }
 
     /// The machine `name` is gone: nothing more is told of its threads.

@@ -77,6 +77,17 @@ impl FollowedThread {
     }
 }
 
+/// A test run an agent of this machine asked for, which it is told of once it ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedTests {
+    /// The thread of this machine whose agent asked for it.
+    pub by: String,
+    /// The thread the run is kept in, which that one's runs go to.
+    pub kept_in: String,
+    /// The run, as [`crate::events::TestRunId`] names it.
+    pub run: String,
+}
+
 /// A thread a folder's chat held active, as kept before chats were told apart by owner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveChatThread {

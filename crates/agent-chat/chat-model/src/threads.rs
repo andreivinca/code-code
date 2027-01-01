@@ -28,10 +28,10 @@ pub fn in_tree(thread: &Thread, active: bool) -> bool {
     in_history(thread) || (active && thread.parent.is_some() && thread.status != ThreadStatus::Archived)
 }
 
-/// The thread `thread` was started from: by its agent, or by the user for their side
-/// questions about it.
+/// The thread `thread` was started from: by its agent, by the user for their side
+/// questions about it, or for its test runs.
 pub fn started_by(thread: &Thread) -> Option<&ThreadId> {
-    thread.parent.as_ref().filter(|parent| parent.kind == ForkKind::Spawned || parent.aside).map(|parent| &parent.thread_id)
+    thread.parent.as_ref().filter(|parent| parent.kind == ForkKind::Spawned || parent.aside || thread.tests.is_some()).map(|parent| &parent.thread_id)
 }
 
 /// Those of `threads` started from `parent`, closed or not, in the order they were.

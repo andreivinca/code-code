@@ -8,6 +8,7 @@ mod codelldb;
 mod diagnostics;
 mod model;
 mod rust_analyzer;
+mod test_output;
 mod toolchain;
 
 use std::path::Path;

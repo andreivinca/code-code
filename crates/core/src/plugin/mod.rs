@@ -24,6 +24,7 @@ mod maker;
 mod registry;
 pub mod remote;
 mod run;
+mod test_output;
 pub mod thread_workspace;
 pub mod view;
 
@@ -42,6 +43,7 @@ pub use run::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugAdapter, DebugLaunch, DebugSetup, Diagnostic, ProgramChoice, RunChoice, RunMenu, RunSection,
     STARTUP_TITLE, StartPlan, save_text, saved_text, unknown_section,
 };
+pub use test_output::{TestName, TestOutcome, TestReader, TestReading};
 pub use thread_workspace::{ConfiguredThread, PreparedThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadContext, ThreadSettings};
 
 use crate::explorer::Node;
@@ -305,6 +307,23 @@ pub trait ProjectModel {
     fn build_plan(&self, scope: &BuildScope, rebuild: bool) -> anyhow::Result<BuildPlan> {
         let _ = (scope, rebuild);
         anyhow::bail!("{} cannot be built", self.name())
+    }
+
+    /// The command lines that run its tests, in its folder, the usual one first.
+    fn test_commands(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Reads the tests from the output of one of its test commands, also one typed by
+    /// hand; `None` when its tools do not print them in a way it knows.
+    fn test_reader(&self) -> Option<Box<dyn TestReader>> {
+        None
+    }
+
+    /// The folders of its tools that may be missing from the `PATH`, where test commands
+    /// look for them too.
+    fn tool_dirs(&self) -> Vec<PathBuf> {
+        Vec::new()
     }
 
     /// An error or warning the build printed on `line`.

@@ -139,7 +139,7 @@ fn written(value: &Value) -> String {
 }
 
 /// `text`, cut at [`REPLY_TOLD`].
-fn cut(text: &str) -> String {
+pub(crate) fn cut(text: &str) -> String {
     match text.char_indices().nth(REPLY_TOLD) {
         Some((end, _)) => format!("{}\n[cut here]", &text[..end]),
         None => text.to_string(),

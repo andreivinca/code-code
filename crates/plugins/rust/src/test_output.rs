@@ -1,0 +1,234 @@
+//! The tests in what `cargo test` printed: Cargo names each test program it runs, and the
+//! program its tests, then what the failed ones printed.
+//!
+//! ```text
+//!      Running unittests src/lib.rs (target/debug/deps/shop-0c5e2f6b6f1c8d1a)
+//! running 2 tests
+//! test cart::adds ... ok
+//! test cart::removes ... FAILED
+//!
+//! failures:
+//!
+//! ---- cart::removes stdout ----
+//! assertion failed
+//!
+//! failures:
+//!     cart::removes
+//!
+//! test result: FAILED. 1 passed; 1 failed; 0 ignored; ...
+//! ```
+
+use std::path::Path;
+
+use code_code_core::plugin::{TestName, TestOutcome, TestReader, TestReading};
+
+/// The line between the tests and what the failed ones printed, and again before their names.
+const FAILURES: &str = "failures:";
+
+/// What the test program adds to a test's name where it says how it ended, and not
+/// where it shows what it printed.
+const NAME_NOTES: [&str; 3] = [" - should panic", " - compile fail", " - compile"];
+
+#[derive(Default)]
+pub struct CargoTestReader {
+    /// What Cargo runs now: a package or a test file, or a package's documentation.
+    group: String,
+    part: Part,
+}
+
+/// The part of a test program's output the next line is in.
+#[derive(Default)]
+enum Part {
+    /// Before its tests, or after its result.
+    #[default]
+    Between,
+    Tests,
+    Failures(Failures),
+}
+
+/// What the failed tests printed, as far as it was read.
+#[derive(Default)]
+struct Failures {
+    /// Each test's name, and its lines.
+    tests: Vec<(String, Vec<String>)>,
+}
+
+impl TestReader for CargoTestReader {
+    fn read(&mut self, line: &str) -> Vec<TestReading> {
+        match &mut self.part {
+            Part::Between => self.read_between(line),
+            Part::Tests if line == FAILURES => {
+                self.part = Part::Failures(Failures::default());
+                Vec::new()
+            }
+            Part::Tests if is_result(line) => {
+                self.part = Part::Between;
+                Vec::new()
+            }
+            Part::Tests => ended(line).map(|(name, outcome)| TestReading::Ended { test: self.test(name), outcome }).into_iter().collect(),
+            Part::Failures(failures) if is_result(line) => {
+                let details = std::mem::take(failures).details();
+                self.part = Part::Between;
+                details.into_iter().map(|(name, text)| TestReading::Details { test: self.test(&name), text }).collect()
+            }
+            Part::Failures(failures) => {
+                failures.read(line);
+                Vec::new()
+            }
+        }
+    }
+}
+
+impl CargoTestReader {
+    fn read_between(&mut self, line: &str) -> Vec<TestReading> {
+        if let Some(group) = group(line) {
+            self.group = group;
+        } else if let Some(count) = expected(line) {
+            self.part = Part::Tests;
+            return vec![TestReading::Expected(count)];
+        }
+        Vec::new()
+    }
+
+    fn test(&self, name: &str) -> TestName {
+        TestName { group: self.group.clone(), name: name.to_string() }
+    }
+}
+
+impl Failures {
+    fn read(&mut self, line: &str) {
+        let header = line.strip_prefix("---- ").and_then(|rest| rest.strip_suffix(" stdout ----"));
+        match (header, self.tests.last_mut()) {
+            (Some(name), _) => self.tests.push((name.to_string(), Vec::new())),
+            (None, Some((_, lines))) => lines.push(line.to_string()),
+            (None, None) => {}
+        }
+    }
+
+    /// Each test with what it printed. The last one's lines go on into the list of names
+    /// under the last [`FAILURES`], which is the program's own.
+    fn details(mut self) -> Vec<(String, String)> {
+        if let Some((_, lines)) = self.tests.last_mut()
+            && let Some(names) = lines.iter().rposition(|line| line == FAILURES)
+        {
+            lines.truncate(names);
+        }
+        self.tests.into_iter().map(|(name, lines)| (name, lines.join("\n").trim_matches('\n').to_string())).collect()
+    }
+}
+
+/// What Cargo says on `line` that it runs next.
+fn group(line: &str) -> Option<String> {
+    let line = line.trim_start();
+    if let Some(package) = line.strip_prefix("Doc-tests ") {
+        return Some(format!("{package} (documentation)"));
+    }
+    let (_, program) = line.strip_prefix("Running ")?.strip_suffix(')')?.rsplit_once('(')?;
+    let file = program.rsplit(['/', '\\']).next()?;
+    let name = Path::new(file).file_stem()?.to_str()?;
+    Some(name.rsplit_once('-').map_or(name, |(name, _hash)| name).to_string())
+}
+
+/// How many tests a test program says on `line` that it runs.
+fn expected(line: &str) -> Option<usize> {
+    let count = line.strip_prefix("running ")?;
+    count.strip_suffix(" tests").or_else(|| count.strip_suffix(" test"))?.parse().ok()
+}
+
+fn is_result(line: &str) -> bool {
+    line.starts_with("test result: ")
+}
+
+/// The test that ended on `line`, and how.
+fn ended(line: &str) -> Option<(&str, TestOutcome)> {
+    let (name, said) = line.strip_prefix("test ")?.rsplit_once(" ... ")?;
+    let outcome = match said.split([' ', ',']).next()? {
+        "ok" => TestOutcome::Passed,
+        "FAILED" => TestOutcome::Failed,
+        "ignored" => TestOutcome::Ignored,
+        _ => return None,
+    };
+    Some((NAME_NOTES.iter().find_map(|note| name.strip_suffix(note)).unwrap_or(name), outcome))
+}
+
+#[cfg(test)]
+mod tests {
+    use code_code_core::plugin::{TestName, TestOutcome, TestReader as _, TestReading};
+
+    use super::CargoTestReader;
+
+    /// What Cargo 1.100 printed, its warnings left out.
+    const OUTPUT: &str = r"   Compiling shop v0.1.0 (/w/shop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s
+     Running unittests src/lib.rs (target/debug/deps/my_shop-0c5e2f6b6f1c8d1a)
+
+running 4 tests
+test cart::adds ... ok
+test cart::slow ... ignored, needs a server
+test cart::panics - should panic ... FAILED
+test cart::removes ... FAILED
+
+failures:
+
+---- cart::panics stdout ----
+note: test did not panic as expected
+
+---- cart::removes stdout ----
+failures:
+test result of mine
+
+failures:
+    cart::panics
+    cart::removes
+
+test result: FAILED. 1 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
+     Running tests\orders.rs (target\debug\deps\orders-91f0c1.exe)
+
+running 1 test
+test cart::adds ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests my_shop
+
+running 1 test
+test src/lib.rs - Cart (line 5) - compile ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+";
+
+    fn test(group: &str, name: &str) -> TestName {
+        TestName { group: group.into(), name: name.into() }
+    }
+
+    #[test]
+    fn reads_each_programs_tests_and_what_the_failed_ones_printed() {
+        let mut reader = CargoTestReader::default();
+        let readings: Vec<TestReading> = OUTPUT.lines().flat_map(|line| reader.read(line)).collect();
+        let ended = |group: &str, name: &str, outcome| TestReading::Ended { test: test(group, name), outcome };
+        let details = |name: &str, text: &str| TestReading::Details { test: test("my_shop", name), text: text.into() };
+        let wanted = [
+            TestReading::Expected(4),
+            ended("my_shop", "cart::adds", TestOutcome::Passed),
+            ended("my_shop", "cart::slow", TestOutcome::Ignored),
+            ended("my_shop", "cart::panics", TestOutcome::Failed),
+            ended("my_shop", "cart::removes", TestOutcome::Failed),
+            details("cart::panics", "note: test did not panic as expected"),
+            details("cart::removes", "failures:\ntest result of mine"),
+            TestReading::Expected(1),
+            ended("orders", "cart::adds", TestOutcome::Passed),
+            TestReading::Expected(1),
+            ended("my_shop (documentation)", "src/lib.rs - Cart (line 5)", TestOutcome::Passed),
+        ];
+        assert_eq!(readings, wanted);
+    }
+
+    #[test]
+    fn a_build_that_fails_has_no_tests() {
+        let mut reader = CargoTestReader::default();
+        let output = "error[E0425]: cannot find value `y` in this scope\nerror: could not compile `shop` (lib test) due to 1 previous error";
+        assert!(output.lines().all(|line| reader.read(line).is_empty()));
+    }
+}

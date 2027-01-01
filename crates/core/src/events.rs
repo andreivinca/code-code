@@ -3,6 +3,7 @@
 //! receiver and then reads the state they name again.
 
 use std::cell::RefCell;
+use std::fmt;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -36,6 +37,10 @@ pub struct DocumentId(u64);
 /// Identifies a terminal for as long as it is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TerminalId(u64);
+
+/// Identifies a test run, also once it ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TestRunId(u64);
 
 /// Identifies a frontend of the engine: a window, or a window of another machine
 /// connected to it. Changes it makes say it was the one.
@@ -71,6 +76,19 @@ impl TerminalId {
 
     pub fn as_u64(self) -> u64 {
         self.0
+    }
+}
+
+impl TestRunId {
+    pub(crate) fn next() -> Self {
+        Self(next_id())
+    }
+}
+
+/// As people and agents name it.
+impl fmt::Display for TestRunId {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 

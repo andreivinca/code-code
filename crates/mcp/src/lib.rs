@@ -21,7 +21,7 @@ mod window;
 use std::net::{Ipv4Addr, TcpListener};
 use std::rc::Rc;
 
-use code_code_chat::follow;
+use code_code_chat::{follow, test_runs};
 use code_code_core::Ide;
 use code_code_core::plugin::remote::AgentTools;
 use code_code_core::runtime::{self, Model};
@@ -85,6 +85,7 @@ pub fn serve(ide: &Model<Ide>) -> anyhow::Result<()> {
     server::serve(listener, Router::new(calls, plugin_tools(ide), window::definitions(), offered))?;
     ide.update(|ide| ide.serves_mcp(port));
     follow::resume(ide);
+    test_runs::resume(ide);
     let ide = ide.downgrade();
     let threads = Rc::new(Threads::of_host());
     runtime::spawn(async move {

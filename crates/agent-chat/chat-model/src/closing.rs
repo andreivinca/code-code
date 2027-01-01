@@ -12,10 +12,11 @@ use loft_protocol::{Request, Response, Thread, ThreadActivity, ThreadId, ThreadS
 use serde_json::Value;
 
 use crate::active::now_ms;
+use crate::test_runs::place;
 use crate::threads::{row_title, started_by};
 
 /// What of `thread` ends when it closes, for people, one line each: what its agent does,
-/// waits for or is to do.
+/// waits for or is to do, and the test runs kept in it.
 pub fn still_running(thread: &Thread) -> Vec<String> {
     let at_work = match thread.status {
         ThreadStatus::Running => Some("Its agent, which is working".to_owned()),
@@ -25,7 +26,8 @@ pub fn still_running(thread: &Thread) -> Vec<String> {
     let resuming = thread.limit.as_ref().is_some_and(|limit| limit.resume);
     let resumes = resuming.then(|| "Its agent, which carries on when its usage limit resets".to_owned());
     let background = thread.in_background().into_iter().map(|what| format!("In the background: {what}"));
-    at_work.into_iter().chain(resumes).chain(background).collect()
+    let tests = thread.tests.iter().flat_map(|tests| &tests.under_way).map(|run| format!("Tests on {}", place(run)));
+    at_work.into_iter().chain(resumes).chain(background).chain(tests).collect()
 }
 
 /// What is `running` of `child`, which closes with the thread it was started from, for
@@ -339,7 +341,7 @@ impl Question {
 
 #[cfg(test)]
 mod tests {
-    use loft_protocol::LimitStop;
+    use loft_protocol::{LimitStop, TestProgress, TestRunState, ThreadTests};
 
     use super::*;
 
@@ -487,6 +489,14 @@ mod tests {
         idle.status = ThreadStatus::Running;
         assert_eq!(still_running(&idle), ["Its agent, which is working", "In the background: npm run dev"]);
         assert_eq!(still_running(&thread(ThreadStatus::WaitingApproval)).len(), 1);
+    }
+
+    #[test]
+    fn a_thread_says_which_test_runs_end_with_it() {
+        let mut tests = thread(ThreadStatus::Idle);
+        let run = TestProgress { run_id: "1".into(), place: None, state: TestRunState::Queued, passed: 0, failed: 0, ignored: 0, expected: 0 };
+        tests.tests = Some(ThreadTests { under_way: vec![run], last: None });
+        assert_eq!(still_running(&tests), ["Tests on this machine"]);
     }
 
     #[test]

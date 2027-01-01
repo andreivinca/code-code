@@ -467,3 +467,22 @@ fn opening_a_file_from_another_thread_also_routes_its_chat() {
     assert_eq!(agent.ide.read().selected_thread(), Some("t1"));
     assert_eq!(agent.ide.update(Ide::take_chat_selection), Some(code_code_core::ide::ChatSelection::Reveal("t1".into())));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_caller_of_no_thread_runs_tests_and_waits_for_their_report() {
+    let scratch = Scratch::new("run-tests");
+    let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+    ide.update(|ide| ide.open_project(scratch.0.clone())).unwrap();
+    let call = |tool: Tool, args: Value| runtime::block_on(call_tool(&ide, ToolId::Server(tool), &ToolArgs::new(args), Asker::Free { home: None }, None));
+    assert!(call(Tool::GetTestRun, json!({})).is_err() && call(Tool::RunTests, json!({})).is_err(), "a folder has no usual command");
+    let asked = call(Tool::RunTests, json!({ "command": "echo one; echo two; exit 2" })).unwrap();
+    assert_eq!((&asked["wakes_you"], &asked["kept_in"]), (&json!(false), &Value::Null));
+    let report = call(Tool::GetTestRun, json!({ "run_id": asked["run_id"], "wait": true, "timeout_seconds": 20, "lines": 1 })).unwrap();
+    assert_eq!((&report["state"], &report["exit_code"], &report["output"]), (&json!("failed"), &json!(2), &json!("two")));
+    let listed = call(Tool::ListTestRuns, json!({})).unwrap();
+    assert_eq!((&listed["runs"][0]["run_id"], &listed["commands"]), (&asked["run_id"], &json!([])));
+    assert!(call(Tool::StopTestRun, json!({})).is_err(), "it ended");
+    let heard = call(Tool::WaitForEvents, json!({ "events": ["test_run_ended"], "since": 0, "timeout_seconds": 10 })).unwrap();
+    assert_eq!((&heard["events"][0]["run_id"], &heard["events"][0]["state"]), (&asked["run_id"], &json!("failed")));
+}

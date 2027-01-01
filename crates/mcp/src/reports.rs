@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use code_code_chat::test_runs::state_of;
 use code_code_core::Ide;
 use code_code_core::explorer::NodeKind;
 use code_code_core::ide::{Happening, What};
@@ -638,6 +639,7 @@ pub fn happening_name(what: &What) -> &'static str {
         What::BranchSwitched { .. } => "branch_switched",
         What::DiagnosticsChanged { .. } => "diagnostics_changed",
         What::Error { .. } => "error",
+        What::TestRunEnded { .. } => "test_run_ended",
         What::ThreadFinished { .. } => THREAD_FINISHED,
         What::ThreadFailed { .. } => THREAD_FAILED,
         What::ThreadNeedsAnswer { .. } => THREAD_NEEDS_ANSWER,
@@ -667,6 +669,14 @@ pub fn happening_json(happening: &Happening) -> Value {
         What::BranchSwitched { branch } => json!({ "branch": branch }),
         What::DiagnosticsChanged { errors, warnings } => json!({ "errors": errors, "warnings": warnings }),
         What::Error { title, message } => json!({ "title": title, "message": message }),
+        What::TestRunEnded { run, command, end, counts } => json!({
+            "run_id": run.to_string(),
+            "command": command,
+            "state": state_of(end),
+            "passed": counts.passed,
+            "failed": counts.failed,
+            "ignored": counts.ignored,
+        }),
         What::ThreadFinished { thread, outcome, stopped } => json!({ "thread_id": thread.id, "title": thread.title, "spawned_by": thread.spawned_by, "outcome": outcome, "stopped": stopped }),
         What::ThreadFailed { thread, error } => json!({ "thread_id": thread.id, "title": thread.title, "spawned_by": thread.spawned_by, "error": error }),
         What::ThreadNeedsAnswer { thread, requests } => json!({ "thread_id": thread.id, "title": thread.title, "spawned_by": thread.spawned_by, "requests": requests }),

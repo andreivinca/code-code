@@ -27,6 +27,7 @@ mod tab_list;
 mod terminals;
 #[cfg(test)]
 mod test_support;
+mod test_runs;
 mod watch;
 mod work;
 
@@ -56,6 +57,7 @@ pub use run::{BuildReport, BuildState, RunState};
 pub use state::{ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
 pub use tab_list::TabList;
 pub use terminals::TerminalAction;
+pub use test_runs::{TestCase, TestCounts, TestRun, TestRunEnd, TestRunState};
 
 use crate::debugger::Breakpoints;
 use crate::events::{Event, Events, WorkspaceId};
@@ -65,6 +67,7 @@ use crate::project::Project;
 use crate::runtime::{Task, WeakModel};
 use crate::state::SharedState;
 use crate::terminal::Terminal;
+use crate::test_queue::TestQueue;
 use code_intelligence::ServerState;
 use debug::DebugSession;
 use debug::breakpoints::DebugMarks;
@@ -72,6 +75,7 @@ use debug::view::DebugViewSource;
 use listing::Listing;
 use navigation::NavigationHistory;
 use run::RunSession;
+use test_runs::TestRuns;
 use watch::{FsChange, PendingFsChanges};
 
 /// What should have the keyboard, as the engine last asked for it.
@@ -133,6 +137,7 @@ pub struct Workspace {
     running: Option<Running>,
     plugin_work: PluginWork,
     run: RunSession,
+    test_runs: TestRuns,
     /// The apps F5 started under the debugger.
     debug: DebugSession,
     /// Breakpoints and the current statement, which the editors draw.
@@ -167,7 +172,8 @@ pub struct Workspace {
 impl Workspace {
     /// A project's workspace, keeping `session`, with a shell in its terminal panel.
     /// `project` is `None` only for the start page a frontend shows while no project is open.
-    pub(crate) fn new(this: WeakModel<Workspace>, project: Option<Project>, session: Session, events: Events, state: SharedState) -> Self {
+    /// Its test runs take their turns in `tests`.
+    pub(crate) fn new(this: WeakModel<Workspace>, project: Option<Project>, session: Session, events: Events, state: SharedState, tests: TestQueue) -> Self {
         let (fs_events, fs_task) = Self::listen_for_fs_changes(this.clone());
         let mut workspace = Self {
             id: WorkspaceId::next(),
@@ -191,6 +197,7 @@ impl Workspace {
             running: None,
             plugin_work: PluginWork::default(),
             run: RunSession::default(),
+            test_runs: TestRuns::new(tests),
             debug: DebugSession::default(),
             marks: DebugMarks::default(),
             debug_view: DebugView::default(),
@@ -226,6 +233,7 @@ impl Workspace {
         self.persist();
         self.end_debugging();
         self.kill_all_terminals();
+        self.test_runs.stop_all();
         self.stop_language_server();
         self.watcher = None;
         self.branch_poll = None;

@@ -167,7 +167,7 @@ impl Workspace {
 
     /// Save the documents with unsaved changes, so what builds or starts is what the
     /// editors show. When one is not saved, nothing starts and the user is told why.
-    fn save_before_running(&mut self) -> anyhow::Result<()> {
+    pub(super) fn save_before_running(&mut self) -> anyhow::Result<()> {
         self.save_all().map_err(|failures| self.reported(format!("Nothing was started: {}", super::documents::describe_failures(&failures))))
     }
 

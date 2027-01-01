@@ -30,6 +30,11 @@ export const tools: Groups = {
     stop: "End the build and every started app.",
     set_run_options:
       "Choose what the run menu offers: a startup project or profile, a script, a binary, Debug or Release.",
+    run_tests:
+      "Run the project’s tests, one run at a time on the machine. The agent that asks is woken with the report.",
+    list_test_runs: "List the test runs that wait, run or ended, with how many tests passed and failed.",
+    get_test_run: "Read the report of a test run: the tests that failed, with what they printed.",
+    stop_test_run: "Stop a test run, or take it out of the queue.",
     create_startup_configuration:
       "Save a named startup profile for one or more runnable projects of a .NET solution.",
   },

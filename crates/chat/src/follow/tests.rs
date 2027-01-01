@@ -13,6 +13,7 @@ use code_code_core::ide::{Attended, What};
 use code_code_core::plugin::Plugins;
 use code_code_core::runtime::{self, Model};
 use code_code_core::state::FollowedThread;
+use code_code_core::workspace::Workspace;
 use futures::{SinkExt as _, StreamExt as _};
 use loft_config::Paths;
 use loft_harness::{Capabilities, Harness, HarnessEvent, SessionCommand, SessionConfig, SessionHandle};
@@ -40,7 +41,7 @@ const BUFFER: usize = 64 * 1024;
 const HOST_SETTINGS: &str = "[titles]\ngenerate = false\n\n[threads]\nsuggest_next = false\n";
 
 /// The message the agent works on until it is stopped.
-const HANG: &str = "hang";
+pub(crate) const HANG: &str = "hang";
 /// The message the agent asks for an approval for, then ends its turn.
 const ASK: &str = "ask";
 /// The message whose turn fails.
@@ -128,11 +129,11 @@ fn link_to(host: &Arc<Host>) -> anyhow::Result<ChatLink> {
 }
 
 /// An engine whose chat host runs inside the test.
-struct Fixture {
-    ide: Model<Ide>,
+pub(crate) struct Fixture {
+    pub(crate) ide: Model<Ide>,
     chat: Chat,
     /// The folder holding the host's state and the threads' work, removed with the fixture.
-    _home: tempfile::TempDir,
+    home: tempfile::TempDir,
 }
 
 impl Fixture {
@@ -149,7 +150,13 @@ impl Fixture {
         };
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         ide.update(|ide| ide.reach_chat_here(move || link_to(&host)));
-        Self { ide, chat: Chat { dir: work.to_string_lossy().into_owned(), owner: None, elsewhere: Vec::new() }, _home: home }
+        Self { ide, chat: Chat { dir: work.to_string_lossy().into_owned(), owner: None, elsewhere: Vec::new() }, home }
+    }
+
+    /// The workspace of a project in the threads' folder.
+    pub(crate) fn project(&self) -> Model<Workspace> {
+        let opened = self.ide.update(|ide| ide.open_project(self.home.path().join("work"))).unwrap();
+        self.ide.read().projects()[opened.index].workspace().unwrap().clone()
     }
 
     async fn link(&self) -> ChatLink {
@@ -157,7 +164,7 @@ impl Fixture {
         opening.await.unwrap()
     }
 
-    async fn request(&self, request: Request) {
+    pub(crate) async fn request(&self, request: Request) {
         let link = self.link().await;
         run(async move { Ok(connect(link).await?.request(request).await?) }).await.unwrap();
     }
@@ -169,7 +176,7 @@ impl Fixture {
     }
 
     /// A new thread working on `text`, started by the agent of `by`, if any, which follows it.
-    async fn start(&self, text: &str, by: Option<&str>) -> String {
+    pub(crate) async fn start(&self, text: &str, by: Option<&str>) -> String {
         let start = Start { agent: DEFAULT_AGENT.to_string(), new: NewThread::Lead, permission_mode: None, started_by: by.map(str::to_string) };
         let sent = self.send(Thread::New(start), text).await;
         self.followed(&sent, by);
@@ -193,13 +200,13 @@ impl Fixture {
         follow(&self.ide, followed);
     }
 
-    async fn read(&self, thread: &str) -> Value {
+    pub(crate) async fn read(&self, thread: &str) -> Value {
         let transcript = Some(loft_protocol::ReadDetail::Summary);
         threads::read(self.link().await, self.chat.clone(), Some(thread.to_string()), transcript).await.unwrap()
     }
 
     /// Wait until `thread` reads as `wanted`, which `what` says.
-    async fn until(&self, what: &str, thread: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+    pub(crate) async fn until(&self, what: &str, thread: &str, wanted: impl Fn(&Value) -> bool) -> Value {
         let deadline = Instant::now() + PATIENCE;
         loop {
             let outcome = self.read(thread).await;
@@ -212,7 +219,7 @@ impl Fixture {
     }
 
     /// Wait until `thread` rests after its turn `turns`.
-    async fn rests_after(&self, thread: &str, turns: u64) -> Value {
+    pub(crate) async fn rests_after(&self, thread: &str, turns: u64) -> Value {
         self.until(&format!("turn {turns} ended"), thread, |outcome| outcome["turns"] == turns && outcome["last_turn"]["status"] != "running").await
     }
 
@@ -221,11 +228,11 @@ impl Fixture {
     }
 }
 
-fn play<F: Future<Output = ()>>(play: impl FnOnce(Fixture) -> F) {
+pub(crate) fn play<F: Future<Output = ()>>(play: impl FnOnce(Fixture) -> F) {
     runtime::block_on(play(Fixture::new()));
 }
 
-fn said(outcome: &Value) -> &str {
+pub(crate) fn said(outcome: &Value) -> &str {
     outcome["transcript"].as_str().unwrap()
 }
 

@@ -36,6 +36,7 @@ impl Workspace {
                 TerminalKind::Run(name) => work.lines.push(format!("The app {name}")),
             }
         }
+        work.lines.extend(self.test_runs.active_commands().map(|command| format!("The tests: {command}")));
         work.lines.extend(self.running.as_ref().map(|running| running.what.clone()));
         work.lines.extend(self.buffers().filter(|doc| doc.is_dirty()).map(|doc| format!("Unsaved changes in {}, which are lost", doc.title)));
         work

@@ -59,6 +59,7 @@ use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{LocalFuture, Model, WeakModel};
 use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable};
+use crate::test_queue::TestQueue;
 use crate::workspace::{Focus, Session, Workspace};
 use attached::AttachedCore;
 use following::Following;
@@ -97,6 +98,8 @@ pub struct Ide {
     frontend: FrontendId,
     /// What happened in the projects, for agents that wait for it.
     activity: Model<Activity>,
+    /// Where the test runs of all workspaces take their turns.
+    tests: TestQueue,
     /// Which threads agents follow, besides what the state keeps of it.
     following: Following,
     /// What of the last session could not be brought back, told to the user by
@@ -240,6 +243,7 @@ impl Ide {
             tools_checked: Vec::new(),
             frontend: FrontendId::next(),
             activity: activity.clone(),
+            tests: TestQueue::default(),
             following: Following::default(),
             not_restored,
             core,
@@ -347,8 +351,8 @@ impl Ide {
     }
 
     fn new_workspace(&self, project: Option<project::Project>, session: Session) -> Model<Workspace> {
-        let (events, state) = (self.events.clone(), self.state.clone());
-        let workspace = Model::new_cyclic(|this| Workspace::new(this, project, session, events, state));
+        let (events, state, tests) = (self.events.clone(), self.state.clone(), self.tests.clone());
+        let workspace = Model::new_cyclic(|this| Workspace::new(this, project, session, events, state, tests));
         self.activity.update(|activity| activity.opened(&workspace.read()));
         workspace
     }

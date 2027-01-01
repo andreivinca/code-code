@@ -22,5 +22,6 @@ pub mod reports;
 pub mod scope;
 pub mod spawned;
 pub mod stats;
+pub mod test_runs;
 pub mod threads;
 pub mod turns;

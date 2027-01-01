@@ -43,6 +43,44 @@ impl Tool {
                     "timeout_seconds": timeout(defaults::BUILD_TIMEOUT),
                 }), &[]),
             }),
+            Tool::RunTests => json!({
+                "name": name,
+                "title": "Run tests",
+                "description": "Run the project's tests, in place of running them in a shell: in its folder, with the files as they are (unsaved documents are saved first), once the runs before it on this machine ended, since they take turns. Answers at once with run_id and state. When you are the agent of a thread, wakes_you says that a message starting with [code-code, not the user] tells you how it went: end your turn meanwhile, and do not poll. The run shows in the thread named Tests under yours (kept_in). Otherwise wait with get_test_run.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "command": { "type": "string", "description": "The command line, run in the system's shell, e.g. to run only some tests. Default: the usual one of the project's kind (cargo test --workspace --no-fail-fast); a kind without one needs it." },
+                }), &[]),
+            }),
+            Tool::ListTestRuns => json!({
+                "name": name,
+                "title": "List test runs",
+                "description": "The project's test runs, the oldest first: those that wait or run, and the last that ended, each with run_id, state (queued, running, passed, failed, stopped, not_started), command and how many tests passed, failed, were ignored and are expected; and commands, those known to test the project.",
+                "inputSchema": schema(json!({ "project": project() }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::GetTestRun => json!({
+                "name": name,
+                "title": "Get test run",
+                "description": "How a test run stands: as list_test_runs, with exit_code, took_ms, the tests that failed (failures: group, name, details, what each printed) and reason, the end of the output when it failed and no test did. With lines, output has the last lines the command printed. With wait=true it first waits until the run ended or timeout_seconds passed.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "run_id": { "type": "string", "description": "The run, as run_tests or list_test_runs names it. Default: the last one asked for." },
+                    "lines": { "type": "integer", "minimum": 0, "description": "Lines of the output to return, from its end (default 0).", "default": 0 },
+                    "wait": wait("the run ends", false),
+                    "timeout_seconds": timeout(defaults::TESTS_TIMEOUT),
+                }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::StopTestRun => json!({
+                "name": name,
+                "title": "Stop test run",
+                "description": "Stop a test run with everything it started, or take it out of the queue.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "run_id": { "type": "string", "description": "The run, as run_tests or list_test_runs names it. Default: the last one asked for." },
+                }), &[]),
+            }),
             Tool::GetBuildErrors => json!({
                 "name": name,
                 "title": "Get build errors",
@@ -767,10 +805,10 @@ impl Tool {
             Tool::WaitForEvents => json!({
                 "name": name,
                 "title": "Wait for events",
-                "description": "Wait until something happens in a project, in the workspace the call acts on (a thread's agent's own), instead of polling, and report it: build_started, build_finished (result, errors, warnings), app_started, app_exited (exit_code), app_ready (url), debugger_paused (app, reason, file, line), debugger_resumed, terminal_closed (a shell's tab closed), file_edited (got unsaved changes, in a window or by an agent), file_saved, branch_switched, diagnostics_changed (errors, warnings: the language server finds another number of them in the code; get_diagnostics lists them), error (title, message: something failed and the window showed it). Named in `events`, also what happens in the project's chat threads (in every thread of the machine with project \"@lead\"): thread_finished (its agent ended its turn: thread_id, title, spawned_by, outcome when it reported one, stopped), thread_failed (error), thread_needs_answer (requests: what it asks); a thread whose agent rests while threads it started work is not finished. You need no wait for a thread you sent a message to: you are told in your own thread. Returns as soon as there are events, or at the timeout with none. Each event has a seq; pass the returned next as since in the following call so nothing is missed in between (without since, only what happens after the call counts). missed_some says events older than since were dropped. closed says the workspace closed, which ends the wait.",
+                "description": "Wait until something happens in a project, in the workspace the call acts on (a thread's agent's own), instead of polling, and report it: build_started, build_finished (result, errors, warnings), app_started, app_exited (exit_code), app_ready (url), debugger_paused (app, reason, file, line), debugger_resumed, terminal_closed (a shell's tab closed), file_edited (got unsaved changes, in a window or by an agent), file_saved, branch_switched, diagnostics_changed (errors, warnings: the language server finds another number of them in the code; get_diagnostics lists them), error (title, message: something failed and the window showed it), test_run_ended (run_id, command, state, passed, failed, ignored; get_test_run has the report). Named in `events`, also what happens in the project's chat threads (in every thread of the machine with project \"@lead\"): thread_finished (its agent ended its turn: thread_id, title, spawned_by, outcome when it reported one, stopped), thread_failed (error), thread_needs_answer (requests: what it asks); a thread whose agent rests while threads it started work is not finished. You need no wait for a thread you sent a message to: you are told in your own thread. Returns as soon as there are events, or at the timeout with none. Each event has a seq; pass the returned next as since in the following call so nothing is missed in between (without since, only what happens after the call counts). missed_some says events older than since were dropped. closed says the workspace closed, which ends the wait.",
                 "inputSchema": schema(json!({
                     "project": project(),
-                    "events": { "type": "array", "items": { "type": "string", "enum": ["build_started", "build_finished", "app_started", "app_exited", "app_ready", "debugger_paused", "debugger_resumed", "terminal_closed", "file_edited", "file_saved", "branch_switched", "diagnostics_changed", "error", "thread_finished", "thread_failed", "thread_needs_answer"] }, "description": "Only these events (default all but the thread_ ones)." },
+                    "events": { "type": "array", "items": { "type": "string", "enum": ["build_started", "build_finished", "app_started", "app_exited", "app_ready", "debugger_paused", "debugger_resumed", "terminal_closed", "file_edited", "file_saved", "branch_switched", "diagnostics_changed", "error", "test_run_ended", "thread_finished", "thread_failed", "thread_needs_answer"] }, "description": "Only these events (default all but the thread_ ones)." },
                     "since": { "type": "integer", "minimum": 0, "description": "Report events from this seq on: next of the previous call, or next_event of get_editor_context." },
                     "timeout_seconds": timeout(defaults::EVENTS_TIMEOUT),
                 }), &[]),

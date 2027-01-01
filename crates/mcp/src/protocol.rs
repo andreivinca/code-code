@@ -39,6 +39,12 @@ const RUNS: &str = "`build` compiles and returns the compiler errors and warning
 the project starts (`get_status` run.options) and runs it, each app in its own terminal tab; read their \
 output with `get_terminal_output` and end them with `stop`.";
 
+/// What the agent of a chat's thread, whose project has files, is told of testing it.
+const TESTING: &str = "Run the project's tests with `run_tests` rather than in a shell of your own: runs take turns on the machine, \
+and the user sees them in the thread named Tests under yours. Give a `command` that runs only the tests your change touches, \
+when you know them. Once you have nothing else to do, end your turn: a message starting with \"[code-code, not the user]\" \
+wakes you with the report.";
+
 /// What a caller whose project has terminals hears of them.
 const TERMINALS: &str = "Use `list_terminals` for every bottom-panel tab and its stable id, `open_terminal` for a new shell, and \
 `execute_terminal_command` or `send_terminal_input` for an existing live PTY. Submitted input runs asynchronously; read its output \
@@ -221,6 +227,9 @@ pub(crate) fn instructions(calling: &Calling) -> String {
         Role::External => {}
     }
     if calling.role != Role::External {
+        if calling.caller.as_ref().is_some_and(|caller| caller.has(Feature::Files)) {
+            parts.push(TESTING.to_string());
+        }
         parts.push(SENDING_WORK.to_string());
         parts.push(IMAGES.to_string());
     }

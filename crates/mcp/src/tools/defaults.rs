@@ -3,6 +3,8 @@
 
 /// Seconds to wait at most for a build, and for what it starts.
 pub(crate) const BUILD_TIMEOUT: u64 = 600;
+/// Seconds to wait at most for a test run to end.
+pub(crate) const TESTS_TIMEOUT: u64 = 600;
 /// Seconds to wait at most for an agent to finish its turn.
 pub(crate) const CHAT_TIMEOUT: u64 = 600;
 /// Seconds to wait at most for an app to pause.

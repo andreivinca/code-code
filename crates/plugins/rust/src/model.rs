@@ -9,13 +9,14 @@ use code_code_core::explorer::{dir_id, file_id};
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProgramChoice, ProjectFolder, ProjectModel, RowAction, RowCommand,
-    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan,
+    RunChoice, RunMenu, Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, TestReader,
 };
 use code_code_core::{explorer, paths};
 use serde_json::{Value, json};
 
 use crate::cargo::{Fingerprint, Package, Program, ProgramKind, Workspace};
 use crate::diagnostics::parse_diagnostic;
+use crate::test_output::CargoTestReader;
 use crate::{codelldb, rust_analyzer, toolchain};
 
 /// Cargo's `release` profile (`--release`).
@@ -260,6 +261,19 @@ impl ProjectModel for RustProject {
             }
         };
         self.cargo_build(&rest)
+    }
+
+    /// All the tests of the workspace, going on after a package whose tests fail.
+    fn test_commands(&self) -> Vec<String> {
+        vec!["cargo test --workspace --no-fail-fast".to_string()]
+    }
+
+    fn test_reader(&self) -> Option<Box<dyn TestReader>> {
+        Some(Box::new(CargoTestReader::default()))
+    }
+
+    fn tool_dirs(&self) -> Vec<PathBuf> {
+        toolchain::find_cargo().and_then(|cargo| cargo.parent().map(Path::to_path_buf)).into_iter().collect()
     }
 
     fn parse_diagnostic(&self, line: &str) -> Option<Diagnostic> {

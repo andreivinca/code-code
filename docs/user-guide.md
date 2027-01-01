@@ -612,6 +612,14 @@ The buttons next to it show what can be done now:
 
 After a failed build, double-click an error line in the Build tab to jump to it.
 
+### Tests
+
+An agent tests the project with code-code's `run_tests`. The run shows in a thread named **Tests**
+under the agent's own: a card says how it stands, how many tests passed and which failed, with
+what they printed. One run goes on at a time on a machine; the others wait for their turn. The agent
+rests meanwhile, and goes on by itself once the run ended. Write in the **Tests** thread to ask
+about a run. Stopping or closing either thread stops its runs.
+
 ## Debugging
 
 - F5 runs the apps under [netcoredbg](https://github.com/Samsung/netcoredbg); Ctrl+F5 runs them

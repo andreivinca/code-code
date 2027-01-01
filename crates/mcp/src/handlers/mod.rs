@@ -21,6 +21,7 @@ mod run;
 mod symbols;
 mod target;
 mod terminals;
+mod test_runs;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -160,6 +161,10 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::GetStatus => projects::get_status(here()?),
         Tool::GetBuildErrors => run::get_build_errors(here()?, args),
         Tool::Build => run::build(here()?, args).await,
+        Tool::RunTests => test_runs::run_tests(ide, here()?, args).await,
+        Tool::ListTestRuns => test_runs::list_test_runs(here()?),
+        Tool::GetTestRun => test_runs::get_test_run(here()?, args).await,
+        Tool::StopTestRun => test_runs::stop_test_run(here()?, args),
         Tool::Start => run::start(here()?, args).await,
         Tool::Restart => run::restart(here()?, args).await,
         Tool::Stop => run::stop(here()?, args),

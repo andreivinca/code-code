@@ -37,6 +37,24 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// `command_line`, to run in the system's shell without input and without a console window.
+pub fn shell(command_line: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut shell = command("cmd");
+        // `/S` has cmd take off the outer quotes alone, whatever the command quotes itself.
+        shell.args(["/D", "/S", "/C"]).raw_arg(format!("\"{command_line}\""));
+        shell
+    }
+    #[cfg(not(windows))]
+    {
+        let mut shell = command("sh");
+        shell.args(["-c", command_line]);
+        shell
+    }
+}
+
 /// What `command` printed to stdout; when it fails, what it printed to stderr is the error.
 pub fn output_of(mut command: Command) -> anyhow::Result<String> {
     let program = command.get_program().to_string_lossy().into_owned();

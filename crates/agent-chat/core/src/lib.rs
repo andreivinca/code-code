@@ -30,6 +30,7 @@ mod project_threads;
 mod pull_requests;
 mod remote;
 mod suggestions;
+mod test_threads;
 // Copied whole: some commands come from Agentloft features the chat leaves out.
 #[allow(dead_code)]
 mod thread;
@@ -1429,6 +1430,9 @@ impl Core {
                 "only a connected client says which threads agents wait for",
             )),
             Request::OpenAside { thread_id } => self.open_aside(&thread_id).await,
+            Request::OpenTests { thread_id } => self.open_tests(&thread_id).await,
+            Request::NoteTestRun { thread_id, run } => self.note_test_run(&thread_id, run).await,
+            Request::InterruptTestRun { thread_id, run_id } => self.interrupt_test_run(&thread_id, run_id).await,
             Request::ListSpawnedThreads { thread_id } => Ok(Response::Json {
                 value: self.spawned_threads(&thread_id)?,
             }),
@@ -1597,6 +1601,7 @@ impl Core {
             private_created: false,
             seen_branch: None,
             dropped_messages: Vec::new(),
+            tests: None,
         })
     }
 

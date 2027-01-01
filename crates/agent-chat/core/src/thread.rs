@@ -9,11 +9,13 @@ use crate::{Core, CoreResult, internal, worktrees};
 use loft_harness::{
     HandoffContext, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, TurnInput,
 };
+mod test_runs;
+
 use loft_protocol::{
     AttachmentRef, BackgroundTask, CheckoutOrigin, DecisionKind, Delivery, Delta, DeltaChannel, ErrorBody, ErrorCode, Event,
     ForkKind, HandoffDelivery, HandoffStrategy, HarnessId, IDLE_CLOSE_MS, Item, ItemBody, ItemId,
     ItemStatus, LOCAL_CHOICE, LimitStop, MAPPED_CHECKOUT, MessageId, PermissionMode, QueuedMessage, REUSE_ORIGINAL,
-    RequestId, RequestKind, RequestStatus, Response, RuntimeRequest, TaskResult, Thread, ThreadId,
+    RequestId, RequestKind, RequestStatus, Response, RuntimeRequest, TaskResult, TestRun, Thread, ThreadId,
     ThreadParent, ThreadStatus, ThreadWorkspace, Turn, TurnId, TurnStatus, WORKTREE_CHOICE, WorkIn,
 };
 use loft_store::now_ms;
@@ -212,6 +214,16 @@ pub(crate) enum ThreadCmd {
         titles: Vec<String>,
         reply: Reply,
     },
+    /// How a test run stands (`Request::NoteTestRun`).
+    NoteTestRun {
+        run: Box<TestRun>,
+        reply: Reply,
+    },
+    /// A test run ended with the code-code that ran it (`Request::InterruptTestRun`).
+    InterruptTestRun {
+        run_id: String,
+        reply: Reply,
+    },
     /// What the agent reports of the running turn's task (`Request::ReportResult`).
     ReportResult {
         result: TaskResult,
@@ -346,7 +358,7 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         undelivered: Vec::new(),
         session_model: None,
         codex_mode: None,
-        pending_note: crate::asides::opening_note(&thread),
+        pending_note: crate::asides::opening_note(&thread).or_else(|| crate::test_threads::opening_note(&thread)),
         core,
         thread,
         session: None,
@@ -707,6 +719,12 @@ impl ThreadActor {
                 // Not activity: keep `updated_at_ms` (sidebar order).
                 let saved = self.core.commit(vec![Event::ThreadUpdated { thread: self.thread.clone() }]);
                 let _ = reply.send(saved.map(|_| Response::Ok));
+            }
+            ThreadCmd::NoteTestRun { run, reply } => {
+                let _ = reply.send(self.note_test_run(*run));
+            }
+            ThreadCmd::InterruptTestRun { run_id, reply } => {
+                let _ = reply.send(self.interrupt_test_run(&run_id));
             }
             ThreadCmd::ReportResult { result, reply } => {
                 let _ = reply.send(self.report_result(result));

@@ -2,7 +2,7 @@
 //! builds that started and finished, apps that started and ended, the debugger
 //! pausing, shells closing, files getting unsaved changes or saved, branches
 //! switched, apps ready in the browser, errors shown to the user, the language
-//! server finding more or fewer problems in the code; and in the chat's threads
+//! server finding more or fewer problems in the code, test runs that ended; and in the chat's threads
 //! while they are watched: work finished, failed or needing an answer.
 //!
 //! The engine only says that a workspace changed. The activity log reads the
@@ -15,10 +15,10 @@ use std::time::Duration;
 use smol::channel::Receiver;
 
 use super::Ide;
-use crate::events::{Event, TerminalId, WorkspaceId};
+use crate::events::{Event, TerminalId, TestRunId, WorkspaceId};
 use crate::runtime::{self, Model};
 use crate::terminal::{Exit, TerminalKind};
-use crate::workspace::{Workspace, WorkspaceState as _};
+use crate::workspace::{TestCounts, TestRun, TestRunEnd, Workspace, WorkspaceState as _};
 
 /// Happenings kept; older ones are dropped.
 const KEPT: usize = 1000;
@@ -61,6 +61,8 @@ pub enum What {
     DiagnosticsChanged { errors: usize, warnings: usize },
     /// Something failed, and the user was shown it.
     Error { title: String, message: String },
+    /// A test run ended, with this many tests ended each way.
+    TestRunEnded { run: TestRunId, command: String, end: TestRunEnd, counts: TestCounts },
     /// The agent of a chat's thread ended its turn: done, or `stopped`. `outcome` is what
     /// it reported of its work (`done`, `partial`...), when it did.
     ThreadFinished { thread: HappenedThread, outcome: Option<String>, stopped: bool },
@@ -207,6 +209,21 @@ struct Snapshot {
     build_counts: (usize, usize),
     /// The errors and warnings the language server finds in the code.
     live_counts: (usize, usize),
+    ended_tests: Vec<EndedTests>,
+}
+
+/// A test run that ended, as the log tells of it.
+struct EndedTests {
+    run: TestRunId,
+    command: String,
+    end: TestRunEnd,
+    counts: TestCounts,
+}
+
+impl EndedTests {
+    fn of(run: &TestRun) -> Option<Self> {
+        run.end().map(|end| Self { run: run.id(), command: run.command().to_string(), end: end.clone(), counts: run.counts() })
+    }
 }
 
 /// An app the debugger paused, as the log compares it.
@@ -247,6 +264,7 @@ impl Snapshot {
             branch: workspace.branch().map(str::to_string),
             build_counts: workspace.last_build_counts(),
             live_counts: workspace.live_diagnostic_counts(),
+            ended_tests: workspace.test_runs().iter().filter_map(EndedTests::of).collect(),
         }
     }
 
@@ -286,6 +304,9 @@ impl Snapshot {
         }
         if self.live_counts != before.live_counts {
             happened.push(What::DiagnosticsChanged { errors: self.live_counts.0, warnings: self.live_counts.1 });
+        }
+        for ended in self.ended_tests.iter().filter(|ended| !before.ended_tests.iter().any(|known| known.run == ended.run)) {
+            happened.push(What::TestRunEnded { run: ended.run, command: ended.command.clone(), end: ended.end.clone(), counts: ended.counts });
         }
         happened
     }

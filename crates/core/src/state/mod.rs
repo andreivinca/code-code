@@ -15,7 +15,7 @@ use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use chats::{ActiveChatThread, ChatAgentChoice, ChatThread, ChatThreadElsewhere, FollowedThread, ThreadSelection};
+pub use chats::{ActiveChatThread, AwaitedTests, ChatAgentChoice, ChatThread, ChatThreadElsewhere, FollowedThread, ThreadSelection};
 pub use panel::{Panel, Side};
 pub use sessions::{ProjectState, legacy_path_key, path_key};
 pub use window::{ChangesLayout, RightPanelTab, WindowState};
@@ -72,6 +72,9 @@ pub struct AppState {
     /// its own is done or needs an answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub followed_threads: Vec<FollowedThread>,
+    /// The test runs agents of this machine's threads asked for, each to be told of once it ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub awaited_tests: Vec<AwaitedTests>,
     /// The thread each project showed last with the workspace it works in; a project
     /// not here showed its original workspace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -325,6 +328,7 @@ mod tests {
             "chat_agent_choices": [{ "dir": "/src/api", "agent": "claude", "model": "opus", "effort": "high", "permission_mode": "auto" }],
             "chat_threads_elsewhere": [{ "dir": "/home/me", "thread": "mockups" }],
             "followed_threads": [{ "by": "lead", "machine": "workpc", "thread": "t2", "started": true, "after_turn": "turn-1", "told": ["r1"] }],
+            "awaited_tests": [{ "by": "lead", "kept_in": "t3", "run": "7" }],
             "thread_selections": [{ "project": "/src/api", "thread": "t1" }],
             "bottom_panel_height": 240.0,
             "results_height": 180.0,

@@ -1101,6 +1101,8 @@ fn render_item_spaced(
 
         ItemBody::Error { text } => error_card(text.clone(), p),
 
+        ItemBody::TestRun { run } => crate::test_run::render(run, p),
+
         // Tool calls are rendered as groups (`Row::ToolGroup`).
         ItemBody::ToolCall { .. } => div().into_any_element(),
     }
