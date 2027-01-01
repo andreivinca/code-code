@@ -3,7 +3,7 @@
 //! threads and tells the agents; the engine keeps who follows what, between sessions too,
 //! and which machines' threads are watched meanwhile.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use smol::channel::{Receiver, Sender, unbounded};
 
@@ -18,6 +18,8 @@ pub(super) struct Following {
     watched: HashMap<Option<String>, Sender<String>>,
     /// The followed threads whose agent is waiting for them itself.
     attended: Vec<Attended>,
+    /// The titles of the followed threads, by their machine and id, as their watches hear them.
+    titles: HashMap<(Option<String>, String), String>,
 }
 
 /// A followed thread its follower waits for in a call of its own, which will answer it.
@@ -40,9 +42,10 @@ impl Ide {
     /// Have `followed.by` be told of that thread when the work it sent there is done or
     /// needs an answer; saved.
     pub fn follow_thread(&mut self, followed: FollowedThread) {
-        let (machine, thread) = (followed.machine.clone(), followed.thread.clone());
+        let (by, machine, thread) = (followed.by.clone(), followed.machine.clone(), followed.thread.clone());
         self.save_chats(|state| state.follow_thread(followed));
         self.look_at_thread(machine.as_deref(), &thread);
+        self.look_at_thread(None, &by);
     }
 
     /// Tell `by` nothing more of `thread` of `machine` (this one for `None`); saved. Whether
@@ -51,6 +54,9 @@ impl Ide {
         let followed = self.state.borrow().followed_threads.iter().any(|followed| followed.by == by && followed.is(machine, thread));
         if followed {
             self.save_chats(|state| drop(state.unfollow_thread(by, machine, thread)));
+            if !self.state.borrow().followed_threads.iter().any(|followed| followed.is(machine, thread)) {
+                self.following.titles.remove(&(machine.map(str::to_string), thread.to_string()));
+            }
             self.look_at_thread(None, by);
         }
         followed
@@ -64,6 +70,32 @@ impl Ide {
                 followed.told = told.clone();
             }
         });
+        self.look_at_thread(None, by);
+    }
+
+    /// The agents of this machine's threads that are woken once a thread they sent work to is
+    /// done, with the titles of those threads: what they wait for when they rest. One told of
+    /// an approval or a question there does not wait for that thread, as above.
+    pub fn waited_threads(&self) -> BTreeMap<String, Vec<String>> {
+        let mut waited: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for followed in self.state.borrow().followed_threads.iter().filter(|followed| followed.told.is_empty()) {
+            let title = self.following.titles.get(&(followed.machine.clone(), followed.thread.clone()));
+            waited.entry(followed.by.clone()).or_default().push(title.cloned().unwrap_or_default());
+        }
+        waited
+    }
+
+    /// The followed `thread` of `machine` is titled `title` now.
+    pub fn title_followed(&mut self, machine: Option<&str>, thread: &str, title: &str) {
+        let key = (machine.map(str::to_string), thread.to_string());
+        if self.following.titles.get(&key).is_some_and(|known| known == title) {
+            return;
+        }
+        self.following.titles.insert(key, title.to_string());
+        let by: Vec<String> = self.followed_threads().into_iter().filter(|followed| followed.is(machine, thread)).map(|followed| followed.by).collect();
+        for by in by {
+            self.look_at_thread(None, &by);
+        }
     }
 
     /// Whether `thread` of this machine waits for the work of a thread it started: its own
@@ -71,6 +103,13 @@ impl Ide {
     /// waits no more until that is answered: the next move is its agent's.
     pub fn waits_for_its_threads(&self, thread: &str) -> bool {
         self.state.borrow().followed_threads.iter().any(|followed| followed.by == thread && followed.started && followed.told.is_empty())
+    }
+
+    /// The machine `name` is gone: nothing more is told of its threads.
+    pub(super) fn unfollow_machine(&mut self, name: &str) {
+        for followed in self.followed_threads().into_iter().filter(|followed| followed.machine.as_deref() == Some(name)) {
+            self.unfollow_thread(&followed.by, followed.machine.as_deref(), &followed.thread);
+        }
     }
 
     /// Watch the threads of `machine` (this one for `None`) from now on: where the watch
@@ -142,6 +181,29 @@ mod tests {
 
         ide.update(|ide| ide.end_watching_threads(None));
         assert!(ide.update(|ide| ide.watch_threads(None)).is_some());
+    }
+
+    #[test]
+    fn agents_wait_for_the_threads_they_follow_by_title_until_told_of_them() {
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let heard = ide.update(|ide| ide.watch_threads(None)).unwrap();
+        let follow = |machine: Option<&str>, thread: &str| {
+            let followed = FollowedThread { by: "lead".into(), machine: machine.map(str::to_string), thread: thread.into(), started: true, after_turn: None, told: Vec::new() };
+            ide.update(|ide| ide.follow_thread(followed));
+        };
+        let waited = || ide.read().waited_threads().remove("lead").unwrap_or_default();
+        follow(None, "t1");
+        follow(Some("workpc"), "t1");
+        ide.update(|ide| ide.title_followed(Some("workpc"), "t1", "Build it there"));
+        assert_eq!(waited(), ["", "Build it there"]);
+        while heard.try_recv().is_ok() {}
+
+        ide.update(|ide| ide.told_of_requests("lead", None, "t1", vec!["r1".into()]));
+        assert_eq!(heard.try_recv().as_deref(), Ok("lead"), "this machine's watch says so to the host");
+        assert_eq!(waited(), ["Build it there"], "the next move there is its own");
+        ide.update(|ide| ide.unfollow_machine("workpc"));
+        assert_eq!(heard.try_recv().as_deref(), Ok("lead"));
+        assert!(waited().is_empty());
     }
 
     #[test]

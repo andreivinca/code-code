@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use loft_client::model::WorkspaceModel;
 use loft_protocol::{IDLE_CLOSE_MS, Project, Thread, ThreadId, ThreadStatus};
 
+use crate::background::LeftRunning;
 use crate::scope::ChatScope;
 use crate::threads::{in_history, row_title, started_by};
 
@@ -61,10 +62,17 @@ pub struct DotState {
     pub status: ThreadStatus,
     /// Listed by a machine's Lead among the threads of other chats.
     pub lead: bool,
+    /// Its agent rests, and goes on by itself once what it waits for ends.
+    pub waits: bool,
     unread: bool,
 }
 
 impl DotState {
+    /// How `thread` stands, when it does not show and nothing in it is unread.
+    pub fn of(thread: &Thread) -> Self {
+        Self { shown: false, status: thread.status, lead: false, waits: waited_by(thread).is_some(), unread: false }
+    }
+
     pub fn can_close_as_idle(self) -> bool {
         !self.shown && !is_working(self.status)
     }
@@ -79,19 +87,21 @@ impl DotState {
             ThreadStatus::WaitingApproval => Some("Approve"),
             ThreadStatus::Running => Some("working"),
             ThreadStatus::Error => Some("error"),
+            _ if self.waits => Some("waiting"),
             _ if self.unread() => Some("unread"),
             _ => None,
         }
     }
 
     /// The one of `states` that tells the most, for a place with room for one: a question
-    /// for the user, then an agent at work, an error, and what is unread; `None` when none
+    /// for the user, then an agent at work, an error, one that waits, and what is unread; `None` when none
     /// has anything to tell.
     pub fn most_telling(states: impl IntoIterator<Item = Self>) -> Option<Self> {
         let rank = |state: &Self| match state.status {
-            ThreadStatus::WaitingApproval => 4,
-            ThreadStatus::Running => 3,
-            ThreadStatus::Error => 2,
+            ThreadStatus::WaitingApproval => 5,
+            ThreadStatus::Running => 4,
+            ThreadStatus::Error => 3,
+            _ if state.waits => 2,
             _ if state.unread() => 1,
             _ => 0,
         };
@@ -113,6 +123,8 @@ pub struct ActiveDot {
     pub harness: String,
     pub title: String,
     pub state: DotState,
+    /// What it waits for while its state says that it does.
+    waits_for: Option<LeftRunning>,
     /// The thread whose agent started it.
     pub started_by: Option<ThreadId>,
 }
@@ -122,8 +134,18 @@ impl ActiveDot {
     pub fn of(active: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>) -> Self {
         Self {
             touched_at_ms: active.touched_at_ms,
-            state: DotState { shown: shown == Some(&thread.id), status: thread.status, lead: false, unread: active.unread },
+            state: DotState { shown: shown == Some(&thread.id), unread: active.unread, ..DotState::of(thread) },
+            waits_for: waited_by(thread),
             ..Self::from_thread(thread)
+        }
+    }
+
+    /// What is said of it after its title where there is room: what it waits for, else its
+    /// state's word.
+    pub fn says(&self) -> Option<String> {
+        match &self.waits_for {
+            Some(left) => Some(left.line()),
+            None => self.state.word().map(str::to_owned),
         }
     }
 
@@ -138,7 +160,8 @@ impl ActiveDot {
             workspace_revision: thread.workspace_revision,
             harness: thread.harness.as_str().to_string(),
             title: row_title(thread).to_owned(),
-            state: DotState { shown: false, status: ThreadStatus::Idle, lead: false, unread: false },
+            state: DotState { shown: false, status: ThreadStatus::Idle, lead: false, waits: false, unread: false },
+            waits_for: None,
             started_by: started_by(thread).cloned(),
         }
     }
@@ -148,6 +171,11 @@ impl ActiveDot {
         self.state.lead = *scope == ChatScope::Lead;
         self
     }
+}
+
+/// What the agent of `thread` rests until the end of, if it goes on by itself then.
+fn waited_by(thread: &Thread) -> Option<LeftRunning> {
+    LeftRunning::of(thread).filter(|left| left.awaited)
 }
 
 /// A remembered thread in another folder still has to belong to this chat.
@@ -214,7 +242,7 @@ pub fn is_working(status: ThreadStatus) -> bool {
 /// Which of `states` show a dot, in their order: at most `MOST_DOTS`, the idle ones
 /// left out first.
 pub fn shown_dots(states: &[DotState]) -> Vec<usize> {
-    let idle = |state: &DotState| !state.shown && state.status == ThreadStatus::Idle && !state.unread;
+    let idle = |state: &DotState| !state.shown && state.status == ThreadStatus::Idle && !state.unread && !state.waits;
     let busy = states.iter().filter(|state| !idle(state)).count();
     let mut idle_room = MOST_DOTS.saturating_sub(busy);
     let mut shown = Vec::new();
@@ -459,13 +487,33 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_says_what_it_waits_for_until_its_agent_goes_on() {
+        let entry = active("a", true, 1);
+        let mut resting = thread("a", ThreadStatus::Idle, 1);
+        let says = |thread: &Thread| {
+            let dot = ActiveDot::of(&entry, thread, None);
+            (dot.state.waits, dot.state.word(), dot.says())
+        };
+        assert_eq!(says(&resting), (false, Some("unread"), Some("unread".to_owned())));
+        resting.background_tasks = serde_json::from_value(serde_json::json!([{ "id": "s", "title": "npm run dev", "started_at_ms": 0 }])).unwrap();
+        assert!(!says(&resting).0, "it left a server running, and is done");
+        resting.waiting_on = vec!["cargo test".into()];
+        assert_eq!(says(&resting), (true, Some("waiting"), Some("Waiting on cargo test".to_owned())));
+        for (status, word) in [(ThreadStatus::Running, "working"), (ThreadStatus::WaitingApproval, "Approve"), (ThreadStatus::Error, "error")] {
+            let thread = Thread { status, ..resting.clone() };
+            assert_eq!(says(&thread), (false, Some(word), Some(word.to_owned())));
+        }
+    }
+
+    #[test]
     fn a_question_tells_more_than_work_an_error_and_what_is_unread() {
-        let idle = DotState { shown: false, status: ThreadStatus::Idle, lead: true, unread: false };
+        let idle = DotState { shown: false, status: ThreadStatus::Idle, lead: true, waits: false, unread: false };
         let unread = DotState { unread: true, ..idle };
+        let goes_on = DotState { waits: true, ..idle };
         let [error, working, waiting] = [ThreadStatus::Error, ThreadStatus::Running, ThreadStatus::WaitingApproval].map(|status| DotState { status, ..idle });
         let mut states = vec![idle];
         assert_eq!(DotState::most_telling(states.clone()), None);
-        for more in [unread, error, working, waiting] {
+        for more in [unread, goes_on, error, working, waiting] {
             states.insert(0, more);
             assert_eq!(DotState::most_telling(states.clone()), Some(more));
             assert_eq!(DotState::most_telling(states.iter().rev().copied()), Some(more));
@@ -474,13 +522,14 @@ mod tests {
 
     #[test]
     fn the_idle_dots_are_left_out_first() {
-        let idle = DotState { shown: false, status: ThreadStatus::Idle, lead: false, unread: false };
+        let idle = DotState { shown: false, status: ThreadStatus::Idle, lead: false, waits: false, unread: false };
         let shown = DotState { shown: true, ..idle };
         let working = DotState { status: ThreadStatus::Running, ..idle };
         let waiting = DotState { status: ThreadStatus::WaitingApproval, ..idle };
         let unread = DotState { unread: true, ..idle };
-        let states = [idle, shown, idle, working, idle, waiting, idle, unread, idle];
-        assert_eq!(shown_dots(&states), vec![0, 1, 2, 3, 5, 7]);
+        let goes_on = DotState { waits: true, ..idle };
+        let states = [idle, shown, idle, working, idle, waiting, idle, unread, goes_on];
+        assert_eq!(shown_dots(&states), vec![0, 1, 3, 5, 7, 8]);
     }
 
     #[test]

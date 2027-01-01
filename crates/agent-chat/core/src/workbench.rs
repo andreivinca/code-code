@@ -153,6 +153,8 @@ impl Core {
                     "harness": t.harness, "status": t.status, "updated_at_ms": t.updated_at_ms,
                     "workspace": project_threads::workspace_json(t),
                     "active": t.shared_activity(loft_store::now_ms()),
+                    "waiting_on": t.waiting_on,
+                    "waits_for_threads": t.waits_for_threads,
                     "spawned_by": spawned_by(t),
                     "aside_of": t.aside_of(),
                 })
@@ -224,6 +226,7 @@ impl Core {
             "limit": thread.limit,
             "spawned_by": spawned_by(&thread),
             "waiting_on": thread.waiting_on,
+            "waits_for_threads": thread.waits_for_threads,
             "background_tasks": background_tasks(&thread, now),
             "open_requests": requests
                 .iter()

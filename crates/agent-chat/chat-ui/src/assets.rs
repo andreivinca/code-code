@@ -341,6 +341,7 @@ pub(crate) const CROWN_FILLING: &str = "icons/crown-fill.svg";
 fn own_svg(path: &str) -> Option<&'static [u8]> {
     Some(match path {
         crate::spinner::SPOKES => include_bytes!("../assets/spinner/spokes.svg"),
+        crate::spinner::DOTTED_RING => include_bytes!("../assets/spinner/dotted-ring.svg"),
         CROWN => include_bytes!("../assets/icons/crown.svg"),
         CROWN_FILLING => include_bytes!("../assets/icons/crown-fill.svg"),
         _ => return None,
@@ -354,8 +355,10 @@ mod tests {
 
     #[test]
     fn the_spinner_is_bundled() {
-        let found = Assets.load(crate::spinner::SPOKES).ok().flatten();
-        assert!(found.is_some_and(|svg| svg.starts_with(b"<svg")));
+        for drawing in [crate::spinner::SPOKES, crate::spinner::DOTTED_RING] {
+            let found = Assets.load(drawing).ok().flatten();
+            assert!(found.is_some_and(|svg| svg.starts_with(b"<svg")));
+        }
     }
 
     #[test]

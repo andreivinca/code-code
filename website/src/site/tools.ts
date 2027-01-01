@@ -113,7 +113,7 @@ export const tools: Groups = {
     get_terminal_selection: "Read what the user selected in a terminal.",
   },
   "Coding agents": {
-    list_chat_threads: "List the chat threads of a project or of a Lead.",
+    list_chat_threads: "List the chat threads of a project or of a Lead, and what those at rest wait for.",
     list_thread_workspaces:
       "List where a new thread can work: the project’s own files or a worktree of its own.",
     send_chat_message:

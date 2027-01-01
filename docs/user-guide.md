@@ -173,7 +173,11 @@ Open a nested folder separately to use its own Makefile.
   A thread becomes active when started or reopened, or when its agent starts working.
   A yellow dot means the agent is waiting
   for you, a pulsing dot means it is working, blue marks an unread result, and a hollow dot
-  means idle. To close a thread without deleting it, click **×** in the menu or hover over
+  means idle. A ring of dots that turns slowly means the agent ended its turn but goes on by itself
+  once something ends: a command or a subagent it left in the background, or a thread it sent work to.
+  Hovering the thread says what it waits for. A hollow dot with something still running, as a server
+  Codex left on, means the agent does not wait for it; Claude Code goes on after everything it leaves in the background,
+  a server too, so its ring turns until that ends. When the system asks for reduced motion, the ring stays still. To close a thread without deleting it, click **×** in the menu or hover over
   the thread in **Projects** and click **×** on the right. Its agent stops, and so do the apps,
   terminals and language server of its own worktree; the conversation and the files stay, and
   **Reopen** under the conversation starts them again. The threads on branches under
@@ -734,7 +738,8 @@ copied may not reach the clipboard from the older console window.
   ones with Alt above, Ctrl+Shift+P/F/E/G/S/B, Ctrl+PageUp/PageDown and Ctrl+Tab.
 - **Threads of every project:** the dots in the title bar stand for the active threads of all
   projects and Leads, the one used last first and those over six counted (`+4`). A ring in gold is
-  a Lead's. Click them, or press Alt+S, to list the active threads and under them the closed ones,
+  a Lead's, and one that turns is a thread that goes on by itself once what it waits for ends, which
+  the list names. Click them, or press Alt+S, to list the active threads and under them the closed ones,
   search both and go to one. A thread an agent started is on a branch under the one that started
   it. A closed one only shows its conversation, till **Reopen** under it, or Enter, opens it again.
   **Load more** shows older closed threads, Delete or × closes an

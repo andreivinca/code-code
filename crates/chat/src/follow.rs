@@ -4,7 +4,8 @@
 //!
 //! One watch per machine listens to that machine's host ([`watch`]) while something there
 //! is followed. A thread that changed is looked at a moment later, so that a queued message
-//! that goes on at once does not pass for the end of the work. The watch of this machine's
+//! that goes on at once does not pass for the end of the work. The host is told which of its
+//! threads wait to be woken, so that whoever shows them can. The watch of this machine's
 //! threads, once started, also logs what happens in them for agents waiting for events, and
 //! tells the user's phone of those that go on waiting for an answer, when they want that
 //! ([`code_code_core::phone_notifications`]).
@@ -12,11 +13,12 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::pending;
 use std::time::{Duration, Instant};
 
 use agent_chat_connect::thread_workspace;
+use agent_chat_model::threads::row_title;
 use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
 use code_code_core::events::Event as EngineEvent;
@@ -122,7 +124,7 @@ pub fn watch(ide: &Model<Ide>, machine: Option<String>) {
     let Some(named) = ide.update(|ide| ide.watch_threads(machine.clone())) else {
         return;
     };
-    let watcher = Watcher { ide: ide.downgrade(), machine, phases: HashMap::new(), looks: HashMap::new(), asked: HashMap::new(), waiting: Waiting::default(), listened: false };
+    let watcher = Watcher { ide: ide.downgrade(), machine, phases: HashMap::new(), titles: HashMap::new(), looks: HashMap::new(), asked: HashMap::new(), waiting: Waiting::default(), listened: false };
     runtime::spawn(watcher.run(named)).detach();
 }
 
@@ -180,6 +182,8 @@ struct Watcher {
     machine: Option<String>,
     /// What each thread did when the host last said so.
     phases: HashMap<String, Phase>,
+    /// The title of each thread, as the host last said it.
+    titles: HashMap<String, String>,
     /// The threads to look at.
     looks: HashMap<String, Look>,
     /// The approvals and questions logged of each thread that waits for some.
@@ -232,6 +236,7 @@ impl Watcher {
     /// Hear the host out and look at its threads, until the connection ends or nothing is
     /// to be watched.
     async fn listen(&mut self, client: &Client, mut events: UnboundedReceiver<ClientEvent>, named: &Receiver<String>) {
+        let mut said = BTreeMap::new();
         while self.is_wanted() {
             match self.next(&mut events, named).await {
                 Heard::Host(event) => self.take(*event),
@@ -239,9 +244,37 @@ impl Watcher {
                 Heard::Ended => return,
                 Heard::Due => {}
             }
+            self.title_followed();
+            self.say_who_waits(client, &mut said).await;
             self.look_at_due(client).await;
             self.tell_phone_of_due();
         }
+    }
+
+    /// Have the engine know what the followed threads of the machine are titled.
+    fn title_followed(&self) {
+        for followed in self.followed() {
+            if let Some(title) = self.titles.get(&followed.thread) {
+                let _ = self.ide.update(|ide| ide.title_followed(self.machine.as_deref(), &followed.thread, title));
+            }
+        }
+    }
+
+    /// Tell this machine's host which of its threads' agents are woken once other threads are
+    /// done, unless that is what it was `said` over this connection. A host too old to show
+    /// it refuses.
+    async fn say_who_waits(&self, client: &Client, said: &mut BTreeMap<String, Vec<String>>) {
+        if self.machine.is_some() {
+            return;
+        }
+        let waited = self.ide.read_with(Ide::waited_threads).unwrap_or_default();
+        if waited == *said {
+            return;
+        }
+        *said = waited.clone();
+        let waits = waited.into_iter().map(|(thread, titles)| (ThreadId(thread), titles)).collect();
+        let client = client.clone();
+        let _ = run(async move { Ok(client.request(Request::SetWaitedThreads { waits }).await?) }).await;
     }
 
     async fn next(&self, events: &mut UnboundedReceiver<ClientEvent>, named: &Receiver<String>) -> Heard {
@@ -295,6 +328,7 @@ impl Watcher {
         self.waiting.note(thread, !self.listened, Instant::now());
         let phase = Phase::of(thread);
         let id = thread.id.to_string();
+        self.titles.insert(id.clone(), row_title(thread).to_owned());
         let Some(before) = self.phases.insert(id.clone(), phase) else {
             return;
         };
@@ -316,6 +350,7 @@ impl Watcher {
     /// follows none.
     fn forget(&mut self, thread: &str) {
         self.phases.remove(thread);
+        self.titles.remove(thread);
         self.looks.remove(thread);
         self.asked.remove(thread);
         self.waiting.forget(thread);

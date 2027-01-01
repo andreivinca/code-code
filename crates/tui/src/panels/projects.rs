@@ -391,7 +391,7 @@ impl Thread {
     fn draw(&self, painter: &mut Painter, line: Rect, at: Rect, selected: bool) {
         let menu = Action::ShowMenu(MenuOf::Thread(self.of.clone(), self.dot.id.clone()), Position { x: at.x + 3, y: line.y + 1 });
         painter.hits.add_with_menu(line, Action::ShowThread(self.of.clone(), self.dot.id.clone()), menu);
-        let (mark, color) = dot(self.dot.state.status, self.dot.state.unread());
+        let (mark, color) = dot(self.dot.state);
         let start = at.x + 3;
         let dot_at = start + painter.text(start, at.y, line.right().saturating_sub(start + 3), &self.branch, theme::FAINT);
         painter.text(dot_at, at.y, 1, mark, color);
@@ -438,9 +438,9 @@ impl Machine {
         };
         let open = Action::ShowMenu(MenuOf::Open(Some(self.name.clone())), Position { x: line.right().saturating_sub(3), y: line.y + 1 });
         let mut right = painter.button_before(line.right(), line.y, " + ", theme::FOREGROUND, open);
-        let crown = match self.lead {
-            Some(state) => dot(state.status, state.unread()).1,
-            None => theme::GOLD,
+        let crown = match self.lead.map(|state| dot(state).1) {
+            None | Some(theme::MUTED) => theme::GOLD,
+            Some(color) => color,
         };
         right = painter.button_before(right, line.y, " ♛", crown, Action::ShowLead(Some(self.name.clone())));
         if matches!(self.connection, Connection::Offline(_)) {

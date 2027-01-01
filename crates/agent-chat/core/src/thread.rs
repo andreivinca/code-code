@@ -197,6 +197,11 @@ pub(crate) enum ThreadCmd {
         parent: ThreadId,
         reply: Reply,
     },
+    /// The titles of the threads the agent is woken for (`crate::waits`).
+    SetWaits {
+        titles: Vec<String>,
+        reply: Reply,
+    },
     /// What the agent reports of the running turn's task (`Request::ReportResult`).
     ReportResult {
         result: TaskResult,
@@ -692,6 +697,12 @@ impl ThreadActor {
             }
             ThreadCmd::SetParent { parent, reply } => {
                 let _ = reply.send(self.set_parent(parent));
+            }
+            ThreadCmd::SetWaits { titles, reply } => {
+                self.thread.waits_for_threads = titles;
+                // Not activity: keep `updated_at_ms` (sidebar order).
+                let saved = self.core.commit(vec![Event::ThreadUpdated { thread: self.thread.clone() }]);
+                let _ = reply.send(saved.map(|_| Response::Ok));
             }
             ThreadCmd::ReportResult { result, reply } => {
                 let _ = reply.send(self.report_result(result));

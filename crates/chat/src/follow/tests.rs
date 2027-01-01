@@ -251,6 +251,24 @@ fn an_agent_is_woken_once_when_the_work_it_sent_is_done() {
 }
 
 #[test]
+fn a_thread_says_what_it_waits_for_until_its_agent_is_woken() {
+    play(|fixture| async move {
+        let lead = fixture.start("hello", None).await;
+        fixture.rests_after(&lead, 1).await;
+        let child = fixture.start(HANG, Some(&lead)).await;
+        let waits_for = |titles: Value| move |outcome: &Value| outcome["waits_for_threads"] == titles;
+        fixture.until("the lead waits", &lead, waits_for(json!([HANG]))).await;
+        let listed = threads::list(fixture.link().await, fixture.chat.clone()).await.unwrap();
+        let of_lead = listed.as_array().unwrap().iter().find(|thread| thread["thread_id"] == lead.as_str()).unwrap();
+        assert_eq!(of_lead["waits_for_threads"], json!([HANG]));
+
+        fixture.request(Request::Interrupt { thread_id: ThreadId(child) }).await;
+        fixture.rests_after(&lead, 2).await;
+        fixture.until("it waits no more", &lead, waits_for(json!([]))).await;
+    });
+}
+
+#[test]
 fn an_agent_is_told_of_a_failure_and_of_a_stop_by_the_user() {
     play(|fixture| async move {
         let lead = fixture.start("hello", None).await;

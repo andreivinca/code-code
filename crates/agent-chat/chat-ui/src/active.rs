@@ -16,6 +16,7 @@ use loft_protocol::{Project, Thread, ThreadActivity, ThreadId, ThreadStatus};
 
 use crate::assets::CROWN_FILLING;
 use crate::project_threads::ChatScope;
+use crate::spinner::WaitingRing;
 use crate::store::AppStore;
 use crate::theme::Palette;
 
@@ -59,10 +60,18 @@ impl AppStore {
     }
 }
 
-/// The dot shows status, within a golden border for a Lead's thread. The switch puts the
-/// selected thread first.
+/// The dot shows status, within a golden border for a Lead's thread; a ring of dots, turning,
+/// while the thread waits. The switch puts the selected thread first.
 pub fn dot(state: DotState, p: &Palette) -> AnyElement {
     let bordered = |color| div().flex_none().size(px(DOT_SIZE)).rounded_full().border(px(DOT_BORDER)).border_color(color);
+    if state.waits {
+        let color = match (state.lead, state.unread()) {
+            (true, _) => p.lead,
+            (false, true) => p.info,
+            (false, false) => p.muted_foreground,
+        };
+        return div().flex_none().size(px(DOT_SIZE)).child(WaitingRing::new(DOT_SIZE, color)).into_any_element();
+    }
     if state.lead {
         return bordered(p.lead).children(filled_dot(state, DOT_SIZE - 2. * DOT_BORDER, p)).into_any_element();
     }

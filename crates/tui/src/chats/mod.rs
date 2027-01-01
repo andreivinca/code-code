@@ -16,7 +16,7 @@ use agent_chat_model::closing::ClosingThreads;
 use agent_chat_model::outbox::Outbox;
 use agent_chat_model::scope::{ChatScope, CreationState};
 use agent_chat_model::threads::{closing_as_idle, row_title};
-use agent_chat_tui::{Chat, News, Store, StoreEvent};
+use agent_chat_tui::{Chat, News, RING_TURNS, Store, StoreEvent};
 use code_code_chat::kept::KeptChat;
 use code_code_chat::link::Opener;
 use code_code_core::Ide;
@@ -286,9 +286,11 @@ impl Chats {
         self.chat(&of)
     }
 
-    /// When the chats of `panels` are to be drawn again although nothing happens.
+    /// When the chats of `panels`, and the dots of the threads, are to be drawn again although
+    /// nothing happens.
     pub fn wake_after(&mut self, panels: impl Iterator<Item = Panel>) -> Option<Duration> {
-        panels.filter_map(|panel| self.chat_in(panel)?.wake_after()).min()
+        let waits = self.active_threads().iter().any(|row| row.dot.state.waits);
+        panels.filter_map(|panel| self.chat_in(panel)?.wake_after()).chain(waits.then_some(RING_TURNS)).min()
     }
 
     pub fn draw(&mut self, painter: &mut Painter, panel: Panel, area: Rect, has_keyboard: bool) {

@@ -632,6 +632,7 @@ fn status_color(item: &Item) -> Color {
 fn standing(thread: &Thread) -> (&'static str, Color) {
     match thread.status {
         _ if thread.is_waiting() => ("Waiting on background work", theme::ACCENT),
+        _ if thread.goes_on() => ("Waiting on other threads", theme::ACCENT),
         ThreadStatus::Running => ("Working", theme::ACCENT),
         ThreadStatus::WaitingApproval => ("Needs you", theme::WARNING),
         ThreadStatus::Error => ("Failed", theme::ERROR),

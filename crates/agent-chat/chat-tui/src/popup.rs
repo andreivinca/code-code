@@ -1,6 +1,8 @@
 //! The lists that open over the conversation: threads, models and the other settings.
 
-use agent_chat_model::active::{DotState, is_working, now_ms};
+use std::time::Duration;
+
+use agent_chat_model::active::{ActiveDot, DotState, is_working, now_ms};
 use agent_chat_model::artifacts::{Published, ReplyImage};
 use agent_chat_model::background::title_line;
 use agent_chat_model::choice::Pick;
@@ -31,12 +33,28 @@ pub type Choice = code_code_tui_kit::Choice<Action>;
 /// What stands for the threads while none is active.
 pub const NO_THREADS: &str = "◷";
 
+/// The ring of a thread whose agent rests until what it waits for ends, as it turns.
+const WAITING_RING: [&str; 4] = ["◜", "◝", "◞", "◟"];
+
+/// How long the ring of a waiting thread stands in one place: what shows one is to be drawn
+/// again after that.
+pub const RING_TURNS: Duration = Duration::from_millis(500);
+
 /// The dot that tells how a thread stands, and its color.
-pub fn dot(status: ThreadStatus, unread: bool) -> (&'static str, Color) {
-    match status {
+pub fn dot(state: DotState) -> (&'static str, Color) {
+    let unread = state.unread();
+    match state.status {
         ThreadStatus::WaitingApproval => ("●", theme::WARNING),
         ThreadStatus::Running => ("●", theme::ACCENT),
         ThreadStatus::Error => ("●", theme::ERROR),
+        _ if state.waits => {
+            let turned = now_ms() / RING_TURNS.as_millis() as i64;
+            let color = match unread {
+                true => theme::RUNNING,
+                false => theme::MUTED,
+            };
+            (WAITING_RING[turned.rem_euclid(WAITING_RING.len() as i64) as usize], color)
+        }
         _ if unread => ("●", theme::RUNNING),
         _ => ("○", theme::MUTED),
     }
@@ -45,10 +63,10 @@ pub fn dot(status: ThreadStatus, unread: bool) -> (&'static str, Color) {
 /// The dot of a thread listed among those of other chats: a Lead's is a ring, golden while
 /// there is nothing to tell.
 pub fn dot_of(state: DotState) -> (&'static str, Color) {
-    match (state.lead, dot(state.status, state.unread())) {
-        (true, ("○", _)) => ("○", theme::GOLD),
-        (true, (_, color)) => ("◉", color),
-        (false, dot) => dot,
+    match (state.lead, dot(state)) {
+        (true, ("●", color)) => ("◉", color),
+        (true, (ring, theme::MUTED)) => (ring, theme::GOLD),
+        (_, dot) => dot,
     }
 }
 
@@ -135,8 +153,7 @@ impl Popup {
         let mut closed: Vec<&Thread> = store.listed_threads().filter(|thread| in_history(thread) && !is_active(thread)).collect();
         closed.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at_ms));
         let open = branches::listed(active, self.list.is_searching(), |(_, thread)| (&thread.id, started_by(thread))).into_iter().map(|(branch, (entry, thread))| {
-            let shown = store.selected() == Some(&thread.id);
-            row(thread).under("Active threads").branched(branch).marked(dot(thread.status, entry.unread && !shown)).deletes(Action::CloseThread(thread.id.clone()))
+            row(thread).under("Active threads").branched(branch).marked(dot(ActiveDot::of(&entry, thread, store.selected()).state)).deletes(Action::CloseThread(thread.id.clone()))
         });
         let mut choices = self.list.found(open.collect());
         if has_idle && !self.list.is_searching() {
@@ -238,7 +255,7 @@ fn subagent(model: &ThreadModel, item: &Item) -> Choice {
 
 /// A thread the agent started, closed or not.
 fn started(thread: &Thread) -> Choice {
-    Choice::new(row_title(thread), Action::OpenThread(thread.id.clone())).detail(harness_name(&thread.harness)).marked(dot(thread.status, false))
+    Choice::new(row_title(thread), Action::OpenThread(thread.id.clone())).detail(harness_name(&thread.harness)).marked(dot(DotState::of(thread)))
 }
 
 fn artifact(Published { title, version, .. }: Published) -> Choice {

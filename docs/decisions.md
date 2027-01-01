@@ -975,3 +975,17 @@ Short records of choices that are not obvious from the code. Newest last.
   without its name; if the connection then ends before the answer, the user is asked rather than risk a double.
   A refusal is not retried by itself. One message of a thread is on its way at a time, which keeps the
   order. What a code-code that is closed left unsent goes as soon as another runs on that device.
+
+## D-49 The code-code that wakes agents tells the host which of them wait
+
+- **Context:** a thread at rest looked done although its agent went on by itself later. The host knows the
+  background work agents wait for, but only the engine knows which threads an agent is woken for (D-42),
+  and the phone and other machines hear of threads from the host alone.
+- **Decision:** the engine's watch tells its machine's host which threads wait and for which others, by
+  title (`SetWaitedThreads`), and the host keeps that in the thread (`Thread::waits_for_threads`), beside
+  `waiting_on`. `LeftRunning` in `agent-chat-model` says both in words, and every view draws the dot from it.
+- **Alternatives:** working it out in each view from the threads an agent started misses those on other
+  machines and those started by another, and cannot tell a thread its agent no longer waits for.
+- **Consequences:** it holds only while that engine is connected, since nobody else wakes the agent, and
+  is gone when the host starts again, until it is said again. A host from before this refuses it, and its threads keep the
+  plain ring. It changes only what is shown: such a thread still counts as idle for closing and for agents that read its `status`.

@@ -77,6 +77,7 @@ impl Core {
             }),
             draft: None,
             waiting_on: Vec::new(),
+            waits_for_threads: Vec::new(),
             background_tasks: Vec::new(),
             limit: None,
             automation_id: None,

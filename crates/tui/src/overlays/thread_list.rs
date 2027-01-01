@@ -91,7 +91,9 @@ fn thread_row(row: &ThreadRow) -> Choice {
 }
 
 fn active_row(row: ThreadRow) -> Choice {
-    let detail = match row.dot.state.word() {
+    let detail = match row.dot.says() {
+        // What it waits for can be long: only that is cut then.
+        Some(says) if row.dot.state.waits => format!("{} · {says}", row.owner),
         Some(word) => format!("{word} · {}", row.owner),
         None => row.owner.clone(),
     };
@@ -144,6 +146,34 @@ mod tests {
         threads.load_more();
         let lines = drawn(&mut threads, 8);
         assert!(at(&lines, "Closed 7").is_some() && at(&lines, "Load more").is_none(), "{lines:#?}");
+    }
+
+    #[test]
+    fn a_thread_that_waits_has_a_turning_ring_and_says_for_what() {
+        let waits = |lead: bool, waiting_on: &[&str]| {
+            let thread: Thread = serde_json::from_value(serde_json::json!({
+                "id": "t", "project_id": "p", "title": "t", "harness": "claude", "cwd": "/src",
+                "status": "idle", "created_at_ms": 0, "updated_at_ms": 0, "waiting_on": waiting_on,
+            }))
+            .unwrap();
+            let active = ActiveThread { id: thread.id.clone(), unread: false, touched_at_ms: 0 };
+            let mut row = ThreadRow { dot: ActiveDot::of(&active, &thread, None), ..row("t") };
+            row.dot.state.lead = lead;
+            row
+        };
+        assert_eq!(dot_of(waits(false, &[]).dot.state), ("○", theme::MUTED));
+        for (lead, expected) in [(false, theme::MUTED), (true, theme::GOLD)] {
+            let (mark, color) = dot_of(waits(lead, &["cargo test"]).dot.state);
+            assert!("◜◝◞◟".contains(mark) && color == expected, "{mark}");
+        }
+        let mut threads = ThreadList::new();
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 60, 10));
+        let mut hits = Hits::default();
+        let mut painter = Painter { buffer: &mut buffer, hits: &mut hits, pointer: Position::new(99, 99), caret: None };
+        let choices = threads.rows(vec![waits(false, &["cargo test"])], Vec::new());
+        threads.list.draw(&mut painter, Rect::new(0, 0, 60, 10), &choices, true);
+        let shown: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+        assert!(shown.contains("Lead · Waiting on cargo"), "{shown}");
     }
 
     #[test]

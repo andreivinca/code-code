@@ -242,6 +242,7 @@ impl Ide {
         self.machines = kept;
         for entry in gone {
             entry.machine.disconnect();
+            self.unfollow_machine(&entry.name());
             let on_it: Vec<usize> = self.projects_on(&entry.name()).collect();
             for ix in on_it.into_iter().rev() {
                 self.detach_project(ix);

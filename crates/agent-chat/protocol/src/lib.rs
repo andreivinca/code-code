@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` and `markdown` modules, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), `SetThreadWorkspace` may move a thread to a worktree made before (`path`), and requests checked against where a thread works (`ChooseThreadWorkspace`, `SendMessageAt`), and closing a thread may stop what it runs (`SetThreadActive::stop`), and one that uses an early reset of a plan's limits (`ResetLimits`), and requests that say who started a thread (`SetThreadParent`, `ListSpawnedThreads`) and what its agent reports of its task (`ReportResult`), one that opens the thread for the side questions of another (`OpenAside`), and one that a message can be sent with again (`DeliverMessage`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` and `markdown` modules, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), `SetThreadWorkspace` may move a thread to a worktree made before (`path`), and requests checked against where a thread works (`ChooseThreadWorkspace`, `SendMessageAt`), and closing a thread may stop what it runs (`SetThreadActive::stop`), and one that uses an early reset of a plan's limits (`ResetLimits`), and requests that say who started a thread (`SetThreadParent`, `ListSpawnedThreads`) and what its agent reports of its task (`ReportResult`), one that opens the thread for the side questions of another (`OpenAside`), one that says which threads agents wait for (`SetWaitedThreads`), and one that a message can be sent with again (`DeliverMessage`).
 //! Wire types shared by `agentloftd` and its clients (PLAN §1.6).
 //!
 //! Everything here is plain serde data: no I/O, no async, no GPUI. Frames are
@@ -574,6 +574,12 @@ pub enum Request {
     SetThreadParent {
         thread_id: ThreadId,
         parent: ThreadId,
+    },
+    /// Say which threads' agents are woken once other threads are done, with the titles of
+    /// those: all of them, in place of what was said before. It holds for as long as the
+    /// client that says so stays connected, since it is the one that wakes them.
+    SetWaitedThreads {
+        waits: std::collections::BTreeMap<ThreadId, Vec<String>>,
     },
     /// The thread the user asks their side questions about `thread_id` in, open: a fork that
     /// knows its conversation and works where it does, made the first time and the same
@@ -1894,6 +1900,7 @@ mod tests {
             "command_info": [{"name": "help", "description": "What you can do"}],
             "started_at_ms": 6, "draft": "half a thought", "waiting_on": ["a dev server"],
             "background_tasks": [{"id": "b1", "title": "a dev server", "started_at_ms": 7, "stoppable": true}],
+            "waits_for_threads": ["Fix the login"],
             "suggestion": "run the tests",
         });
         let thread: Thread = serde_json::from_value(json).unwrap();
@@ -1917,6 +1924,7 @@ mod tests {
             "draft",
             "waiting_on",
             "background_tasks",
+            "waits_for_threads",
             "suggestion",
         ] {
             assert!(!as_json[field].is_null(), "{field}");

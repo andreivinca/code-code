@@ -644,7 +644,7 @@ impl Chat {
         let background = painter.buffer[(x, y)].bg;
         let mut at = x + 1;
         for ix in dots {
-            let (mark, color) = dot(states[ix].status, states[ix].unread());
+            let (mark, color) = dot(states[ix]);
             at += painter.text(at, y, 2, &format!("{mark} "), Style::new().fg(color).bg(background));
         }
         painter.text(at, y, x + columns - at, &more, button.bg(background));

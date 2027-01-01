@@ -116,7 +116,7 @@ fn tile(icon: Icon, number: Option<usize>, color: Hsla, active: bool, background
 fn thread_tooltip(threads: &Entity<ProjectThreads>, owner: &ProjectRef, thread: &ActiveDot) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let (threads, machine) = (threads.clone(), owner.machine.clone());
     let (id, revision) = (thread.id.clone(), thread.workspace_revision);
-    let title: SharedString = match thread.state.word() {
+    let title: SharedString = match thread.says() {
         Some(word) => format!("{} · {word}", thread.title).into(),
         None => thread.title.clone().into(),
     };

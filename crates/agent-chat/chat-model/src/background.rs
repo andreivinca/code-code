@@ -1,4 +1,5 @@
-//! What a thread's agent left running in the background, as the chats tell of it.
+//! What a thread's agent left running in the background, and the threads it waits for, as the
+//! chats tell of it.
 
 use loft_protocol::{BackgroundTask, Thread};
 
@@ -9,10 +10,10 @@ pub fn listed(thread: &Thread) -> impl Iterator<Item = &BackgroundTask> {
     thread.background_tasks.iter().filter(|task| !task.subagent)
 }
 
-/// What a resting thread says of the work its agent left running.
-#[derive(Debug, PartialEq, Eq)]
+/// What a resting thread says of the work its agent left running, or sent to other threads.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeftRunning {
-    /// Whether the agent goes on once the work ends.
+    /// Whether the agent goes on by itself once the work ends.
     pub awaited: bool,
     pub what: String,
 }
@@ -23,17 +24,24 @@ impl LeftRunning {
         if is_working(thread.status) {
             return None;
         }
-        let awaited = thread.is_waiting();
-        let titles = match awaited {
-            true => thread.waiting_on.iter().map(String::as_str).collect(),
-            false => thread.in_background(),
+        let awaited = thread.goes_on();
+        let (tasks, threads) = match awaited {
+            true => (thread.waiting_on.iter().map(String::as_str).collect(), thread.waits_for_threads.as_slice()),
+            false => (thread.in_background(), Default::default()),
         };
-        let what = match titles.as_slice() {
-            [] => return None,
-            [title] => title_line(title),
-            titles => format!("{} background tasks", titles.len()),
+        let tasks = match tasks.as_slice() {
+            [] => None,
+            [title] => Some(title_line(title)),
+            titles => Some(format!("{} background tasks", titles.len())),
         };
-        Some(Self { awaited, what })
+        let threads = match threads {
+            [] => None,
+            [title] if title.is_empty() => Some("another thread".to_owned()),
+            [title] => Some(format!("the thread {title}")),
+            titles => Some(format!("{} threads", titles.len())),
+        };
+        let what: Vec<String> = tasks.into_iter().chain(threads).collect();
+        (!what.is_empty()).then(|| Self { awaited, what: what.join(" and ") })
     }
 
     /// What comes before [`Self::what`].
@@ -42,6 +50,11 @@ impl LeftRunning {
             true => "Waiting on",
             false => "Still running",
         }
+    }
+
+    /// It in one line.
+    pub fn line(&self) -> String {
+        format!("{} {}", self.verb(), self.what)
     }
 }
 
@@ -75,7 +88,7 @@ mod tests {
     }
 
     fn says(thread: &Thread) -> Option<String> {
-        LeftRunning::of(thread).map(|left| format!("{} {}", left.verb(), left.what))
+        LeftRunning::of(thread).map(|left| left.line())
     }
 
     #[test]
@@ -84,6 +97,10 @@ mod tests {
         assert_eq!(says(&resting(&["build"], &["build"])).unwrap(), "Waiting on build");
         assert_eq!(says(&resting(&["build", "test"], &[])).unwrap(), "Waiting on 2 background tasks", "a host that tells no more");
         assert_eq!(says(&resting(&[], &["npm run dev"])).unwrap(), "Still running npm run dev");
+        let sent_work = |titles: &[&str], tasks: &[&str]| Thread { waits_for_threads: titles.iter().map(|title| (*title).into()).collect(), ..resting(tasks, &["npm run dev"]) };
+        assert_eq!(says(&sent_work(&["Fix the login"], &[])).unwrap(), "Waiting on the thread Fix the login", "not on the server it left running");
+        assert_eq!(says(&sent_work(&["a", "b"], &["build"])).unwrap(), "Waiting on build and 2 threads");
+        assert_eq!(says(&sent_work(&[""], &[])).unwrap(), "Waiting on another thread");
         let working = Thread { status: ThreadStatus::Running, ..resting(&["build"], &["build"]) };
         assert_eq!(says(&working), None);
     }

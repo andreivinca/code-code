@@ -570,6 +570,7 @@ pub trait ThreadSwitch: Sized + 'static {
                 _ => label.text_color(p.faint_foreground),
             }
         });
+        let waits_for = dot_of.says().filter(|_| dot_of.state.waits).map(SharedString::from);
         let close = (!closed).then(|| div()
             .id(SharedString::from(format!("close-active-{key}"))).test_support()
             .flex_none()
@@ -600,6 +601,7 @@ pub trait ThreadSwitch: Sized + 'static {
                 .when(selected, |row| row.bg(cx.theme().accent).text_color(cx.theme().accent_foreground)))
             .when(!palette, |row| row.rounded(px(7.)).when(selected, |row| row.bg(p.selected)))
             .when(!selected, |row| row.hover(|d| d.bg(p.hover)))
+            .when_some(waits_for, |row, says| row.tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx)))
             .when(!closed, |row| row.child(dot(dot_of.state, p)))
             .children(agent_logo(&dot_of.harness, px(16.), p))
             .child(v_flex().flex_1().min_w_0()

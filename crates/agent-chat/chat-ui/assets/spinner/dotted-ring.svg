@@ -1,0 +1,18 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="currentColor"
+>
+  <!-- Eight dots on a circle, for a ring drawn eight pixels wide: each is
+       about a pixel and a half, with as much between two of them. -->
+  <circle cx="12" cy="2.4" r="2.2" />
+  <circle cx="18.79" cy="5.21" r="2.2" />
+  <circle cx="21.6" cy="12" r="2.2" />
+  <circle cx="18.79" cy="18.79" r="2.2" />
+  <circle cx="12" cy="21.6" r="2.2" />
+  <circle cx="5.21" cy="18.79" r="2.2" />
+  <circle cx="2.4" cy="12" r="2.2" />
+  <circle cx="5.21" cy="5.21" r="2.2" />
+</svg>

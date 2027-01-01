@@ -176,7 +176,7 @@ impl AppStore {
             .filter(|t| {
                 t.parent.as_ref().is_some_and(|p| {
                     &p.thread_id == parent && p.kind == ForkKind::Spawned
-                }) && (is_working(t.status) || t.is_waiting())
+                }) && (is_working(t.status) || t.goes_on())
             })
             .map(|t| t.id.clone())
             .collect()

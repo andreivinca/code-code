@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`) or for the side questions of another (`ThreadParent::aside`); a turn keeps what its agent reported of its task (`Turn::result`); a user's message keeps the name its client gave it (`QueuedMessage::message_id`), sent as a `Delivery` says; where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`). Clients are sent a tool's output cut (`ItemBody::clip_output`, 820d8f6e), and questions asked without stopping are told apart (`is_async_question`, 3f5012ba). The app's own slash commands are in `agent_chat_model::commands`, and Codex's list only those it does.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`) or for the side questions of another (`ThreadParent::aside`); a thread tells which threads its agent waits for (`Thread::waits_for_threads`); a turn keeps what its agent reported of its task (`Turn::result`); a user's message keeps the name its client gave it (`QueuedMessage::message_id`), sent as a `Delivery` says; where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`). Clients are sent a tool's output cut (`ItemBody::clip_output`, 820d8f6e), and questions asked without stopping are told apart (`is_async_question`, 3f5012ba). The app's own slash commands are in `agent_chat_model::commands`, and Codex's list only those it does.
 //! Domain model shared over the wire (PLAN §1.4).
 
 use crate::ids::*;
@@ -164,6 +164,10 @@ pub struct Thread {
     /// wait for. A host from before it only tells `waiting_on`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background_tasks: Vec<BackgroundTask>,
+    /// The titles of the threads, of this machine and of others, whose work its agent is
+    /// woken for once it is done (`Request::SetWaitedThreads`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits_for_threads: Vec<String>,
     /// The last turn was stopped by the agent's usage limit. Gone when the
     /// next turn starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -424,6 +428,12 @@ impl Thread {
         !self.waiting_on.is_empty() && matches!(self.status, ThreadStatus::Idle)
     }
 
+    /// Idle, but its agent goes on by itself: once background work ends, or a thread it
+    /// sent work to is done.
+    pub fn goes_on(&self) -> bool {
+        self.is_waiting() || (self.status == ThreadStatus::Idle && !self.waits_for_threads.is_empty())
+    }
+
     /// What each thing its agent left running in the background is.
     pub fn in_background(&self) -> Vec<&str> {
         if self.background_tasks.is_empty() {
@@ -523,6 +533,7 @@ impl Thread {
             started_at_ms,
             draft,
             waiting_on,
+            waits_for_threads,
             background_tasks,
             limit,
             automation_id,
@@ -561,6 +572,7 @@ impl Thread {
             started_at_ms: *started_at_ms,
             draft: draft.clone(),
             waiting_on: waiting_on.clone(),
+            waits_for_threads: waits_for_threads.clone(),
             background_tasks: background_tasks.clone(),
             limit: *limit,
             automation_id: automation_id.clone(),

@@ -7,7 +7,7 @@
 //! Clients come over the local socket (length-prefixed frames, a client
 //! that may do everything), directly or through `agent-chat-host bridge`.
 
-use agent_chat_core::{BusMsg, Core};
+use agent_chat_core::{BusMsg, Core, Waits};
 use bytes::Bytes;
 use futures::stream::SplitSink;
 use futures::{SinkExt as _, Stream, StreamExt as _};
@@ -214,6 +214,7 @@ where
     let mut registered = Registered {
         subs: HashMap::new(),
     };
+    let mut waits = Waits::new(core.clone());
 
     while let Some(frame) = frames.next().await {
         let msg = match serde_json::from_slice::<ClientMsg>(&frame) {
@@ -246,6 +247,11 @@ where
             // Keep rapid model picks and the next read in wire order.
             ClientMsg::Request { id, body: body @ (Request::GetSettings | Request::ChangeSetting { .. } | Request::SetThreadActive { .. }) } => {
                 let result = handle_local(&hub, body).await;
+                let _ = out_tx.send(ServerMsg::Response { id, result });
+            }
+            // It holds for this connection.
+            ClientMsg::Request { id, body: Request::SetWaitedThreads { waits: said } } => {
+                let result = waits.set(said).await;
                 let _ = out_tx.send(ServerMsg::Response { id, result });
             }
             ClientMsg::Request { id, body } => {

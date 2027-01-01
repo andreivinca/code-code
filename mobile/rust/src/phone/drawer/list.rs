@@ -114,7 +114,7 @@ impl ThreadList {
             None => "—".to_owned(),
         };
         let details = format!("{branch}, {changes}");
-        let description = match state.word() {
+        let description = match row.thread.says() {
             Some(status) => format!("{status}, {details}"),
             None => details,
         };

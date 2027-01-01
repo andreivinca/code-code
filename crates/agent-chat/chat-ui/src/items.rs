@@ -2543,7 +2543,7 @@ fn store_live(
             }) && (matches!(
                 t.status,
                 ThreadStatus::Running | ThreadStatus::WaitingApproval
-            ) || t.is_waiting())
+            ) || t.goes_on())
         })
         .map(|t| t.id.clone())
         .collect()
@@ -3072,6 +3072,7 @@ fn spawned_card(
         Some(t) => {
             let (what, dot, running) = match t.status {
                 _ if t.is_waiting() => ("Waiting on background work", p.accent, true),
+                _ if t.goes_on() => ("Waiting on other threads", p.accent, true),
                 ThreadStatus::Running => ("Working", p.accent, true),
                 ThreadStatus::WaitingApproval if t.handover.is_some() => {
                     ("Needs you in the browser", p.warning, false)

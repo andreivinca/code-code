@@ -34,6 +34,7 @@ mod suggestions;
 #[allow(dead_code)]
 mod thread;
 mod titles;
+mod waits;
 mod workbench;
 mod worktrees;
 
@@ -50,6 +51,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use thread::{ThreadCmd, ThreadHandle, Written};
+pub use waits::Waits;
 use tokio::sync::{broadcast, oneshot};
 
 /// A committed event, streaming delta or transient storage error.
@@ -205,6 +207,9 @@ pub struct Core {
     creating: tokio::sync::Mutex<()>,
     /// Held while a thread closes with those under it (`closing.rs`).
     closing: tokio::sync::Mutex<()>,
+    /// The client that said last which agents wait for threads (`waits.rs`); held while
+    /// that is noted in the threads.
+    waits_of: tokio::sync::Mutex<u64>,
     /// Held while a folder is looked up and added, so clients adding it at once get one project.
     adding: Mutex<()>,
     opts: CoreOptions,
@@ -302,6 +307,7 @@ impl Core {
             queued_ids: std::sync::atomic::AtomicU64::new(now_ms().max(0) as u64),
             creating: tokio::sync::Mutex::new(()),
             closing: tokio::sync::Mutex::new(()),
+            waits_of: tokio::sync::Mutex::new(0),
             adding: Mutex::new(()),
             opts,
         })
@@ -931,13 +937,15 @@ impl Core {
             };
             // Background work died with the agent's process.
             let waiting = !thread.in_background().is_empty();
+            // Whoever wakes agents says again which of them wait.
+            let waits = !std::mem::take(&mut thread.waits_for_threads).is_empty();
             // A tab handed to a person closed with the browser.
             let handed = thread.handover.is_some();
             if busy {
                 thread.status = ThreadStatus::Idle;
                 thread.updated_at_ms = now;
             }
-            if busy || waiting || handed {
+            if busy || waiting || waits || handed {
                 thread.clear_background();
                 thread.handover = None;
                 events.push(Event::ThreadUpdated { thread });
@@ -1413,6 +1421,10 @@ impl Core {
                 self.thread_call(&thread_id, |reply| ThreadCmd::SetParent { parent, reply })
                     .await
             }
+            Request::SetWaitedThreads { .. } => Err(ErrorBody::new(
+                ErrorCode::BadRequest,
+                "only a connected client says which threads agents wait for",
+            )),
             Request::OpenAside { thread_id } => self.open_aside(&thread_id).await,
             Request::ListSpawnedThreads { thread_id } => Ok(Response::Json {
                 value: self.spawned_threads(&thread_id)?,
@@ -1564,6 +1576,7 @@ impl Core {
             started_at_ms: None,
             draft: None,
             waiting_on: Vec::new(),
+            waits_for_threads: Vec::new(),
             background_tasks: Vec::new(),
             limit: None,
             automation_id: None,
