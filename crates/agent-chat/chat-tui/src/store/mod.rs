@@ -569,6 +569,9 @@ impl Store {
                 }
                 if matches!(event.event, Event::ThreadUpdated { .. }) {
                     self.on_thread_updated(thread, before);
+                } else {
+                    // A message can be written in it before the host tells of it here.
+                    self.send_waiting();
                 }
             }
             Event::ThreadDeleted { thread_id } => {
