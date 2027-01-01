@@ -124,14 +124,14 @@ impl Fixture {
             let items = &state.read(cx).model.as_ref().unwrap().items;
             items.iter().rfind(|item| matches!(item.body, ItemBody::UserMessage { .. })).unwrap().id.clone()
         });
-        self.until_labelled(&format!("checks-{last}"), Checks::Blue, cx);
+        self.until_labelled(&format!("checks-{last}"), Checks::Blue.label(), cx);
     }
 
-    /// Wait until the checks `id` are drawn as `checks`.
-    fn until_labelled(&self, id: &str, checks: Checks, cx: &mut TestAppContext) {
+    /// Wait until the checks `id` are drawn, which say `meaning`.
+    fn until_labelled(&self, id: &str, meaning: &str, cx: &mut TestAppContext) {
         let id = SharedString::from(id.to_owned());
         self.wait(id.clone(), false, cx);
-        cx.update_window(self.window, |_, window, _| assert_eq!(window.find(id).label(), Some(checks.label()))).unwrap();
+        cx.update_window(self.window, |_, window, _| assert_eq!(window.find(id).label(), Some(meaning))).unwrap();
     }
 
     /// The name of the only message not confirmed.
@@ -190,7 +190,7 @@ fn a_message_shows_at_once_and_its_checks_follow_it(cx: &mut TestAppContext) {
         assert_eq!(queue.len(), 1);
         queue[0].id
     });
-    fixture.until_labelled(&format!("checks-queued-{queued}"), Checks::Two, cx);
+    fixture.until_labelled(&format!("checks-queued-{queued}"), "Queued", cx);
 }
 
 #[gpui_kit::test]

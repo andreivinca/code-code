@@ -167,8 +167,8 @@ impl AppStore {
     }
 }
 
-/// The checks of the message `key`, with their meaning in words; none while it was not sent.
-pub(crate) fn render_checks(checks: Checks, key: &str, p: &Palette) -> Option<AnyElement> {
+/// The checks of the message `key`, which say `meaning` in words; none while it was not sent.
+pub(crate) fn render_checks(checks: Checks, meaning: &'static str, key: &str, p: &Palette) -> Option<AnyElement> {
     let (icon, color) = match checks {
         Checks::None => return None,
         Checks::One => (IconName::Check, p.faint_foreground),
@@ -181,8 +181,8 @@ pub(crate) fn render_checks(checks: Checks, key: &str, p: &Palette) -> Option<An
         .flex()
         .items_center()
         .role(Role::Image)
-        .aria_label(checks.label())
-        .tooltip(move |window, cx| Tooltip::new(checks.label()).build(window, cx))
+        .aria_label(meaning)
+        .tooltip(move |window, cx| Tooltip::new(meaning).build(window, cx))
         .child(Icon::new(icon).with_size(px(14.)).text_color(color));
     Some(check.into_any_element())
 }
@@ -251,7 +251,7 @@ pub(crate) fn render_unsent(store: &Entity<AppStore>, message: &Unsent, files: &
                     d.child(action("unsent-drop", IconName::X, "Remove", store, message, p, |store, _, id, cx| store.drop_unsent(id, cx)))
                 })
                 .children(written.map(|time| div().text_color(p.faint_foreground).child(time)))
-                .children(render_checks(standing.checks(), message.id.as_str(), p)),
+                .children(render_checks(standing.checks(), standing.checks().label(), message.id.as_str(), p)),
         )
         .into_any_element()
 }

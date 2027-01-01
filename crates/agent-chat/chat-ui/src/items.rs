@@ -877,7 +877,7 @@ fn render_item_spaced(
                     .items_center()
                     .child(div().text_xs().text_color(p.faint_foreground).child(time))
                     .when_some(Checks::of(item, sent), |d, checks| {
-                        d.children(render_checks(checks, item.id.as_str(), p))
+                        d.children(render_checks(checks, checks.label(), item.id.as_str(), p))
                     })
             });
             let (under_text, under_attachments) = if text.is_empty() {
@@ -1734,6 +1734,13 @@ fn render_queued(
             .to_owned(),
     };
     let drop_accent = p.accent;
+    let place = match (running, ix) {
+        // The last turn was stopped or failed (or the
+        // daemon restarted): nothing goes by itself.
+        (false, 0) => "Queued · waiting for you",
+        (true, 0) if count > 1 => "Queued · next",
+        _ => "Queued",
+    };
     let steer_tip = match crate::keymap::shown(crate::keymap::STEER, cx) {
         _ if !running => "Send it now; the rest follow as each turn completes".to_owned(),
         k if k.is_empty() => "Send into the running turn now".to_owned(),
@@ -1803,19 +1810,6 @@ fn render_queued(
             h_flex()
                 .gap_0p5()
                 .items_center()
-                .child(
-                    div()
-                        .px_1p5()
-                        .text_xs()
-                        .text_color(p.faint_foreground)
-                        .child(match (running, ix) {
-                            // The last turn was stopped or failed (or the
-                            // daemon restarted): nothing goes by itself.
-                            (false, 0) => "Queued · waiting for you",
-                            (true, 0) if count > 1 => "Queued · next",
-                            _ => "Queued",
-                        }),
-                )
                 .when_some(prev_id, |d, prev_id| {
                     d.child(
                         action("queued-up", Some(IconName::ChevronUp), None)
@@ -1875,7 +1869,7 @@ fn render_queued(
                         .child(time)
                 }))
                 .when(is_written(&q.text), |d| {
-                    d.children(render_checks(Checks::Two, &format!("queued-{id}"), p))
+                    d.children(render_checks(Checks::Two, place, &format!("queued-{id}"), p))
                 }),
         )
         .into_any_element()

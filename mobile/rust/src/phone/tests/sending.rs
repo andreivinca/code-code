@@ -103,7 +103,7 @@ fn a_message_shows_before_the_machine_answers(cx: &mut TestAppContext) {
     fixture.machine.hold_chats(false);
     fixture.until_confirmed(cx);
     let queued = fixture.runtime.block_on(watcher.until(|model| !model.queue.is_empty())).queue[0].id;
-    fixture.wait_label(format!("checks-queued-{queued}"), Checks::Two.label(), cx);
+    fixture.wait_label(format!("checks-queued-{queued}"), "Queued", cx);
 }
 
 #[gpui_kit::test]
