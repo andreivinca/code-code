@@ -30,9 +30,9 @@ impl LeftRunning {
             false => (thread.in_background(), Default::default()),
         };
         let tasks = match tasks.as_slice() {
-            [] => None,
-            [title] => Some(title_line(title)),
-            titles => Some(format!("{} background tasks", titles.len())),
+            [] => Vec::new(),
+            [title] => vec![title_line(title)],
+            titles => counted(titles.len(), thread),
         };
         let threads = match threads {
             [] => None,
@@ -41,7 +41,7 @@ impl LeftRunning {
             titles => Some(format!("{} threads", titles.len())),
         };
         let what: Vec<String> = tasks.into_iter().chain(threads).collect();
-        (!what.is_empty()).then(|| Self { awaited, what: what.join(" and ") })
+        (!what.is_empty()).then(|| Self { awaited, what: enumerated(&what) })
     }
 
     /// What comes before [`Self::what`].
@@ -55,6 +55,23 @@ impl LeftRunning {
     /// It in one line.
     pub fn line(&self) -> String {
         format!("{} {}", self.verb(), self.what)
+    }
+}
+
+/// How many of the `count` things `thread` left running are background tasks, and how many
+/// are subagents. An agent always waits for its subagents, so they are among those it waits
+/// for too.
+fn counted(count: usize, thread: &Thread) -> Vec<String> {
+    let subagents = thread.background_tasks.iter().filter(|task| task.subagent).count();
+    let kinds = [(count.saturating_sub(subagents), "background task"), (subagents, "subagent")];
+    kinds.into_iter().filter(|(count, _)| *count > 0).map(|(count, kind)| format!("{count} {kind}{}", if count == 1 { "" } else { "s" })).collect()
+}
+
+/// `parts` as a sentence lists them: "a, b and c".
+fn enumerated(parts: &[String]) -> String {
+    match parts {
+        [first @ .., before, last] if !first.is_empty() => format!("{}, {before} and {last}", first.join(", ")),
+        parts => parts.join(" and "),
     }
 }
 
@@ -103,6 +120,24 @@ mod tests {
         assert_eq!(says(&sent_work(&[""], &[])).unwrap(), "Waiting on another thread");
         let working = Thread { status: ThreadStatus::Running, ..resting(&["build"], &["build"]) };
         assert_eq!(says(&working), None);
+    }
+
+    #[test]
+    fn subagents_are_counted_apart_from_the_background_tasks() {
+        let left = |tasks: &[&str], subagents: &[&str]| {
+            let titles: Vec<&str> = tasks.iter().chain(subagents).copied().collect();
+            let mut thread = resting(&titles, &titles);
+            for subagent in &mut thread.background_tasks[tasks.len()..] {
+                subagent.subagent = true;
+            }
+            thread
+        };
+        assert_eq!(says(&left(&["build", "test"], &["Review"])).unwrap(), "Waiting on 2 background tasks and 1 subagent");
+        assert_eq!(says(&left(&["build"], &["Review"])).unwrap(), "Waiting on 1 background task and 1 subagent");
+        assert_eq!(says(&left(&[], &["Review", "Docs"])).unwrap(), "Waiting on 2 subagents");
+        assert_eq!(says(&left(&[], &["Review"])).unwrap(), "Waiting on Review");
+        let sent_work = Thread { waits_for_threads: vec!["a".into(), "b".into()], ..left(&["build", "test"], &["Review"]) };
+        assert_eq!(says(&sent_work).unwrap(), "Waiting on 2 background tasks, 1 subagent and 2 threads");
     }
 
     #[test]
