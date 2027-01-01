@@ -1,7 +1,7 @@
 # Test machines: plan
 
-> **Status (2027-01-01): a design, nothing of it is built.** Names of types, messages and tools are
-> proposals. What was tried is in [What was tried](#what-was-tried), what is not settled in
+> **Status (2027-01-01): runs on this machine are built (steps 1 and 4), the rest is a design.** Names of its
+> types, messages and tools are proposals. What was tried is in [What was tried](#what-was-tried), what is not settled in
 > [Open questions](#open-questions).
 
 Run a project's tests with one mechanism, on this machine or on a test machine, with the files
@@ -15,8 +15,8 @@ exactly as they are here, uncommitted changes included, and see each test live.
 - **Any project of files can be tested, in Git or not.** A SQL server has no files, so it cannot.
 - **A test run is a command, not an AI model.** code-code runs it, and its exit code says whether it
   passed. A test machine needs no agent, and a run there has no chat.
-- **The chat is in the project:** the runs a thread starts are in one thread under it, marked as the
-  one for tests. Its right panel lists the tests.
+- **The runs show in the project,** in the **Tests** tab of its right panel, whoever started them and wherever
+  they run. They have no thread and no chat (D-50).
 - **The project's machine does not steer a run.** It asks for it once and gets the report at the end.
 - **On the test machine a run shows as a row**, among the projects, with a test icon. Two rows can be
   of the same project. Opened, it lists the tests the same way.
@@ -107,29 +107,14 @@ threads that test at the same moment wait for each other, in place of loading th
 
 ## 5. How runs show
 
-### In the project: the tests thread
+### In the project: the Tests tab
 
-```text
-┌──┐ code-code
-│R │ 0.0.41
-└──┘
- ● Fix the login form
- └ ⚗ Tests                       212/840
-```
-
-- **One for each thread that starts runs, under it**, as the side questions of a thread have one
-  (D-45). Every later run of that thread goes there, on any machine. Runs started with no thread shown
-  go to one right under the project.
-- **Marked:** the test flask in place of a thread's dot, with a small computer at its corner when the
-  run is on another machine (its tooltip names it), and how far it is.
-- **Its conversation is the runs:** for each, a card with where, the command, the version and the
-  state, which becomes the **report** when it ends: passed or failed, how many of each, how long it
-  took, and each failed test with its message. Reports are kept with the thread, so older runs stay
-  readable after the test machine cleaned up.
-- **No model works during a run**, so a run that passes costs no tokens. One works there only when
-  the user writes, to ask why a test failed, say. It has the reports, and can read the whole output.
+- **Every run is there,** an agent's or the user's, on any machine: the one that goes on, and the earlier
+  ones under it, each with the machine it is on.
+- **No model works during a run**, so a run that passes costs no tokens.
 - **Who asked is told once, at the end.** The agent that called `run_tests` ends its turn and is woken
-  with the report (D-42). It hears nothing before that, and nothing for a run the user started.
+  with the report, in its own thread (D-42). It hears nothing before that, and nothing for a run the user started.
+- **Earlier runs stay** while the project is open, also after the test machine cleaned up.
 
 What still goes between the two machines during a run is between the two cores, with no agent in it:
 the test machine asks for a file or history it lacks (section 7), and a list of tests somebody looks
@@ -169,8 +154,8 @@ Runs of a machine's own projects, tested on itself, show only in those projects.
 
 ### The list of tests, the same in both
 
-Opening the tests thread or the row shows the same view: a **Tests** tab in the right panel, which the
-run opens on, and the output in the bottom panel.
+The project and the row of a test machine show the same view: a **Tests** tab in the right panel, and the
+output in the bottom panel.
 
 ```text
 ┌ Tests ─ Explorer ─ Search ─ Changes ┐
@@ -186,10 +171,10 @@ run opens on, and the output in the bottom panel.
 
 - **Failed first**, then running, then the rest by package or class, collapsed.
 - **A click on a test opens its details** in the editor area: its message, its own output, how long it
-  took, and where in the code it is. In the tests thread that opens the project's file. On the test
+  took, and where in the code it is. In the project that opens its file. On the test
   machine it opens the file as it was tested, read-only, since the next run would overwrite an edit.
   Documents cannot be read-only today, so that is part of the work.
-- **Several machines:** in the tests thread, each run has its own part of the list, headed by its
+- **Several machines:** in the project, each run has its own part of the list, headed by its
   machine. The row of a test machine has only its own run.
 - **Menu:** **Stop**, **Run Again** (the files as they are now), **Run Failed Again**, and on the row
   **Open the Project**, when this window sees it, and **Close**.
@@ -200,7 +185,7 @@ report at the end fills the list at the end. A command nobody can read shows its
 code, and no list. The exit code decides in every case: a list that is incomplete never makes a
 failed run look passed.
 
-The phone and the terminal UI have the same threads, rows, names and steps.
+The phone and the terminal UI have the same rows, names and steps.
 
 ## 6. Sending the files
 
@@ -300,12 +285,8 @@ staged. Submodules' files are sent, not their history.
 
 ### Chat (`crates/agent-chat`, `crates/chat`)
 
-- The tests thread is a mark beside `ThreadParent::aside`, one for each parent, made by the host.
-  One right under the project has the mark and no parent.
-- A run is an item of its own in the conversation (where, command, version, state, report), which the
-  core adds and updates with no turn. The host has only items of turns today, so this is new there.
 - The agent that asked is woken by what tells agents of work they sent (`follow.rs`).
-- Closing the parent closes its tests thread, and stops the runs it waits for (D-40).
+- Closing its thread stops the runs it waits for (D-40).
 
 ### Protocol (`crates/remote-protocol`)
 
@@ -341,13 +322,13 @@ use is sending the files, so the way back exists from the first step.
 
 Each one can be used when it is done.
 
-1. **Runs on this machine:** `run_tests`, the queue, the tests thread with its cards and reports, waking
-   the agent, and the Tests tab with cargo's tests. Desktop and MCP. It is useful alone, and all of
-   it is used by the next steps.
+1. **Runs on this machine:** `run_tests`, the queue, waking the agent with the report, and the Tests tab
+   with cargo's tests. Desktop and MCP. Done. It is useful alone, and all of it is used by the next steps.
 2. **Runs on a test machine:** the switch, sending the files, the rows there. Tried with code-code and
    with a project not in Git, on a machine added here and on one below it.
 3. **The way back:** Git history, `code-code fetch`, **Send It and Run Again**, lost connections.
-4. **The other toolchains' tests:** .NET, Go, Node.js. Done for runs on this machine.
+4. **The other toolchains' tests:** .NET, Go, Node.js. Done for runs on this machine, with finding the tests
+   before they run (`find_tests`). On a test machine they are found there, by the same search.
 5. **The phone and the terminal UI.**
 6. **Ports and secrets.**
 7. **Several machines at once** (Linux, Windows, macOS) for one version.
@@ -359,7 +340,7 @@ On temporary folders, with two cores in one test as the remote plugin's tests do
 - The list of files: in Git, not in Git, roots outside the folder, links, a file that changes meanwhile.
 - The folder there: unchanged files keep their time, only sent files are deleted, no way out of it.
 - The queue: two runs of one checkout, two of different ones, a run of the machine's own, restart, disk limit.
-- The tests thread: one for each parent, a run with no model, the report once, closing the parent.
+- The agent that asked: the report once, its thread stopped or closed meanwhile.
 - Reading the tests: each tool's output as it writes it, cut in any place, and one nobody can read.
 - The way back: a file not allowed, a run that ended, a lost connection, through a machine in between.
 - The list of test machines: nothing of the parent or its siblings, two machines that added each other.
@@ -392,7 +373,5 @@ script in place of our connection (`ext::`), not yet between two machines.
 
 ## Open questions
 
-1. **A failed run the user started:** does the agent of the tests thread explain it by itself, or only
-   when asked? Only when asked, as above, costs nothing until then.
-2. **The disk limit** of 100 GB: this repository's own `target` is 127 GB here, after many builds.
-3. **Windows and macOS:** which machines are there to try step 2 on, besides Linux?
+1. **The disk limit** of 100 GB: this repository's own `target` is 127 GB here, after many builds.
+2. **Windows and macOS:** which machines are there to try step 2 on, besides Linux?

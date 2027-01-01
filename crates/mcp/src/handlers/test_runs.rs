@@ -3,8 +3,9 @@
 use code_code_chat::test_runs::{self, described, last_lines};
 use code_code_core::Ide;
 use code_code_core::events::TestRunId;
+use code_code_core::plugin::TestName;
 use code_code_core::runtime::Model;
-use code_code_core::workspace::{TestRun, TestsAgain, Workspace};
+use code_code_core::workspace::{TestRun, TestSearchStage, TestsAgain, Workspace};
 use serde_json::{Value, json};
 
 use super::files::show;
@@ -12,6 +13,9 @@ use super::following::STARTED_BY;
 use super::{Target, timeout, wait_until};
 use crate::ToolArgs;
 use crate::tools::defaults;
+
+/// How many tests [`find_tests`] names when it is not asked for a group or a name.
+const TESTS_NAMED: usize = 200;
 
 pub(super) async fn run_tests(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
@@ -21,11 +25,13 @@ pub(super) async fn run_tests(ide: &Model<Ide>, target: &Target, args: &ToolArgs
             let id = run_named(&workspace.read(), id)?;
             test_runs::start_again(ide, &workspace, id, &tests_again(args)?, asked_in).await?
         }
-        None => test_runs::start(ide, &workspace, args.text("command"), asked_in).await?,
+        None => {
+            let command = workspace.read().command_to_test(args.text("command"), args.text("group"), args.text("test"))?;
+            test_runs::start(ide, &workspace, Some(&command), asked_in).await?
+        }
     };
     let mut answer = report(&workspace.read(), asked.id)?;
     answer["wakes_you"] = json!(asked.wakes);
-    answer["kept_in"] = json!(asked.kept_in);
     Ok(answer)
 }
 
@@ -38,19 +44,73 @@ fn tests_again(args: &ToolArgs) -> anyhow::Result<TestsAgain> {
     })
 }
 
-/// Show the details of a test in a tab: the one named, as the failed one of that name first.
+/// Find the project's tests without running them, unless they were found already.
+pub(super) async fn find_tests(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
+    let status = workspace.read().test_search_status();
+    if args.boolean("refresh", false)? || status.is_none_or(|status| status.found.is_none()) {
+        workspace.update(Workspace::find_tests)?;
+    }
+    let goes_on = || workspace.read().test_search_status().is_some_and(|status| status.stage.is_some());
+    if args.boolean("wait", true)? {
+        wait_until(timeout(args, defaults::TESTS_TIMEOUT), || !goes_on()).await;
+    }
+    Ok(tests_found(&workspace.read(), args.text("group"), args.text("match")))
+}
+
+/// The tests found in `workspace`, by their groups: only `group`, and only those whose names
+/// have `part`, when given. Many are only counted, unless one of these is.
+fn tests_found(workspace: &Workspace, group: Option<&str>, part: Option<&str>) -> Value {
+    let status = workspace.test_search_status();
+    let found = status.as_ref().and_then(|status| status.found.as_ref());
+    let stage = match status.as_ref().and_then(|status| status.stage.as_ref()) {
+        Some(TestSearchStage::Waiting(_)) => "queued",
+        Some(TestSearchStage::Searching(_)) => "searching",
+        None if found.is_some() => "found",
+        None => "failed",
+    };
+    let names = group.is_some() || part.is_some() || found.is_some_and(|found| found.tests <= TESTS_NAMED);
+    let groups = workspace.found_tests().iter().filter(|found| group.is_none_or(|group| found.name == group)).filter_map(|found| {
+        let tests: Vec<&String> = found.tests.iter().filter(|test| part.is_none_or(|part| test.contains(part))).collect();
+        let is_known = !found.tests.is_empty();
+        let mut row = json!({ "group": found.name, "count": is_known.then_some(tests.len()) });
+        if names && is_known {
+            row["tests"] = json!(tests);
+        }
+        (part.is_none() || !tests.is_empty()).then_some(row)
+    });
+    json!({
+        "state": stage,
+        "found_at_ms": found.map(|found| found.at_ms),
+        "count": found.map(|found| found.tests),
+        "groups": groups.collect::<Vec<_>>(),
+        "failure": status.as_ref().and_then(|status| status.failure.clone()),
+    })
+}
+
+/// Show the details of a test in a tab: the one named, as the failed one of that name first,
+/// else one that was found and is in no run.
 pub(super) fn open_test(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let (workspace, _) = show(ide, target)?;
     let name = args.required_text("test")?;
-    let id = named(&workspace.read(), args)?;
-    let test = {
-        let workspace = workspace.read();
-        let run = workspace.test_run(id).ok_or_else(|| anyhow::anyhow!("The test run is kept no more"))?;
-        let found = run.failed().chain(run.cases()).find(|case| case.test.name == name);
-        found.map(|case| case.test.clone()).ok_or_else(|| anyhow::anyhow!("The run has no test {name}"))?
-    };
+    let (id, test) = test_named(&workspace.read(), args, name)?;
     target.editors(&workspace, |workspace| workspace.open_test(id, &test))?;
-    Ok(json!({ "run_id": id.to_string(), "group": test.group, "test": test.name }))
+    Ok(json!({ "run_id": id.map(|id| id.to_string()), "group": test.group, "test": test.name }))
+}
+
+/// The test `name` of the run the call names, else of the last one, else, with no run, of those
+/// that were found.
+fn test_named(workspace: &Workspace, args: &ToolArgs, name: &str) -> anyhow::Result<(Option<TestRunId>, TestName)> {
+    if let Ok(id) = named(workspace, args) {
+        let run = workspace.test_run(id).ok_or_else(|| anyhow::anyhow!("The test run is kept no more"))?;
+        if let Some(case) = run.failed().chain(run.cases()).find(|case| case.test.name == name) {
+            return Ok((Some(id), case.test.clone()));
+        }
+    }
+    anyhow::ensure!(args.text("run_id").is_none(), "The run has no test {name}");
+    let group = workspace.found_tests().iter().find(|group| group.tests.iter().any(|test| test == name));
+    let group = group.ok_or_else(|| anyhow::anyhow!("No test {name} ran last or was found"))?;
+    Ok((None, TestName { group: group.name.clone(), name: name.to_string() }))
 }
 
 pub(super) fn list_test_runs(target: &Target) -> anyhow::Result<Value> {

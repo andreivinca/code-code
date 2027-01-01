@@ -38,12 +38,13 @@ use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::ProjectGit;
 use code_code_chat::test_runs::run_for_user;
 use code_code_core::Ide;
-use code_code_core::events::{DocumentId, TerminalId, TestRunId, WorkspaceId};
+use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::remote::{Connection, Opening};
 use code_code_core::runtime::Model;
 use code_code_core::state::{ChangesLayout, SharedState};
-use code_code_core::workspace::{Command, Focus, Pending, Reply, TestsAgain};
+use code_code_core::terminal::TerminalKind;
+use code_code_core::workspace::{Command, Focus, Pending, Reply, TestsAsked};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -206,11 +207,14 @@ impl WorkspaceView {
             ChangesEvent::Revert(changes) => this.revert_changes(changes.clone(), window, cx),
             ChangesEvent::LayoutChosen(layout) => cx.emit(WorkspaceEvent::SetChangesLayout(*layout)),
         });
-        let tests = cx.new(|cx| TestsPanel::new(model.downgrade(), cx));
+        let tests = cx.new(|cx| TestsPanel::new(model.downgrade(), window, cx));
         let tests_events = cx.subscribe_in(&tests, window, |this, _, event: &TestsEvent, window, cx| match event {
             TestsEvent::Open(id, test) => this.show_file(Command::OpenTest { id: *id, test: test.clone() }, window, cx),
             TestsEvent::Stop(id) => this.send(Command::StopTestRun { id: *id }, window, cx),
-            TestsEvent::Run(again) => this.run_tests(again.clone(), window, cx),
+            TestsEvent::Run(asked) => this.run_tests(asked.clone(), window, cx),
+            TestsEvent::Find => this.send(Command::FindTests, window, cx),
+            TestsEvent::StopFinding => this.send(Command::StopFindingTests, window, cx),
+            TestsEvent::ShowOutput => this.show_test_output(window, cx),
         });
         let center = cx.new(|_| ResizableState::default());
         // Its badge and tab follow the panel's state.
@@ -309,10 +313,9 @@ impl WorkspaceView {
         self.send(command, window, cx);
     }
 
-    /// Run tests for the user: these of a run `again`, or the project's with its usual
-    /// command. A failure shows in the status bar.
-    fn run_tests(&mut self, again: Option<(TestRunId, TestsAgain)>, window: &mut Window, cx: &mut Context<Self>) {
-        let asked = run_for_user(self.ide.clone(), self.model.clone(), again);
+    /// Run the tests the user `asked` for. A failure shows in the status bar.
+    fn run_tests(&mut self, asked: TestsAsked, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = run_for_user(self.ide.clone(), self.model.clone(), asked);
         cx.spawn_in(window, async move |this, cx| {
             let asked = asked.await;
             let _ = this.update_in(cx, |this, window, cx| match asked {
@@ -321,6 +324,16 @@ impl WorkspaceView {
             });
         })
         .detach();
+    }
+
+    /// Show what the last test command printed, in its tab of the terminal panel.
+    fn show_test_output(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.model.read().terminal_tabs().iter().position(|tab| tab.kind == TerminalKind::Tests);
+        if let Some(ix) = tab {
+            self.show_editor_area(cx);
+            self.send(Command::SetBottomPanelVisible { visible: true }, window, cx);
+            self.send(Command::SelectTerminalTab { ix }, window, cx);
+        }
     }
 
     /// Pass `command` on to the workspace, then show at once what it changed (a remote
@@ -382,7 +395,8 @@ impl WorkspaceView {
         self.sync_explorer(cx);
         self.sync_plugin_tree(window, cx);
         self.sync_plugin_views(window, cx);
-        self.tests.update(cx, |tests, cx| tests.sync(cx));
+        self.tests.update(cx, |tests, cx| tests.sync(window, cx));
+        self.find_tests_shown(cx);
         let marks_revision = self.model.read().marks_revision();
         if marks_revision != self.marks_revision {
             self.marks_revision = marks_revision;

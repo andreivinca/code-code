@@ -999,22 +999,26 @@ Short records of choices that are not obvious from the code. Newest last.
   is gone when the host starts again, until it is said again. A host from before this refuses it, and its threads keep the
   plain ring. It changes only what is shown: such a thread still counts as idle for closing and for agents that read its `status`.
 
-## D-50 The engine runs the tests, and a thread of their own keeps them
+## D-50 The engine runs the tests, and the Tests tab shows them
 
 - **Context:** an agent ran tests in its own shell: the user saw a command's output at most, several
   agents tested at once on one machine, and the agent waited, or polled, for as long as they took.
 - **Decision:** the engine runs them (`Workspace::run_tests`), one run at a time on the machine, and a
-  project's plugin reads the tests from what the command prints. The runs an agent asks for go to one thread under its
-  own (`Request::OpenTests`), each as an item that follows it to its report, with no agent
-  working there. The agent ends its turn and is woken once, with the report. The engine saves who waits for
+  project's plugin reads the tests from what the command prints. Every run, an agent's or the user's, shows in
+  the **Tests** tab of the project's right panel, which only lists the tests: one opens in a tab of the editor area. The agent ends
+  its turn and is woken once, in its own thread, with the report. The engine saves who waits for
   which run, so after a restart it can tell them that it was interrupted. Windows get a run's
   state and counts with the workspace, and ask for its tests from where they left off, and for the details of one
   when it opens, so a run of thousands of tests stays light to follow.
+- **Finding them:** each plugin says how its tests are found before they run and what that needs (`ProjectModel::test_search`):
+  nothing, a build or an install. Only a search that needs nothing starts unasked. One that builds waits for
+  its turn among the runs, since two builds of one project would block each other.
 - **Alternatives:** a thread whose agent runs the tests spends tokens on watching, and its words in
-  place of the result. A terminal tab shows the output but not the tests, and is gone with the
-  workspace. Keeping the reports in the asking thread would fill its conversation.
+  place of the result. A thread for the runs under that of the agent, with a card for each, was built
+  and taken out before it was released: it showed again what the Tests tab shows, and the runs the user started had no place
+  in it. A terminal tab shows the output but not the tests.
 - **Consequences:** a command code-code cannot read still runs, with its output and exit code only. Runs end
-  with their workspace, and with the thread that asked (D-40). Running them on another machine is planned over the same
+  with their workspace, and with the thread that asked (D-40); only the report the agent was told stays in its thread. Running them on another machine is planned over the same
   mechanism ([plan](test-machines.md)).
 
 ## D-51 A machine knows its parents, and can have them go or keep them out

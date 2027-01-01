@@ -1,16 +1,17 @@
 //! A small file project for exercising the real window shortcuts and terminal processes.
 //! Its build and run steps leave files in their working directories. Debugging stops
-//! at the plugin boundary so the test needs no debugger installation.
+//! at the plugin boundary so the test needs no debugger installation. Its tests are found at once,
+//! and running them says which.
 
 use std::path::Path;
 
-use code_code_core::plugin::{App, BuildPlan, BuildScope, CommandLine, DebugSetup, Plugins, ProjectFolder, ProjectModel, ProjectPlugin, RunMenu, Scan, StartPlan, ToolInstall};
+use code_code_core::plugin::{App, BuildPlan, BuildScope, CommandLine, DebugSetup, Plugins, ProjectFolder, ProjectModel, ProjectPlugin, RunMenu, Scan, StartPlan, TestGroup, TestName, TestSearch, TestSearchBy, TestSearchNeeds, ToolInstall};
 use code_code_core::workspace::RunState;
 use gpui_kit::{AppContext as _, Keystroke, TestAppContext};
 
 use super::Fixture;
 
-struct ProgramPlugin;
+pub struct ProgramPlugin;
 
 impl ProjectPlugin for ProgramPlugin {
     fn kind(&self) -> &'static str {
@@ -92,6 +93,19 @@ impl ProjectModel for Program {
         };
         let app = App { name: "Program".into(), dir, run: diff("run.diff"), browser_url: None, debug };
         Ok(StartPlan { build: Some(self.build_plan(&BuildScope::Startup, false)?), apps: vec![app] })
+    }
+
+    fn test_commands(&self) -> Vec<String> {
+        vec!["echo all".into()]
+    }
+
+    fn command_for_tests(&self, command: &str, tests: &[TestName]) -> Option<String> {
+        Some(format!("{command} but only {}", tests.iter().map(|test| test.name.as_str()).collect::<Vec<_>>().join(" ")))
+    }
+
+    fn test_search(&self) -> Option<TestSearch> {
+        let found = || vec![TestGroup { name: "lib".into(), tests: vec!["adds".into(), "removes".into()] }];
+        Some(TestSearch { needs: TestSearchNeeds::Nothing, by: TestSearchBy::Look(Box::new(found)) })
     }
 }
 

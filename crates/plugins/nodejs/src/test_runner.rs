@@ -1,9 +1,17 @@
 //! The program a package's `test` script runs its tests with, as far as the plugin knows it:
 //! what it needs to be told to name each test, and to run only some of them.
 
-use code_code_core::plugin::{TestName, TestReader, without_option};
+use std::path::Path;
 
-use crate::test_output::{JestReader, MochaReader, NodeTestReader, SEPARATOR, VitestReader};
+use code_code_core::plugin::{TestListReader, TestName, TestReader, without_option};
+
+use crate::test_output::{JestListReader, JestReader, MochaListReader, MochaReader, NodeTestReader, SEPARATOR, VitestListReader, VitestReader};
+
+/// What starts the options that keep a runner waiting for changes.
+const WATCH: [&str; 2] = ["--watch", "-w"];
+
+/// The words after `vitest` that say how it runs.
+const VITEST_MODES: [&str; 3] = ["run", "watch", "dev"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TestRunner {
@@ -17,15 +25,60 @@ pub enum TestRunner {
 impl TestRunner {
     /// The one the command line `command` starts.
     pub fn of(command: &str) -> Option<Self> {
-        let words: Vec<&str> = command.split_whitespace().collect();
-        let programs = words.iter().map(|word| word.rsplit(['/', '\\']).next().unwrap_or(word));
-        let named = programs.into_iter().find_map(|program| match program {
+        let mut words = command.split_whitespace();
+        words.clone().find_map(Self::named).or_else(|| words.any(|word| word == "--test").then_some(Self::Node))
+    }
+
+    /// The one whose program `word` is, in whatever folder.
+    fn named(word: &str) -> Option<Self> {
+        match word.rsplit(['/', '\\']).next().unwrap_or(word) {
             "jest" | "jest.js" => Some(Self::Jest),
             "vitest" | "vitest.mjs" => Some(Self::Vitest),
             "mocha" | "mocha.js" => Some(Self::Mocha),
             _ => None,
-        });
-        named.or_else(|| words.contains(&"--test").then_some(Self::Node))
+        }
+    }
+
+    /// The command that lists the tests `script`, which starts it, runs: for Jest only their
+    /// files. `None` for Node.js, which lists nothing.
+    pub fn list_command(self, script: &str) -> Option<String> {
+        let mut words: Vec<&str> = script.split_whitespace().filter(|word| !WATCH.iter().any(|watch| word.starts_with(watch))).collect();
+        match self {
+            Self::Jest => words.push("--listTests"),
+            Self::Mocha => words.extend(["--reporter", "spec", "--dry-run"]),
+            Self::Vitest => {
+                let mode = words.iter().position(|word| Self::named(word).is_some())? + 1;
+                if words.get(mode).is_some_and(|word| VITEST_MODES.contains(word)) {
+                    words.remove(mode);
+                }
+                words.insert(mode, "list");
+            }
+            Self::Node => return None,
+        }
+        Some(words.join(" "))
+    }
+
+    /// Reads what [`Self::list_command`] prints in the package's folder `dir`; `root` is as for
+    /// [`Self::reader`].
+    pub fn list_reader(self, root: &str, dir: &Path) -> Box<dyn TestListReader> {
+        match self {
+            Self::Jest => Box::new(JestListReader::new(dir)),
+            Self::Vitest => Box::new(VitestListReader::default()),
+            Self::Mocha | Self::Node => Box::new(MochaListReader::new(root)),
+        }
+    }
+
+    /// Whether the groups of its tests are their files, and not their suites.
+    pub fn groups_are_files(self) -> bool {
+        matches!(self, Self::Jest | Self::Vitest)
+    }
+
+    /// The arguments that have it run only the tests in `file`.
+    pub fn choosing_file(self, file: &str) -> String {
+        match self {
+            Self::Jest => format!("--runTestsByPath \"{file}\""),
+            Self::Vitest | Self::Mocha | Self::Node => format!("\"{file}\""),
+        }
     }
 
     /// The arguments with which it runs once and names each test.
@@ -120,5 +173,19 @@ mod tests {
         assert_eq!(args, r#"--runTestsByPath "app/[id].test.js" -t "^(cart.{1,3}takes .1 .out.|adds)$""#);
         let (_, args) = TestRunner::Mocha.choosing("npm test", &[test("cart", "removing > one"), test("web", "stands alone")], "web");
         assert_eq!(args, r#"-g "^(cart.{1,3}removing.{1,3}one|stands alone)$""#);
+    }
+
+    #[test]
+    fn the_tests_are_listed_as_the_script_runs_them_but_never_watched() {
+        for (script, list) in [
+            ("jest --config a.js --watchAll", Some("jest --config a.js --listTests")),
+            ("vitest", Some("vitest list")),
+            ("cross-env TZ=UTC vitest run --config a.ts", Some("cross-env TZ=UTC vitest list --config a.ts")),
+            ("vitest --watch --config a.ts", Some("vitest list --config a.ts")),
+            ("mocha test/ -w", Some("mocha test/ --reporter spec --dry-run")),
+            ("node --test", None),
+        ] {
+            assert_eq!(TestRunner::of(script).unwrap().list_command(script).as_deref(), list, "{script}");
+        }
     }
 }

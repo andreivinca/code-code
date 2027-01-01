@@ -1,7 +1,10 @@
 //! What Jest prints with `--verbose`: each file's tests once they all ended, in their suites,
 //! then why each that failed did.
 
-use code_code_core::plugin::{TestName, TestOutcome, TestReader, TestReading};
+use std::path::{Path, PathBuf};
+
+use code_code_core::paths;
+use code_code_core::plugin::{TestGroup, TestGroups, TestListReader, TestName, TestOutcome, TestReader, TestReading};
 
 use super::{SEPARATOR, Suites, indent, outdented, place, untimed};
 
@@ -104,10 +107,43 @@ fn file(line: &str) -> Option<&str> {
     untimed(named.trim()).rsplit(' ').next()
 }
 
+/// Reads what Jest prints with `--listTests`: the whole path of each file.
+pub struct JestListReader {
+    /// The package's folder.
+    dir: PathBuf,
+    found: TestGroups,
+}
+
+impl JestListReader {
+    pub fn new(dir: &Path) -> Self {
+        Self { dir: paths::canonical_or_normalized(dir), found: TestGroups::default() }
+    }
+}
+
+impl TestListReader for JestListReader {
+    fn read(&mut self, line: &str) {
+        let path = Path::new(line.trim());
+        if !path.is_absolute() {
+            return;
+        }
+        let file = paths::relative_to(path, &self.dir).unwrap_or_else(|| path.to_path_buf());
+        // Jest names a file of the package's own folder so when it ran it.
+        let file = match file.components().count() {
+            1 => format!("./{}", file.display()),
+            _ => file.display().to_string(),
+        };
+        self.found.group(&file);
+    }
+
+    fn found(self: Box<Self>) -> Vec<TestGroup> {
+        self.found.into_groups()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::JestReader;
-    use super::super::tests::{details, failed, ignored, passed, read};
+    use super::{JestListReader, JestReader};
+    use super::super::tests::{details, failed, ignored, listed, passed, read};
 
     /// What Jest 30 printed.
     const OUTPUT: &str = r"
@@ -159,5 +195,12 @@ Tests:       1 failed, 1 skipped, 3 passed, 5 total
         assert_eq!(read(JestReader::new(true), OUTPUT), all);
         let some = read(JestReader::new(false), OUTPUT);
         assert_eq!(some.len(), 5, "those not chosen are not told of: {some:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_list_has_the_files_as_a_run_names_them() {
+        let output = "/w/shop/sum.test.js\n/w/shop/test/cart.test.js\n";
+        assert_eq!(listed(JestListReader::new(std::path::Path::new("/w/shop")), output), [("./sum.test.js".to_string(), Vec::new()), ("test/cart.test.js".to_string(), Vec::new())]);
     }
 }

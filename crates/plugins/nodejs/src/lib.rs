@@ -7,6 +7,7 @@ mod diagnostics;
 mod js_debug;
 mod model;
 mod package;
+mod test_files;
 mod test_output;
 mod test_runner;
 mod toolchain;

@@ -1633,6 +1633,7 @@ version = "0.0.41"
 dependencies = [
  "agent-chat-connect",
  "agent-chat-host",
+ "agent-chat-model",
  "agent-chat-ui",
  "alacritty_terminal",
  "anyhow",

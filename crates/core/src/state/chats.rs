@@ -77,14 +77,11 @@ impl FollowedThread {
     }
 }
 
-/// A test run kept in the chat, whose agent that asked for it is told once it ends.
+/// A test run whose end an agent is told of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AwaitedTests {
-    /// The thread of this machine whose agent asked for it; `None` when the user did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub by: Option<String>,
-    /// The thread the run is kept in, which that one's runs go to.
-    pub kept_in: String,
+    /// The thread of this machine whose agent asked for it.
+    pub by: String,
     /// The run, as [`crate::events::TestRunId`] names it.
     pub run: String,
 }

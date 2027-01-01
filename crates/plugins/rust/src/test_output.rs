@@ -20,7 +20,19 @@
 
 use std::path::{Path, PathBuf};
 
-use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader, TestReading, is_one_program};
+use code_code_core::plugin::{TestGroup, TestGroups, TestListReader, TestName, TestOutcome, TestPlace, TestReader, TestReading, is_one_program};
+
+/// The command that tests a whole workspace, going on after a package whose tests fail.
+pub const TEST_ALL: &str = "cargo test --workspace --no-fail-fast";
+
+/// The part of [`TEST_ALL`] that says it is of all packages.
+const ALL_PACKAGES: &str = " --workspace";
+
+/// The command that builds the same tests and lists them.
+pub const LIST_ALL: &str = "cargo test --workspace --no-fail-fast -- --list";
+
+/// What the name of a package's documentation tests ends with.
+const DOCUMENTATION: &str = " (documentation)";
 
 /// The line between the tests and what the failed ones printed, and again before their names.
 const FAILURES: &str = "failures:";
@@ -142,7 +154,7 @@ pub fn command_for(command: &str, tests: &[TestName]) -> Option<String> {
 fn group(line: &str) -> Option<String> {
     let line = line.trim_start();
     if let Some(package) = line.strip_prefix("Doc-tests ") {
-        return Some(format!("{package} (documentation)"));
+        return Some(format!("{package}{DOCUMENTATION}"));
     }
     let (_, program) = line.strip_prefix("Running ")?.strip_suffix(')')?.rsplit_once('(')?;
     let file = program.rsplit(['/', '\\']).next()?;
@@ -169,14 +181,55 @@ fn ended(line: &str) -> Option<(&str, TestOutcome)> {
         "ignored" => TestOutcome::Ignored,
         _ => return None,
     };
-    Some((NAME_NOTES.iter().find_map(|note| name.strip_suffix(note)).unwrap_or(name), outcome))
+    Some((plain_name(name), outcome))
+}
+
+/// `name` as the test program says it where it shows what the test printed.
+fn plain_name(name: &str) -> &str {
+    NAME_NOTES.iter().find_map(|note| name.strip_suffix(note)).unwrap_or(name)
+}
+
+/// Reads what [`LIST_ALL`] prints: the same test programs, each with a line for each test.
+#[derive(Default)]
+pub struct CargoListReader {
+    group: String,
+    found: TestGroups,
+}
+
+impl TestListReader for CargoListReader {
+    fn read(&mut self, line: &str) {
+        if let Some(group) = group(line) {
+            self.group = group;
+        } else if let Some(name) = line.strip_suffix(": test") {
+            self.found.add(&self.group, plain_name(name));
+        }
+    }
+
+    fn found(self: Box<Self>) -> Vec<TestGroup> {
+        self.found.into_groups()
+    }
+}
+
+/// The `cargo test` command line that runs what `command`, of a whole workspace, does of the
+/// test program `group` only, when that is the library or the documentation of one of
+/// `packages`, each named with whether it has a program of its own name too.
+pub fn command_for_group(command: &str, group: &str, packages: impl IntoIterator<Item = (String, bool)>) -> Option<String> {
+    if !command.starts_with("cargo test") || !is_one_program(command) || !command.contains(ALL_PACKAGES) {
+        return None;
+    }
+    let (library, part) = match group.strip_suffix(DOCUMENTATION) {
+        Some(library) => (library, " --doc"),
+        None => (group, " --lib"),
+    };
+    let (package, _) = packages.into_iter().find(|(package, is_program)| package.replace('-', "_") == library && !(*is_program && part == " --lib"))?;
+    Some(command.replacen(ALL_PACKAGES, &format!(" -p {package}{part}"), 1))
 }
 
 #[cfg(test)]
 mod tests {
-    use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader as _, TestReading};
+    use code_code_core::plugin::{TestListReader, TestName, TestOutcome, TestPlace, TestReader as _, TestReading};
 
-    use super::{CargoTestReader, command_for};
+    use super::{CargoListReader, CargoTestReader, TEST_ALL, command_for, command_for_group};
 
     /// What Cargo 1.100 printed, its warnings left out.
     const OUTPUT: &str = r"   Compiling shop v0.1.0 (/w/shop)
@@ -269,5 +322,38 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         let mut reader = CargoTestReader::default();
         let output = "error[E0425]: cannot find value `y` in this scope\nerror: could not compile `shop` (lib test) due to 1 previous error";
         assert!(output.lines().all(|line| reader.read(line).is_empty()));
+    }
+
+    /// The groups `reader` finds in `output`, each with its tests.
+    fn listed(mut reader: impl TestListReader, output: &str) -> Vec<(String, Vec<String>)> {
+        output.lines().for_each(|line| reader.read(line));
+        Box::new(reader).found().into_iter().map(|group| (group.name, group.tests)).collect()
+    }
+
+    #[test]
+    fn a_list_has_each_programs_tests() {
+        let output = r"    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.76s
+     Running unittests src/lib.rs (target/debug/deps/my_shop-14357f3d08397a6f)
+cart::adds: test
+cart::panics - should panic: test
+cart::sorts: benchmark
+
+2 tests, 1 benchmark
+   Doc-tests my_shop
+src/lib.rs - Cart (line 3) - compile: test
+
+1 test, 0 benchmarks";
+        let wanted = vec![("my_shop".to_string(), vec!["cart::adds".to_string(), "cart::panics".to_string()]), ("my_shop (documentation)".to_string(), vec!["src/lib.rs - Cart (line 3)".to_string()])];
+        assert_eq!(listed(CargoListReader::default(), output), wanted);
+    }
+
+    #[test]
+    fn a_library_runs_by_its_package_unless_a_program_has_its_name() {
+        let packages = || [("my-shop".to_string(), false), ("till".to_string(), true)];
+        assert_eq!(command_for_group(TEST_ALL, "my_shop", packages()).unwrap(), "cargo test -p my-shop --lib --no-fail-fast");
+        assert_eq!(command_for_group(TEST_ALL, "my_shop (documentation)", packages()).unwrap(), "cargo test -p my-shop --doc --no-fail-fast");
+        for (command, group) in [(TEST_ALL, "till"), (TEST_ALL, "checkout"), ("cargo test -p my-shop", "my_shop"), ("cargo test --workspace | tail", "my_shop")] {
+            assert_eq!(command_for_group(command, group, packages()), None, "{command} {group}");
+        }
     }
 }

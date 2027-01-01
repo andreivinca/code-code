@@ -626,18 +626,23 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 
 ### Tests
 
-An agent tests the project with code-code's `run_tests`. The run shows in a thread named **Tests**
-under the agent's own: a card says how it stands, how many tests passed and which failed, with
-what they printed. One run goes on at a time on a machine; the others wait for their turn. The agent
-rests meanwhile, and goes on by itself once the run ended. Write in the **Tests** thread to ask
-about a run. Stopping or closing either thread stops its runs.
+The **Tests** tab of the right panel lists the project's tests, by package, class or file, and runs them.
+Tests that need no build are found when the tab opens. For the others there is a button:
+**Build and Find Tests** for Rust, .NET and Go, **Install and Find Tests** for a Node.js package whose
+dependencies are missing. ↻ finds them again, after you wrote new ones. **Run Tests** runs them all, and
+**Run** on a row, which shows under the mouse, only that group or test. The command above the button is the
+one that runs; you can change it, until the window closes. Left empty, the usual one runs.
 
-The **Tests** tab of the right panel shows the project's run that goes on, else the last one, whoever
-asked for it: how far it is, the tests that failed first, then the others by package. Click a test for its
-details in a tab: what it printed, and a link to the line where it failed. Stop ends the run; **Run Again**
-repeats it, **Run These Again** only the tests that failed, and a test's own **Run Again** only that one. What you
-run yourself wakes no agent. Earlier runs are listed below; click one to see its tests. The **Tests** tab
-of the terminal panel has the command's output.
+While a run goes on, the list marks each test as it ends, with those that failed first. Click a test to open it in
+a tab of the editor area: how it ended, what it printed, a link to the line where it failed, and a button that runs only
+that test. The tab stays on its test and shows how it ends each time it runs. Stop ends the run; **Run Again**
+repeats it, and **Run These Again** only the tests that failed. Earlier runs are listed below; click one to see
+its tests. **Show Output**, shown when no test could be read, opens the command's output, which the **Tests** tab of the terminal
+panel has.
+
+An agent tests the project with code-code's `run_tests`, and its runs show in the same tab. It rests
+meanwhile, and goes on by itself once the run ended, with the report in its thread. Stopping or closing that thread stops its
+runs. What you run yourself wakes no agent. One run goes on at a time on a machine; the others wait for their turn.
 
 code-code reads the tests of these commands; of any other it shows how it ended and its output:
 
@@ -645,8 +650,8 @@ code-code reads the tests of these commands; of any other it shows how it ended 
 | --- | --- | --- |
 | Rust | `cargo test --workspace --no-fail-fast` | |
 | .NET | `dotnet test` on the solution | xUnit, NUnit and MSTest. When `global.json` chooses Microsoft.Testing.Platform, only the whole run can be repeated |
-| Go | `go test -json ./...` | Another `go test` is read only with `-json` |
-| Node.js | the package's `test` script | With Jest, Vitest, Mocha or `node --test`. Missing dependencies are installed first |
+| Go | `go test -json ./...` | Another `go test` is read only with `-json`. Subtests are listed once they run |
+| Node.js | the package's `test` script | With Jest, Vitest, Mocha or `node --test`. Missing dependencies are installed first. Of Jest and `node --test` only the files are listed before they run |
 
 ## Debugging
 

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::events::TestRunId;
 use crate::plugin::{TestName, TestOutcome, TestPlace, TestReading};
 use crate::terminal::Exit;
+use super::search::CommandProgress;
 
 /// How much of a run's output is kept: its end, where tools say what failed.
 const OUTPUT_KEPT: usize = 4 * 1024 * 1024;
@@ -80,6 +81,8 @@ pub struct TestRunSummary {
     /// When it ended, in milliseconds since the Unix epoch, and how long it ran.
     pub ended_at_ms: Option<i64>,
     pub took_ms: Option<u64>,
+    /// How far its command is, while it runs and no test of it ended yet.
+    pub starting: Option<CommandProgress>,
     /// Whether some of its tests can be run again without the others.
     pub runs_single_tests: bool,
 }
@@ -91,18 +94,25 @@ pub struct TestRow {
     pub outcome: TestOutcome,
 }
 
-/// A test that ended, as the tab with its details shows it.
+/// A test, as the tab with its details shows it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TestReport {
-    pub run: TestRunId,
     pub test: TestName,
+    /// How it ended; `None` while it was only found.
+    pub ending: Option<TestEnding>,
+    /// Whether it can be run without the others.
+    pub runs_alone: bool,
+}
+
+/// How a test ended in a run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TestEnding {
+    pub run: TestRunId,
     pub outcome: TestOutcome,
     /// What it printed, when it failed.
     pub details: String,
     /// Where it failed, when what it printed says; its path is absolute.
     pub place: Option<TestPlace>,
-    /// Whether it can be run again without the others.
-    pub runs_alone: bool,
 }
 
 /// The tests of a checkout, run once with one command.
@@ -123,8 +133,6 @@ pub struct TestRun {
     /// How many runs of the machine go before it.
     before: usize,
     ended_at_ms: Option<i64>,
-    /// The chat's thread it is kept in, if any.
-    kept_in: Option<String>,
 }
 
 impl TestRun {
@@ -142,7 +150,6 @@ impl TestRun {
             took: None,
             before: 0,
             ended_at_ms: None,
-            kept_in: None,
         }
     }
 
@@ -210,15 +217,6 @@ impl TestRun {
         self.took.or_else(|| self.started.map(|started| started.elapsed()))
     }
 
-    /// The thread of this machine's chats it is kept in; `None` when it is in none.
-    pub fn kept_in(&self) -> Option<&str> {
-        self.kept_in.as_deref()
-    }
-
-    pub(super) fn keep_in(&mut self, thread: String) {
-        self.kept_in = Some(thread);
-    }
-
     /// It waits for `before` others.
     pub(super) fn wait_for(&mut self, before: usize) {
         self.before = before;
@@ -240,15 +238,23 @@ impl TestRun {
             expected: self.expected(),
             ended_at_ms: self.ended_at_ms,
             took_ms: self.took.map(|took| took.as_millis() as u64),
+            starting: self.starting(),
             runs_single_tests,
         }
     }
 
-    /// The details of `test`, when it is one of its tests.
-    pub(super) fn report(&self, test: &TestName, runs_alone: bool) -> Option<TestReport> {
+    /// How far the command is, while it runs and no test ended yet.
+    fn starting(&self) -> Option<CommandProgress> {
+        let started = self.started.filter(|_| self.state == TestRunState::Running && self.cases.is_empty())?;
+        let last_line = self.output.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or_default().to_string();
+        Some(CommandProgress { ran_ms: started.elapsed().as_millis() as u64, last_line })
+    }
+
+    /// How `test` ended, when it is one of its tests.
+    pub(super) fn ending(&self, test: &TestName) -> Option<TestEnding> {
         let case = self.cases.iter().rev().find(|case| case.test == *test)?;
         let place = case.place.as_ref().map(|place| TestPlace { path: self.dir.join(&place.path), line: place.line });
-        Some(TestReport { run: self.id, test: case.test.clone(), outcome: case.outcome, details: case.details.clone(), place, runs_alone })
+        Some(TestEnding { run: self.id, outcome: case.outcome, details: case.details.clone(), place })
     }
 
     /// Its turn came.

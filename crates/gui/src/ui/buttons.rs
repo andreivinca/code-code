@@ -26,6 +26,13 @@ pub fn filled_button(button: Button, cx: &App) -> Button {
     button.custom(style).rounded(BUTTON_RADIUS).h(BUTTON_SIZE).px_2()
 }
 
+/// The button of what a panel is for, filled with the accent color.
+pub fn accent_button(button: Button, cx: &App) -> Button {
+    let accent: Hsla = rgb(theme::ACCENT).into();
+    let style = ButtonCustomVariant::new(cx).color(accent).foreground(white()).hover(accent.opacity(0.85)).active(accent.opacity(0.7));
+    button.custom(style).rounded(BUTTON_RADIUS).h(BUTTON_SIZE).px_2()
+}
+
 /// An [`icon_button`] with a short text instead of an icon (the search options: `Aa`, `ab`, `.*`).
 pub fn label_button(id: &'static str, label: &'static str, tooltip: impl Into<SharedString>, cx: &App) -> Button {
     ghost_button(Button::new(id), cx).label(label).small().w(BUTTON_SIZE).h(BUTTON_SIZE).tooltip(tooltip)

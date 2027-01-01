@@ -476,8 +476,9 @@ fn a_caller_of_no_thread_runs_tests_and_waits_for_their_report() {
     ide.update(|ide| ide.open_project(scratch.0.clone())).unwrap();
     let call = |tool: Tool, args: Value| runtime::block_on(call_tool(&ide, ToolId::Server(tool), &ToolArgs::new(args), Asker::Free { home: None }, None));
     assert!(call(Tool::GetTestRun, json!({})).is_err() && call(Tool::RunTests, json!({})).is_err(), "a folder has no usual command");
+    assert!(call(Tool::FindTests, json!({})).is_err(), "nothing finds the tests of a folder");
     let asked = call(Tool::RunTests, json!({ "command": "echo one; echo two; exit 2" })).unwrap();
-    assert_eq!((&asked["wakes_you"], &asked["kept_in"]), (&json!(false), &Value::Null));
+    assert_eq!(asked["wakes_you"], json!(false));
     let report = call(Tool::GetTestRun, json!({ "run_id": asked["run_id"], "wait": true, "timeout_seconds": 20, "lines": 1 })).unwrap();
     assert_eq!((&report["state"], &report["exit_code"], &report["output"]), (&json!("failed"), &json!(2), &json!("two")));
     let listed = call(Tool::ListTestRuns, json!({})).unwrap();

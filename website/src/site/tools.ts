@@ -30,8 +30,9 @@ export const tools: Groups = {
     stop: "End the build and every started app.",
     set_run_options:
       "Choose what the run menu offers: a startup project or profile, a script, a binary, Debug or Release.",
+    find_tests: "List the project’s tests by package, class or file, without running them.",
     run_tests:
-      "Run the project’s tests, or again the ones that failed, one run at a time on the machine. The agent that asks is woken with the report.",
+      "Run the project’s tests, only some of them, or again the ones that failed, one run at a time on the machine. The agent that asks is woken with the report.",
     list_test_runs: "List the test runs that wait, run or ended, with how many tests passed and failed.",
     get_test_run: "Read the report of a test run: the tests that failed, with what they printed.",
     stop_test_run: "Stop a test run, or take it out of the queue.",

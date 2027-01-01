@@ -16,7 +16,7 @@ use crate::document;
 use crate::events::{DocumentId, FrontendId, TerminalId, TestRunId};
 use crate::git::{Change, Comparison};
 use crate::plugin::view::Completion;
-use crate::plugin::{BuildScope, RowCommand, TestName};
+use crate::plugin::{BuildScope, RowCommand, TestGroup, TestName};
 use crate::runtime;
 use crate::search::SearchOptions;
 
@@ -159,9 +159,14 @@ pub enum Command {
     RefreshView { target: ViewTarget },
     /// Answers [`Reply::Tests`]: the tests of run `id` that ended, from the one numbered `from` on.
     Tests { id: TestRunId, from: usize },
-    /// Show the details of `test` of run `id` in a tab.
-    OpenTest { id: TestRunId, test: TestName },
+    /// Show the details of `test` in a tab: as it ended in run `id`, or last when `None`.
+    OpenTest { id: Option<TestRunId>, test: TestName },
     StopTestRun { id: TestRunId },
+    /// Find the project's tests, without running them.
+    FindTests,
+    StopFindingTests,
+    /// Answers [`Reply::FoundTests`]: the tests the last search found.
+    FoundTests,
 }
 
 impl Command {
@@ -212,6 +217,7 @@ pub enum Reply {
     Words(Vec<String>),
     Completions(Vec<Completion>),
     Tests(Vec<TestRow>),
+    FoundTests(Vec<TestGroup>),
 }
 
 /// The answer to a command, once there is one.
@@ -363,6 +369,9 @@ impl Workspace {
             Command::Tests { id, from } => return done(self.tests_since(id, from).map(Reply::Tests)),
             Command::OpenTest { id, test } => return unit(self.open_test(id, &test)),
             Command::StopTestRun { id } => return unit(self.stop_test_run(id)),
+            Command::FindTests => return unit(self.find_tests()),
+            Command::StopFindingTests => self.stop_finding_tests(),
+            Command::FoundTests => return done(Ok(Reply::FoundTests(self.found_tests().to_vec()))),
             Command::ReferenceCounts { path } => {
                 let Some(request) = self.reference_counts_request(&path) else {
                     return done(Ok(Reply::ReferenceCounts(Vec::new())));

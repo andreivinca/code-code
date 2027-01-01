@@ -10,10 +10,10 @@ use std::path::PathBuf;
 
 use code_code_core::plugin::{TestName, TestPlace};
 
-pub use jest::JestReader;
-pub use mocha::MochaReader;
+pub use jest::{JestListReader, JestReader};
+pub use mocha::{MochaListReader, MochaReader};
 pub use node_test::NodeTestReader;
-pub use vitest::VitestReader;
+pub use vitest::{VitestListReader, VitestReader};
 
 /// What a test's name has between it and the suites it is in.
 pub const SEPARATOR: &str = " > ";
@@ -101,7 +101,7 @@ fn file_of(path: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use code_code_core::plugin::{TestName, TestOutcome, TestPlace, TestReader, TestReading};
+    use code_code_core::plugin::{TestListReader, TestName, TestOutcome, TestPlace, TestReader, TestReading};
 
     use super::{place, untimed};
 
@@ -129,6 +129,12 @@ mod tests {
 
     pub fn details(group: &str, name: &str, text: &str, path: &str, line: usize) -> TestReading {
         TestReading::Details { test: test(group, name), text: text.into(), place: Some(TestPlace { path: path.into(), line }) }
+    }
+
+    /// The groups `reader` finds in `output`, each with its tests.
+    pub fn listed(mut reader: impl TestListReader, output: &str) -> Vec<(String, Vec<String>)> {
+        output.lines().for_each(|line| reader.read(line));
+        Box::new(reader).found().into_iter().map(|group| (group.name, group.tests)).collect()
     }
 
     #[test]

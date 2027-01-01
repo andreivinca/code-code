@@ -12,7 +12,6 @@ pub mod markdown;
 pub mod model;
 pub mod pages;
 pub mod task_result;
-pub mod test_runs;
 pub mod thread_ref;
 pub mod voice;
 pub mod work;
@@ -25,7 +24,6 @@ pub use markdown::*;
 pub use model::*;
 pub use pages::*;
 pub use task_result::*;
-pub use test_runs::*;
 pub use voice::*;
 pub use work::*;
 pub use workbench::*;
@@ -601,25 +599,8 @@ pub enum Request {
     OpenAside {
         thread_id: ThreadId,
     },
-    /// The thread the test runs asked for in `thread_id` go to, open, made the first time and
-    /// the same one after. A thread that is one answers itself. Answers `Response::Thread`.
-    OpenTests {
-        thread_id: ThreadId,
-    },
-    /// How a test run stands, kept in `thread_id`, a thread for test runs, in place of what
-    /// was said of it before.
-    NoteTestRun {
-        thread_id: ThreadId,
-        run: TestRun,
-    },
-    /// The run `run_id` kept in `thread_id` ended with the code-code that ran it, unless it
-    /// is known to have ended before.
-    InterruptTestRun {
-        thread_id: ThreadId,
-        run_id: String,
-    },
-    /// The threads started from the thread, by its agent or for the user's side questions or
-    /// its test runs, with those started from them. Answers `Response::Json`.
+    /// The threads started from the thread, by its agent or for the user's side questions,
+    /// with those started from them. Answers `Response::Json`.
     ListSpawnedThreads {
         thread_id: ThreadId,
     },

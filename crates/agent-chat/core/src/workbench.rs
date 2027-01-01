@@ -157,7 +157,6 @@ impl Core {
                     "waits_for_threads": t.waits_for_threads,
                     "spawned_by": spawned_by(t),
                     "aside_of": t.aside_of(),
-                    "tests_of": t.tests_of(),
                 })
             })
             .collect();
@@ -381,7 +380,6 @@ fn spawned_of(threads: &[loft_protocol::Thread], id: &ThreadId) -> serde_json::V
                 "title": thread.title,
                 "status": standing(thread),
                 "aside": thread.aside_of().is_some(),
-                "tests": thread.tests.is_some(),
                 "project_path": thread.ide_binding.as_ref().map(|binding| &binding.project_path),
                 "spawned": spawned_of(threads, &thread.id),
             })
@@ -390,9 +388,9 @@ fn spawned_of(threads: &[loft_protocol::Thread], id: &ThreadId) -> serde_json::V
 }
 
 /// The thread `thread` is under: the one whose agent started it, or whose side questions
-/// or test runs it is for.
+/// it is for.
 pub(crate) fn started_from(thread: &loft_protocol::Thread) -> Option<&ThreadId> {
-    spawned_by(thread).or(thread.aside_of()).or(thread.tests_of())
+    spawned_by(thread).or(thread.aside_of())
 }
 
 /// The thread whose agent started `thread`, if one did.

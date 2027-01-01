@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Document, DebugView, Focus, PluginWork, RunState, Running, ServerWork, TabList, TestRunSummary, ViewTarget, Workspace};
+use super::{Document, DebugView, Focus, PluginWork, RunState, Running, ServerWork, TabList, TestRunSummary, TestSearchStatus, ViewTarget, Workspace};
 use crate::debugger::Breakpoints;
 use crate::events::{DocumentId, TerminalId};
 use crate::explorer::{self, Node, NodeKind};
@@ -180,6 +180,10 @@ pub trait WorkspaceState {
 
     /// The commands known to run the project's tests, the usual one first.
     fn test_commands_shown(&self) -> Vec<String>;
+
+    /// What is known of the project's tests before they run; `None` when only running them
+    /// finds them.
+    fn test_search_shown(&self) -> Option<TestSearchStatus>;
 
     fn document(&self, id: DocumentId) -> Option<&Document> {
         self.docs().iter().find(|doc| doc.id() == id)
@@ -387,6 +391,10 @@ impl WorkspaceState for Workspace {
 
     fn test_commands_shown(&self) -> Vec<String> {
         self.test_commands()
+    }
+
+    fn test_search_shown(&self) -> Option<TestSearchStatus> {
+        self.test_search_status()
     }
 }
 

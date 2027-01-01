@@ -1,7 +1,7 @@
 //! What Vitest prints with `--reporter=verbose`: each test as it ends, after its file and its
 //! suites, and at the end why each that failed did.
 
-use code_code_core::plugin::{TestName, TestOutcome, TestReader, TestReading};
+use code_code_core::plugin::{TestGroup, TestGroups, TestListReader, TestName, TestOutcome, TestReader, TestReading};
 
 use super::{SEPARATOR, outdented, place, untimed};
 
@@ -64,10 +64,26 @@ fn test(text: &str) -> Option<TestName> {
     Some(TestName { group: file.rsplit(' ').next()?.to_string(), name: name.to_string() })
 }
 
+/// Reads what `vitest list` prints: each test after its file and its suites.
+#[derive(Default)]
+pub struct VitestListReader(TestGroups);
+
+impl TestListReader for VitestListReader {
+    fn read(&mut self, line: &str) {
+        if let Some(test) = test(line) {
+            self.0.add(&test.group, &test.name);
+        }
+    }
+
+    fn found(self: Box<Self>) -> Vec<TestGroup> {
+        self.0.into_groups()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::VitestReader;
-    use super::super::tests::{details, failed, ignored, passed, read};
+    use super::{VitestListReader, VitestReader};
+    use super::super::tests::{details, failed, ignored, listed, passed, read};
 
     /// What Vitest 5 printed, without its colors.
     const OUTPUT: &str = r" RUN  v5.1.2 /w/shop
@@ -112,5 +128,12 @@ AssertionError: expected 1 to be 2 // Object.is equality
         ];
         assert_eq!(read(VitestReader::new(true), OUTPUT), all);
         assert_eq!(read(VitestReader::new(false), OUTPUT).len(), 4);
+    }
+
+    #[test]
+    fn a_list_has_each_test_in_its_file() {
+        let output = "sum.test.js > sum > adds\nsum.test.js > sum > of (many) > is $5\ntest/cart.test.js > top\n";
+        let wanted = [("sum.test.js".to_string(), vec!["sum > adds".to_string(), "sum > of (many) > is $5".to_string()]), ("test/cart.test.js".to_string(), vec!["top".to_string()])];
+        assert_eq!(listed(VitestListReader::default(), output), wanted);
     }
 }

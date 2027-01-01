@@ -107,6 +107,9 @@ async fn running_of(ide: &Model<Ide>, closing: &[(Option<ProjectRef>, Thread)], 
     let mut lines = Vec::new();
     for (ix, (_, thread)) in closing.iter().enumerate().rev() {
         let mut running = still_running(thread);
+        if ide.read().awaits_tests(&thread.id.0) {
+            running.push("The tests its agent waits for".to_string());
+        }
         if let Some((owner, _)) = ending.iter().find(|(_, id)| *id == thread.id) {
             running.extend(Ide::work_of_thread(ide, owner, &thread.id.0).await);
         }

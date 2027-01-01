@@ -30,20 +30,14 @@ impl Core {
         let Some(aside) = made else {
             return self.make_aside(&about);
         };
-        self.reopen(&aside).await?;
-        Ok(Response::Thread { thread: aside })
-    }
-
-    /// Open `thread` unless it is open.
-    pub(crate) async fn reopen(self: &Arc<Self>, thread: &Thread) -> CoreResult<()> {
-        if thread.shared_activity(now_ms()) != Some(true) {
-            self.thread_call(&thread.id, |reply| ThreadCmd::Open {
+        if aside.shared_activity(now_ms()) != Some(true) {
+            self.thread_call(&aside.id, |reply| ThreadCmd::Open {
                 import: false,
                 reply,
             })
             .await?;
         }
-        Ok(())
+        Ok(Response::Thread { thread: aside })
     }
 
     /// A fork of `about`, working where it does as it is set to: its agent's own fork when
@@ -58,15 +52,43 @@ impl Core {
         let (turns, items) = self.with_store(|s| Ok((s.turns(&about.id)?, s.items(&about.id)?)))?;
         let forks = self.forks_natively(about, turns.last());
         let kind = if forks { ForkKind::Native } else { ForkKind::Handoff };
-        let parent = ThreadParent {
-            thread_id: about.id.clone(),
-            turn_id: None,
-            kind,
-            detached: false,
-            aside: true,
+        let now = now_ms();
+        let thread = Thread {
+            id: ThreadId::new(),
+            title: "New thread".into(),
+            native_session_id: None,
+            harness_sessions: Default::default(),
+            status: ThreadStatus::Idle,
+            created_at_ms: now,
+            updated_at_ms: now,
+            active_at_ms: Some(now),
+            closed_with: Vec::new(),
+            started_at_ms: None,
+            parent: Some(ThreadParent {
+                thread_id: about.id.clone(),
+                turn_id: None,
+                kind,
+                detached: false,
+                aside: true,
+            }),
+            ide_binding: about.ide_binding.clone().map(|mut binding| {
+                binding.request_id = uuid::Uuid::new_v4().to_string();
+                binding
+            }),
+            draft: None,
+            waiting_on: Vec::new(),
+            waits_for_threads: Vec::new(),
+            background_tasks: Vec::new(),
+            limit: None,
+            automation_id: None,
+            pull_request: None,
+            landed: false,
+            suggestion: None,
+            handover: None,
+            seen_branch: None,
+            dropped_messages: Vec::new(),
+            ..about.clone()
         };
-        let thread = child_of(about, parent);
-        let now = thread.created_at_ms;
         let mut events = vec![Event::ThreadCreated {
             thread: thread.clone(),
         }];
@@ -104,43 +126,6 @@ impl Core {
     }
 }
 
-/// A new thread under `about`, as `parent` says, where nothing was said yet: it works where
-/// `about` does, as it is set to.
-pub(crate) fn child_of(about: &Thread, parent: ThreadParent) -> Thread {
-    let now = now_ms();
-    Thread {
-        id: ThreadId::new(),
-        title: "New thread".into(),
-        native_session_id: None,
-        harness_sessions: Default::default(),
-        status: ThreadStatus::Idle,
-        created_at_ms: now,
-        updated_at_ms: now,
-        active_at_ms: Some(now),
-        closed_with: Vec::new(),
-        started_at_ms: None,
-        parent: Some(parent),
-        ide_binding: about.ide_binding.clone().map(|mut binding| {
-            binding.request_id = uuid::Uuid::new_v4().to_string();
-            binding
-        }),
-        draft: None,
-        waiting_on: Vec::new(),
-        waits_for_threads: Vec::new(),
-        background_tasks: Vec::new(),
-        limit: None,
-        automation_id: None,
-        pull_request: None,
-        landed: false,
-        suggestion: None,
-        handover: None,
-        seen_branch: None,
-        dropped_messages: Vec::new(),
-        tests: None,
-        ..about.clone()
-    }
-}
-
 /// What was said in `about`, for an agent that was not there.
 fn said_in(about: &Thread, turns: &[Turn], items: &[Item]) -> String {
     let covered: Vec<&Turn> = turns.iter().collect();
@@ -167,7 +152,7 @@ pub(crate) fn opening_note(thread: &Thread) -> Option<String> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use std::time::Duration;
 
     use loft_harness::{
@@ -206,14 +191,14 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) struct Host {
-        pub(crate) core: Arc<Core>,
+    struct Host {
+        core: Arc<Core>,
         opened: mpsc::UnboundedReceiver<(SessionConfig, SessionEnds)>,
         _dir: tempfile::TempDir,
     }
 
     impl Host {
-        pub(crate) fn new(forks: bool) -> Self {
+        fn new(forks: bool) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let mut opts = CoreOptions {
                 chats_dir: dir.path().into(),
@@ -233,11 +218,11 @@ pub(crate) mod tests {
             }
         }
 
-        pub(crate) async fn ask(&self, request: Request) -> CoreResult<Response> {
+        async fn ask(&self, request: Request) -> CoreResult<Response> {
             self.core.handle(request).await
         }
 
-        pub(crate) async fn thread(&self) -> Thread {
+        async fn thread(&self) -> Thread {
             let harness = HarnessId(HarnessId::FAKE.into());
             made(self.ask(Request::CreateChat { harness }).await)
         }

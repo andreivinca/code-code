@@ -26,6 +26,7 @@ mod registry;
 pub mod remote;
 mod run;
 mod test_output;
+mod test_search;
 pub mod thread_workspace;
 pub mod view;
 
@@ -45,6 +46,7 @@ pub use run::{
     STARTUP_TITLE, StartPlan, save_text, saved_text, unknown_section,
 };
 pub use test_output::{TestName, TestOutcome, TestPlace, TestReader, TestReading, is_one_program, without_option};
+pub use test_search::{TestGroup, TestGroups, TestListReader, TestSearch, TestSearchBy, TestSearchNeeds};
 pub use thread_workspace::{ConfiguredThread, PreparedThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadContext, ThreadSettings};
 
 use crate::explorer::Node;
@@ -330,6 +332,18 @@ pub trait ProjectModel {
     /// not know how to, for that command.
     fn command_for_tests(&self, _command: &str, _tests: &[TestName]) -> Option<String> {
         None
+    }
+
+    /// What finds its tests before they run; `None` when nothing does.
+    fn test_search(&self) -> Option<TestSearch> {
+        None
+    }
+
+    /// The command line that runs only the tests of `group`, one a search found, of those
+    /// `command` runs; `None` when it does not know how to, for that command.
+    fn command_for_group(&self, command: &str, group: &TestGroup) -> Option<String> {
+        let tests: Vec<TestName> = group.tests.iter().map(|test| TestName { group: group.name.clone(), name: test.clone() }).collect();
+        (!tests.is_empty()).then(|| self.command_for_tests(command, &tests))?
     }
 
     /// The folders of its tools that may be missing from the `PATH`, where test commands

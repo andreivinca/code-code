@@ -5,12 +5,14 @@
 mod plain;
 mod process;
 mod report;
+mod search;
 
 use smol::channel::Receiver;
 
-pub use report::{TestCase, TestCounts, TestReport, TestRow, TestRun, TestRunEnd, TestRunState, TestRunSummary};
+pub use report::{TestCase, TestCounts, TestEnding, TestReport, TestRow, TestRun, TestRunEnd, TestRunState, TestRunSummary};
+pub use search::{CommandProgress, FoundSummary, TestSearchStage, TestSearchStatus};
 
-use super::{Document, Workspace};
+use super::{Content, Document, Workspace};
 use crate::events::{TerminalId, TestRunId};
 use crate::plugin::{TestName, TestReader};
 use crate::runtime::{self, Task, WeakModel};
@@ -18,6 +20,7 @@ use crate::terminal::{Exit, TerminalKind};
 use crate::test_queue::{TestQueue, Turn};
 use plain::plain_text;
 use process::{Heard, TestProcess};
+use search::TestFinder;
 
 /// How many runs that ended are kept.
 const ENDED_KEPT: usize = 20;
@@ -34,13 +37,24 @@ pub enum TestsAgain {
     Named(String),
 }
 
+/// Which tests of a project to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TestsAsked {
+    /// Those `command` runs, the project's usual one when `None`: all of them, or only those of
+    /// `group`, or only `test` of it.
+    Of { command: Option<String>, group: Option<String>, test: Option<String> },
+    /// Those of a run, again.
+    Again(TestRunId, TestsAgain),
+}
+
 /// The runs of a workspace, and what those that have not ended hold.
 pub(super) struct TestRuns {
     queue: TestQueue,
     /// The oldest first.
     runs: Vec<TestRun>,
     active: Vec<ActiveRun>,
-    /// The run whose output a tab of the terminal panel shows, and the tab.
+    finder: TestFinder,
+    /// The run or the search whose output a tab of the terminal panel shows, and the tab.
     shown: Option<(TestRunId, TerminalId)>,
 }
 
@@ -54,7 +68,7 @@ struct ActiveRun {
 
 impl TestRuns {
     pub(super) fn new(queue: TestQueue) -> Self {
-        Self { queue, runs: Vec::new(), active: Vec::new(), shown: None }
+        Self { queue, runs: Vec::new(), active: Vec::new(), finder: TestFinder::default(), shown: None }
     }
 
     fn run_mut(&mut self, id: TestRunId) -> Option<&mut TestRun> {
@@ -76,9 +90,10 @@ impl TestRuns {
         self.runs.iter().filter(|run| run.end().is_none()).map(TestRun::command)
     }
 
-    /// End those that have not ended.
+    /// End those that have not ended, and the search for the tests.
     pub(super) fn stop_all(&mut self) {
         self.active.clear();
+        self.finder.stop();
         for run in self.runs.iter_mut().filter(|run| run.end().is_none()) {
             run.finish(TestRunEnd::Stopped);
         }
@@ -136,34 +151,54 @@ impl Workspace {
         Ok(cases.map(|case| TestRow { test: case.test.clone(), outcome: case.outcome }).collect())
     }
 
-    /// The details of `test` of run `id`.
-    pub(super) fn test_report(&self, id: TestRunId, test: &TestName) -> anyhow::Result<TestReport> {
+    /// The details of `test` as it ended in run `id`.
+    fn ended_test_report(&self, id: TestRunId, test: &TestName) -> anyhow::Result<TestReport> {
         let run = self.known_test_run(id)?;
+        let ending = run.ending(test).ok_or_else(|| anyhow::anyhow!("{} is no test of that run", test.name))?;
         let runs_alone = self.command_for_tests(run, std::slice::from_ref(test)).is_some();
-        run.report(test, runs_alone).ok_or_else(|| anyhow::anyhow!("{} is no test of that run", test.name))
+        Ok(TestReport { test: test.clone(), ending: Some(ending), runs_alone })
     }
 
-    /// Show the details of `test` of run `id` in a tab, the one that shows that test of that
-    /// run already if there is one.
-    pub fn open_test(&mut self, id: TestRunId, test: &TestName) -> anyhow::Result<()> {
-        let report = self.test_report(id, test)?;
-        let open = self.docs.tabs.position(|doc| doc.test().is_some_and(|open| open.run == report.run && open.test == report.test));
-        let ix = match open {
-            Some(ix) => ix,
+    /// The details of `test`, which was found: as it ended last, if it ran.
+    fn found_test_report(&self, test: &TestName) -> anyhow::Result<TestReport> {
+        if let Some(run) = self.test_runs.runs.iter().rev().find(|run| run.ending(test).is_some()) {
+            return self.ended_test_report(run.id(), test);
+        }
+        let is_found = self.found_tests().iter().any(|group| group.name == test.group && group.tests.contains(&test.name));
+        anyhow::ensure!(is_found, "No test {} was found", test.name);
+        let runs_alone = self.command_to_test(None, Some(&test.group), Some(&test.name)).is_ok();
+        Ok(TestReport { test: test.clone(), ending: None, runs_alone })
+    }
+
+    /// Show the details of `test` in its tab: as it ended in run `id`, or, when `None`, as it
+    /// ended last, if it ran. The tab then shows how the test ends in the runs to come.
+    pub fn open_test(&mut self, id: Option<TestRunId>, test: &TestName) -> anyhow::Result<()> {
+        let report = match id {
+            Some(id) => self.ended_test_report(id, test)?,
+            None => self.found_test_report(test)?,
+        };
+        let ix = match self.docs.tabs.position(|doc| doc.test().is_some_and(|open| open.test == *test)) {
+            Some(ix) => {
+                *self.docs[ix].content_mut() = Content::Test(report);
+                ix
+            }
             None => self.docs.tabs.push(Document::of_test(self.base_dir(), report)),
         };
         self.activate_document(ix, true);
         Ok(())
     }
 
-    /// Remember that run `id` is kept in `thread` of this machine's chats.
-    pub fn keep_test_run_in(&mut self, id: TestRunId, thread: String) {
-        if let Some(run) = self.test_runs.run_mut(id) {
-            run.keep_in(thread);
+    /// Show in the tabs of tests how those of run `id` ended.
+    fn show_ended_tests(&mut self, id: TestRunId) {
+        for ix in 0..self.docs.len() {
+            let report = self.docs[ix].test().and_then(|open| self.ended_test_report(id, &open.test).ok());
+            if let Some(report) = report {
+                *self.docs[ix].content_mut() = Content::Test(report);
+            }
         }
     }
 
-    /// Show the output of run `id` in a tab of its own, in place of the run before: selected
+    /// Show the output of run or search `id` in a tab of its own, in place of the one before: selected
     /// if that one was.
     fn show_test_output(&mut self, id: TestRunId) {
         let before = self.test_runs.shown.take().map(|(_, tab)| tab);
@@ -178,13 +213,31 @@ impl Workspace {
         self.test_runs.shown = Some((id, tab));
     }
 
-    /// The tab that shows the output of run `id`, while it shows.
+    /// The tab that shows the output of run or search `id`, while it shows.
     fn test_output_tab(&self, id: TestRunId) -> Option<TerminalId> {
         self.test_runs.shown.filter(|(shown, _)| *shown == id).map(|(_, tab)| tab)
     }
 
-    /// The tab with the tests' output ended: closed while its run goes on, it ends that.
+    /// Add `output` to the tab that shows that of run or search `id`, if one does.
+    fn feed_test_output(&mut self, id: TestRunId, output: &str) {
+        if let Some(tab) = self.test_output_tab(id) {
+            self.feed_terminal(tab, output);
+        }
+    }
+
+    /// The command of run or search `id` ended, as `exit` says: so does the tab with its output.
+    fn finish_test_output(&mut self, id: TestRunId, exit: Exit) {
+        if let Some(tab) = self.test_output_tab(id) {
+            self.finish_terminal(tab, exit);
+        }
+    }
+
+    /// The tab with the tests' output ended: closed while its run or search goes on, it ends that.
     pub(super) fn test_output_ended(&mut self) {
+        if self.test_runs.shown.is_some_and(|(id, _)| self.test_runs.finder.goes_on(id)) {
+            self.stop_finding_tests();
+            return;
+        }
         let running = self.test_runs.shown.and_then(|(id, _)| self.test_runs.active.iter().find(|active| active.id == id));
         if let Some(id) = running.map(|active| active.id) {
             self.end_test_run(id, |run| run.finish(TestRunEnd::Stopped));
@@ -195,11 +248,7 @@ impl Workspace {
     /// once the machine's queue lets it. Documents are saved first, as building does.
     pub fn run_tests(&mut self, command: Option<&str>) -> anyhow::Result<TestRunId> {
         let project = self.project.as_ref().filter(|project| project.model().has_terminals()).ok_or_else(|| anyhow::anyhow!("There is no project of files to test here"))?;
-        let command = match command.map(str::trim) {
-            Some("") => anyhow::bail!("The command cannot be empty"),
-            Some(command) => command.to_string(),
-            None => self.test_commands().into_iter().next().ok_or_else(|| anyhow::anyhow!("code-code knows no command that tests {}; give one", project.name()))?,
-        };
+        let command = self.test_command_or_usual(command)?;
         let dir = project.dir().to_path_buf();
         self.save_before_running()?;
         let run = TestRun::new(command, dir);
@@ -210,6 +259,18 @@ impl Workspace {
         self.test_runs.runs.push(run);
         self.changed();
         Ok(id)
+    }
+
+    /// `command`, or the project's usual one.
+    fn test_command_or_usual(&self, command: Option<&str>) -> anyhow::Result<String> {
+        match command.map(str::trim) {
+            Some("") => anyhow::bail!("The command cannot be empty"),
+            Some(command) => Ok(command.to_string()),
+            None => self.test_commands().into_iter().next().ok_or_else(|| {
+                let project = self.project.as_ref().map_or("this", |project| project.name());
+                anyhow::anyhow!("code-code knows no command that tests {project}; give one")
+            }),
+        }
     }
 
     /// Stop run `id`, with all it started, or take it out of the queue.
@@ -270,9 +331,7 @@ impl Workspace {
             end(run);
         }
         self.test_runs.active.retain(|active| active.id != id);
-        if let Some(tab) = self.test_output_tab(id) {
-            self.finish_terminal(tab, self.test_run(id).map_or(Exit::Killed, exit_of));
-        }
+        self.finish_test_output(id, self.test_run(id).map_or(Exit::Killed, exit_of));
         self.test_runs.forget_old();
         self.changed();
     }
@@ -294,16 +353,24 @@ fn exit_of(run: &TestRun) -> Exit {
     }
 }
 
+/// Wait until `places` says that none goes before; meanwhile `waits` is told how many do, and
+/// says whether to go on waiting. Whether the turn came.
+async fn wait_for_turn(places: Receiver<usize>, waits: impl Fn(usize) -> bool) -> bool {
+    while let Ok(before) = places.recv().await {
+        if before == 0 {
+            return true;
+        }
+        if !waits(before) {
+            return false;
+        }
+    }
+    false
+}
+
 /// Run `id` of `workspace` from its turn to its end; `places` says how many go before it.
 async fn carry_out(workspace: WeakModel<Workspace>, id: TestRunId, places: Receiver<usize>) {
-    loop {
-        match places.recv().await {
-            Ok(0) => break,
-            Ok(before) => {
-                let _ = workspace.update(|workspace| workspace.test_run_waits(id, before));
-            }
-            Err(_) => return,
-        }
+    if !wait_for_turn(places, |before| workspace.update(|workspace| workspace.test_run_waits(id, before)).is_ok()).await {
+        return;
     }
     let Ok(Some(Started { heard, mut reader })) = workspace.update(|workspace| workspace.start_test_run(id)) else {
         return;
@@ -329,9 +396,7 @@ async fn carry_out(workspace: WeakModel<Workspace>, id: TestRunId, places: Recei
                     Heard::Ended(exit) => end = Some(exit),
                 }
             }
-            if let Some(tab) = workspace.test_output_tab(id) {
-                workspace.feed_terminal(tab, &output);
-            }
+            workspace.feed_test_output(id, &output);
             if let Some(exit) = end {
                 let readings = reader.as_mut().map(|reader| reader.end()).unwrap_or_default();
                 if let Some(run) = workspace.test_runs.run_mut(id) {
@@ -339,6 +404,7 @@ async fn carry_out(workspace: WeakModel<Workspace>, id: TestRunId, places: Recei
                 }
                 workspace.test_run_exited(id, exit);
             }
+            workspace.show_ended_tests(id);
             workspace.changed();
         });
         if taken.is_err() {
@@ -445,10 +511,17 @@ mod tests {
         let rows = workspace.read().tests_since(id, 1).unwrap();
         assert_eq!(rows.iter().map(|row| (row.test.name.as_str(), row.outcome)).collect::<Vec<_>>(), [("second", TestOutcome::Failed)]);
         for _ in 0..2 {
-            workspace.update(|w| w.open_test(id, &rows[0].test)).unwrap();
+            workspace.update(|w| w.open_test(Some(id), &rows[0].test)).unwrap();
         }
+        let shown = || {
+            let workspace = workspace.read();
+            workspace.docs.iter().filter_map(|doc| doc.test()?.ending.clone()).map(|ending| (ending.run, ending.outcome)).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(), [(id, TestOutcome::Failed)]);
+        let fixed = workspace.update(|w| w.run_tests(Some("echo ok second")).unwrap());
+        wait(&workspace, |w| w.test_run(fixed).unwrap().end().is_some());
+        assert_eq!(shown(), [(fixed, TestOutcome::Passed)], "the tab follows its test");
         let read = workspace.read();
-        assert_eq!(read.docs.iter().filter_map(|doc| doc.test()).map(|test| test.outcome).collect::<Vec<_>>(), [TestOutcome::Failed]);
         assert_eq!(read.command_to_test_again(id, &TestsAgain::All).unwrap(), "echo ok first; echo bad second");
         assert!(read.command_to_test_again(id, &TestsAgain::Failed).is_err(), "the project cannot run only some of the tests");
     }
