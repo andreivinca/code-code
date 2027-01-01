@@ -239,8 +239,6 @@ pub(crate) fn render_unsent(store: &Entity<AppStore>, message: &Unsent, files: &
                         .child(words)
                         .when(waits, |d| d.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx)))
                 }))
-                .children(written.map(|time| div().text_color(p.faint_foreground).child(time)))
-                .children(render_checks(standing.checks(), message.id.as_str(), p))
                 .when(standing.needs_user(), |d| {
                     d.child(action("unsent-again", IconName::RotateCcw, "Send again", store, message, p, |store, _, id, cx| store.send_again(id, cx)))
                 })
@@ -251,7 +249,9 @@ pub(crate) fn render_unsent(store: &Entity<AppStore>, message: &Unsent, files: &
                 })
                 .when(message.is_droppable(), |d| {
                     d.child(action("unsent-drop", IconName::X, "Remove", store, message, p, |store, _, id, cx| store.drop_unsent(id, cx)))
-                }),
+                })
+                .children(written.map(|time| div().text_color(p.faint_foreground).child(time)))
+                .children(render_checks(standing.checks(), message.id.as_str(), p)),
         )
         .into_any_element()
 }

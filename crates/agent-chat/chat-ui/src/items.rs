@@ -1816,16 +1816,6 @@ fn render_queued(
                             _ => "Queued",
                         }),
                 )
-                .children(agent_chat_model::reports::local_time_ms(q.queued_at_ms).map(|time| {
-                    div()
-                        .pr_1p5()
-                        .text_xs()
-                        .text_color(p.faint_foreground)
-                        .child(time)
-                }))
-                .when(is_written(&q.text), |d| {
-                    d.children(render_checks(Checks::Two, &format!("queued-{id}"), p))
-                })
                 .when_some(prev_id, |d, prev_id| {
                     d.child(
                         action("queued-up", Some(IconName::ChevronUp), None)
@@ -1876,7 +1866,17 @@ fn render_queued(
                     action("queued-drop", Some(IconName::X), None)
                         .tooltip(tip("Remove"))
                         .on_click(on(|s, thread, id, _, cx| s.dequeue(&thread, id, cx), 0)),
-                ),
+                )
+                .children(agent_chat_model::reports::local_time_ms(q.queued_at_ms).map(|time| {
+                    div()
+                        .px_1()
+                        .text_xs()
+                        .text_color(p.faint_foreground)
+                        .child(time)
+                }))
+                .when(is_written(&q.text), |d| {
+                    d.children(render_checks(Checks::Two, &format!("queued-{id}"), p))
+                }),
         )
         .into_any_element()
 }
