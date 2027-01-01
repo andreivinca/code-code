@@ -16,6 +16,7 @@ use gpui_kit::*;
 use super::super::{ProjectThreads, Shell};
 use super::ProjectsPanel;
 use super::keys::Choice;
+use super::load::load_button;
 use super::numbers::{self, Numbered};
 use super::open::open_button;
 use super::rows::{self, ProjectList, Row};
@@ -23,7 +24,6 @@ use code_code_core::ide::ProjectsView;
 use code_code_core::machine_name::{is_under, own_name, reached_through};
 use code_code_core::plugin::remote::{Connection, MachineLoad};
 use code_code_touch_kit::{BRANCH_LINE, Branch, tree, tree_part};
-use code_code_view_ui::load_bars;
 
 use crate::theme;
 use crate::ui::{buttons, sliding};
@@ -222,24 +222,7 @@ impl<'a> Tree<'a> {
         let address = Some(own_name(&machine.name)).filter(|address| *address != machine.label).map(str::to_string);
         let reached = address.into_iter().chain(via).collect::<Vec<_>>().join(" ");
         let name = machine.name.clone();
-        let load = machine.load.map(|load| {
-            let described = SharedString::from(load.describe());
-            let (shell, name) = (self.shell.clone(), name.clone());
-            h_flex()
-                .id(SharedString::from(format!("load-of-{name}")))
-                .w(rows::TILE_SIZE)
-                .h_full()
-                .flex_none()
-                .justify_center()
-                .cursor_pointer()
-                .role(Role::Button)
-                .aria_label(described.clone())
-                .child(load_bars(&load, machine.refreshing_load, fg, cx))
-                .tooltip(move |window, cx| load_tooltip(described.clone(), cx).build(window, cx))
-                .on_click(move |_, _, cx| {
-                    let _ = shell.update(cx, |s, _| s.refresh_load(&name));
-                })
-        });
+        let load = machine.load.map(|load| load_button(&name, &load, machine.refreshing_load, self.shell, cx));
         let icon = load.is_none().then(|| div().w(rows::TILE_SIZE).flex_none().flex().justify_center().child(Icon::new(AssetIcon::Monitor).with_size(rows::TILE_ICON_SIZE).text_color(name_color)));
         let (panel, toggled) = (self.panel.clone(), name.clone());
         let label = h_flex()
@@ -336,17 +319,6 @@ impl<'a> Tree<'a> {
 fn project_list(machine: Option<&str>, holder: Div) -> Stateful<Div> {
     let id: SharedString = format!("project-list-{}", machine.unwrap_or_default()).into();
     sliding::confine(holder.id(id), ProjectList(machine.map(str::to_string)), px(0.))
-}
-
-/// The tooltip that says how busy a machine is, `described`: its numbers as wide as each
-/// other, in a rounded box with room around them.
-fn load_tooltip(described: SharedString, cx: &App) -> Tooltip {
-    Tooltip::new(described)
-        .px(px(12.))
-        .py(px(6.))
-        .rounded(px(10.))
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_size(theme::MONO_FONT_SIZE)
 }
 
 /// What a machine's row says of `connection` when hovered.

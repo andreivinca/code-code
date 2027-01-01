@@ -230,7 +230,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::SwitchBranch => git::switch_branch(ide, here()?, args).await,
         Tool::CloseProject => projects::close_project(ide, here()?, args).await,
         Tool::MoveProject => projects::move_project(ide, here()?, args),
-        Tool::ListMachines => Ok(projects::list_machines(ide)),
+        Tool::ListMachines => Ok(projects::list_machines(ide).await),
         Tool::RemoveMachine => projects::remove_machine(ide, args),
         Tool::WaitForEvents => activity::wait_for_events(ide, here()?, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, here()?),

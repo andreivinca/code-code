@@ -6,6 +6,7 @@
 //! there and shows its Lead.
 
 mod keys;
+mod load;
 mod numbers;
 mod open;
 mod rows;
@@ -25,12 +26,13 @@ use keys::Choice;
 use numbers::Numbered;
 use code_code_core::Ide;
 use code_code_core::ide::ProjectsView;
-use code_code_core::machine_name::reached_through;
+use code_code_core::machine_name::{HERE, reached_through};
 use code_code_core::runtime::Model;
 use code_code_core::state::SharedState;
 use loft_protocol::ThreadId;
 
 use crate::ui::{buttons, panel_header};
+use load::load_button;
 use open::open_button;
 use rows::Row;
 use tree::{Machine, Tree};
@@ -160,6 +162,15 @@ impl ProjectsPanel {
         self.change_view(|view| view.toggle(name));
     }
 
+    /// The bars of how busy the machine whose projects show first is, the one `root` (this
+    /// one for `None`), once it said.
+    fn root_load(&self, root: Option<&str>, cx: &App) -> Option<Stateful<Div>> {
+        let name = root.unwrap_or(HERE);
+        let ide = self.ide.read();
+        let machine = ide.machine(name)?;
+        Some(load_button(name, &machine.load()?, machine.is_refreshing_load(), &self.shell, cx))
+    }
+
     /// Back goes up one machine. Add opens a project on the current machine.
     fn render_header(&self, root: Option<String>, machines: &[Machine], cx: &mut Context<Self>) -> Div {
         let title = match &root {
@@ -182,6 +193,7 @@ impl ProjectsPanel {
                 });
             })
         });
+        let load = self.root_load(root.as_deref(), cx);
         panel_header::header(cx)
             .pl(if back.is_some() {
                 px(4.)
@@ -193,6 +205,7 @@ impl ProjectsPanel {
             .text_sm()
             .text_color(cx.theme().muted_foreground)
             .children(back)
+            .children(load)
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(open_button("add-project", root, remotes, &self.shell, cx))
     }

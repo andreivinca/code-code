@@ -313,6 +313,8 @@ async fn the_phone_runs_the_tools_of_a_computer() {
     let listed = session.call(calls::tool("list_projects", serde_json::json!({}))).await.unwrap();
     assert!(listed.to_string().contains("api"), "{listed}");
     assert!(session.call(calls::tool("no_such_tool", serde_json::json!({}))).await.is_err());
+    let machines = session.call(calls::tool("list_machines", serde_json::json!({}))).await.unwrap();
+    assert!(machines["load_here"]["memory"]["used_bytes"].as_u64().is_some_and(|used| used > 0), "{machines}");
 }
 
 /// The phone knows a SQL server's pages from what the computer says as it connects. A

@@ -10,7 +10,7 @@
 mod attached;
 mod chat;
 mod listing;
-mod load;
+pub(crate) mod load;
 mod session;
 mod tunnel;
 mod window;

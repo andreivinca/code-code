@@ -6,7 +6,7 @@ use agent_chat_model::active::{ActiveDot, DotState};
 use agent_chat_tui::{branches, dot};
 use code_code_core::Ide;
 use code_code_core::ide::{ProjectEntry, ProjectRef};
-use code_code_core::machine_name::{is_under, own_name, reached_through};
+use code_code_core::machine_name::{HERE, is_under, own_name, reached_through};
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::remote::{Connection, LoadBar, MachineLoad};
@@ -178,7 +178,7 @@ impl ProjectsPanel {
     }
 
     pub fn draw(&mut self, painter: &mut Painter, area: Rect, has_keyboard: bool, ide: &Ide, looks: &[KindLook], chats: &Chats) {
-        let header = bars::header(painter, area, &title(ide), has_keyboard);
+        let header = draw_header(painter, area, has_keyboard, ide);
         painter.button_before(header.right(), header.y, " + ", theme::FOREGROUND, Action::ShowAddMenu);
         if area.height < 3 {
             return;
@@ -432,7 +432,7 @@ impl Machine {
         painter.text(at.x, at.y, 1, arrow, theme::MUTED);
         let mark = at.x + 2;
         let x = 1 + match self.load {
-            Some(load) => self.draw_load(painter, mark, line.y, load),
+            Some(load) => draw_load(painter, mark, line.y, &self.name, load, self.refreshing_load),
             None => mark + painter.text(mark, line.y, 1, "▣", theme::MUTED),
         };
         let open = Action::ShowMenu(MenuOf::Open(Some(self.name.clone())), Position { x: line.right().saturating_sub(3), y: line.y + 1 });
@@ -457,19 +457,34 @@ impl Machine {
         let rule = usize::from(right.saturating_sub(end + 1));
         painter.text(end + 1, line.y, rule as u16, &"─".repeat(rule), theme::BORDER);
     }
+}
 
-    /// Draw the bars of `load` on the line `y`, from the column `x`, which measure it again
-    /// when clicked, and are dots until that is done; the column they end at.
-    fn draw_load(&self, painter: &mut Painter, x: u16, y: u16, load: MachineLoad) -> u16 {
-        load.bars().fold(x, |x, bar| {
-            let (mark, color) = match (self.refreshing_load, bar.is_high()) {
-                (true, _) => ("·", theme::ACCENT),
-                (false, true) => (level(bar), theme::ERROR),
-                (false, false) => (level(bar), theme::MUTED),
-            };
-            x + painter.button(x, y, mark, color, Action::RefreshLoad(self.name.clone()))
-        })
-    }
+/// Draw the panel's header: how busy the machine whose projects come first is, once it said,
+/// then the title.
+fn draw_header(painter: &mut Painter, area: Rect, has_keyboard: bool, ide: &Ide) -> Rect {
+    let name = ide.lead_machine().map_or_else(|| HERE.to_string(), |machine| machine.name());
+    let machine = ide.machine(&name);
+    let Some((load, refreshing)) = machine.and_then(|machine| Some((machine.load()?, machine.is_refreshing_load()))) else {
+        return bars::header(painter, area, &title(ide), has_keyboard);
+    };
+    let taken = load.bars().count() as u16 + 1;
+    let header = bars::header_after(painter, area, taken, &title(ide), has_keyboard);
+    draw_load(painter, header.x + 1, header.y, &name, load, refreshing);
+    header
+}
+
+/// Draw the bars of `load`, how busy `machine` is, on the line `y`, from the column `x`, which
+/// measure it again when clicked, and are dots until that is done (`refreshing`); the column
+/// they end at.
+fn draw_load(painter: &mut Painter, x: u16, y: u16, machine: &str, load: MachineLoad, refreshing: bool) -> u16 {
+    load.bars().fold(x, |x, bar| {
+        let (mark, color) = match (refreshing, bar.is_high()) {
+            (true, _) => ("·", theme::ACCENT),
+            (false, true) => (level(bar), theme::ERROR),
+            (false, false) => (level(bar), theme::MUTED),
+        };
+        x + painter.button(x, y, mark, color, Action::RefreshLoad(machine.to_owned()))
+    })
 }
 
 /// The character that shows how much of `bar` is used.

@@ -45,8 +45,8 @@ impl Hosts {
 
     /// The connection to `machine`, made when there is none (or it ended): through the
     /// connection to the machine that added it, when another one did. It follows the
-    /// machine's lists of projects and of machines, and how busy another machine is, when
-    /// the machine is added.
+    /// machine's lists of projects and of machines, and how busy it is, when the machine is
+    /// added.
     pub(crate) fn get(&self, machine: &str, events: &Events) -> Rc<Host> {
         self.connected(machine, events, true)
     }
@@ -77,9 +77,7 @@ impl Hosts {
         if let Some(added) = self.added_machine(machine) {
             host.follow_projects(added.heard());
             host.follow_machines(added.heard_machines());
-            if machine != HERE {
-                host.watch_load();
-            }
+            host.watch_load();
         }
         host
     }

@@ -1,4 +1,4 @@
-//! How busy this machine is, measured for a client for as long as it watches.
+//! How busy this machine is, measured for a client for as long as it watches, or once.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -13,6 +13,13 @@ use sysinfo::{Disks, Error, MINIMUM_CPU_UPDATE_INTERVAL, System};
 
 /// The time between two measures.
 const EVERY: Duration = Duration::from_secs(30);
+
+/// How busy this machine is now; `None` for a system that can't be measured.
+pub(crate) async fn measure_once() -> Option<MachineLoad> {
+    let mut meter = runtime::background(Meter::start).await.ok()?;
+    runtime::sleep(MINIMUM_CPU_UPDATE_INTERVAL).await;
+    Some(runtime::background(move || meter.measure()).await)
+}
 
 /// Say to `out` how busy this machine is, soon and then [`EVERY`] so often, until the task
 /// is dropped or nobody hears it. Of a system that can't be measured nothing is said.

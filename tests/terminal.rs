@@ -106,9 +106,14 @@ impl Terminal {
 
     /// Wait until the terminal shows `text`.
     fn wait_for(&mut self, text: &str) {
+        self.wait_for_any(&[text]);
+    }
+
+    /// Wait until the terminal shows one of `texts`.
+    fn wait_for_any(&mut self, texts: &[&str]) {
         let started = Instant::now();
-        while !self.text().contains(text) {
-            assert!(started.elapsed() < PATIENCE, "the terminal never showed {text:?}:\n{}", self.text());
+        while !texts.iter().any(|text| self.text().contains(text)) {
+            assert!(started.elapsed() < PATIENCE, "the terminal never showed any of {texts:?}:\n{}", self.text());
             self.follow();
             std::thread::sleep(PAUSE);
         }
@@ -172,6 +177,8 @@ fn the_terminal_ui_shows_a_folder_until_it_is_quit() {
     std::fs::write(api.join("readme.txt"), "Read me first").unwrap();
     let mut terminal = Terminal::run(&["tui", &api.to_string_lossy()], variables(&home));
     terminal.wait_for("readme.txt");
+    // How busy the computer is, its disk last, before the title of the Projects panel.
+    terminal.wait_for_any(&["▁ Projects", "▂ Projects", "▃ Projects", "▄ Projects", "▅ Projects", "▆ Projects", "▇ Projects", "█ Projects"]);
     // Ctrl+Q quits, and the service it started ends with it.
     terminal.press(b"\x11");
     assert_eq!(terminal.wait_for_end(), Some(0));

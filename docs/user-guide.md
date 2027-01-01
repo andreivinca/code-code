@@ -122,7 +122,9 @@ Open a nested folder separately to use its own Makefile.
   CPU, memory and disk (the one its home folder is on) is used, in that order, red above 85%; hover
   them for the percents. The machine
   measures itself every 30 seconds, and at once when you click them: they rise and
-  fall until it is done. The terminal UI and the phone show
+  fall until it is done. The panel's heading has the same bars for the machine whose projects
+  come first: before **Projects** for this one, between **Back** and its name for another.
+  The terminal UI and the phone show
   the same bars; tapped on the phone, they open a sheet with how much of each is used and a
   button to measure again. Its projects and the machines it added hang below it, further in, on the
   branches of a line down from its icon. A machine starts collapsed; click it to expand it, which connects to it

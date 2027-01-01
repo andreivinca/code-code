@@ -184,6 +184,18 @@ mod tests {
     }
 
     #[test]
+    fn a_ui_hears_how_busy_its_own_machine_is() {
+        let there = There::new("ui-load");
+        let ui = ui_of(&there);
+        let load = || ui.read().machine(HERE).unwrap().load();
+        assert_eq!(load(), None);
+        runtime::block_on(async {
+            ui.update(|ide| ide.restore(None)).unwrap();
+            until("this machine said how busy it is", || load().is_some()).await;
+        });
+    }
+
+    #[test]
     fn machines_added_in_a_ui_or_in_its_engine_are_the_same_ones() {
         let there = There::new("ui-machines");
         let ui = ui_of(&there);

@@ -67,6 +67,12 @@ pub trait RemotePlugin {
         None
     }
 
+    /// How busy this machine is now, measured for this call as the plugin measures it for
+    /// others; `None` for a plugin that does not, or when it can't be measured.
+    fn measure_load(&self) -> LocalFuture<Option<MachineLoad>> {
+        Box::pin(std::future::ready(None))
+    }
+
     /// Let others reach this engine's projects as this plugin's remote projects;
     /// `tools` runs the MCP tools they call, and `seat` tells this machine's UIs where
     /// the engine is. Called once, when the app starts.

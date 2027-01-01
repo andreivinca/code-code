@@ -36,7 +36,7 @@ use code_code_core::Ide;
 use code_code_core::core_seat::CoreSeat;
 use code_code_core::events::Events;
 use code_code_core::machine_name::HERE;
-use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Core, Flow, RemoteMachine, RemotePlugin, RemoteProject};
+use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Core, Flow, MachineLoad, RemoteMachine, RemotePlugin, RemoteProject};
 use code_code_core::runtime::{LocalFuture, Model};
 use serde_json::Value;
 
@@ -101,6 +101,10 @@ impl RemotePlugin for RemoteCodeCodePlugin {
 
     fn core(&self, events: &Events) -> Option<Rc<dyn Core>> {
         Some(CodeCodeMachine::added(HERE, &self.reach(events)))
+    }
+
+    fn measure_load(&self) -> LocalFuture<Option<MachineLoad>> {
+        Box::pin(server::load::measure_once())
     }
 
     fn agent_tools(&self) -> Vec<Value> {

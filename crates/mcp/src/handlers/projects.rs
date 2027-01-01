@@ -205,8 +205,13 @@ pub(super) async fn remote_plugin_tool(kind: &str, name: &str, ide: &Model<Ide>,
     Ok(reply.value)
 }
 
-pub(super) fn list_machines(ide: &Model<Ide>) -> Value {
-    reports::machines_json(&ide.read())
+/// The machines, with how busy this one is, measured for the call.
+pub(super) async fn list_machines(ide: &Model<Ide>) -> Value {
+    let measuring = ide.read().measure_load();
+    let load = measuring.await;
+    let mut report = reports::machines_json(&ide.read());
+    report["load_here"] = json!(load);
+    report
 }
 
 pub(super) fn remove_machine(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {

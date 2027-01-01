@@ -12,9 +12,9 @@ use crate::core_seat::CoreSeat;
 use crate::events::Events;
 use crate::paths::same_path;
 use crate::plugin::Plugins;
-use crate::plugin::remote::{AgentTools, Found, MachineChange, RemoteMachine, RemotePlugin, RemoteProject};
+use crate::plugin::remote::{AgentTools, Found, MachineChange, MachineLoad, RemoteMachine, RemotePlugin, RemoteProject};
 use crate::machine_name::{added_by, elsewhere, is_under, is_within, reached_through, renamed, through_all};
-use crate::runtime::{self, Model, WeakModel};
+use crate::runtime::{self, LocalFuture, Model, WeakModel};
 use crate::state::SavedRemote;
 
 impl Ide {
@@ -99,6 +99,20 @@ impl Ide {
             return;
         };
         machine.connect();
+    }
+
+    /// How busy the machine this engine runs on is now, as the first remote plugin that
+    /// can measure it finds; `None` when none can.
+    pub fn measure_load(&self) -> LocalFuture<Option<MachineLoad>> {
+        let measures: Vec<_> = self.plugins.remotes().iter().map(|plugin| plugin.measure_load()).collect();
+        Box::pin(async move {
+            for measure in measures {
+                if let Some(load) = measure.await {
+                    return Some(load);
+                }
+            }
+            None
+        })
     }
 
     /// Let the remote plugins serve this engine's projects to others; `tools` runs the
