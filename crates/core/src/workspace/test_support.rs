@@ -45,7 +45,8 @@ impl SampleProject {
         Self { dir: dir.to_path_buf(), held: RefCell::new(held), list_tests: None }
     }
 
-    /// It, with its tests listed by `command`.
+    /// It, with its tests listed by `command`, in the shell the tests of it are written for.
+    #[cfg(unix)]
     pub(super) fn listing_tests(self, command: &str, needs: TestSearchNeeds) -> Self {
         Self { list_tests: Some((command.to_string(), needs)), ..self }
     }
