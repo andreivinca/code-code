@@ -13,6 +13,7 @@ use code_code_core::ide::{Attended, What};
 use code_code_core::plugin::Plugins;
 use code_code_core::runtime::{self, Model};
 use code_code_core::state::FollowedThread;
+#[cfg(unix)]
 use code_code_core::workspace::Workspace;
 use futures::{SinkExt as _, StreamExt as _};
 use loft_config::Paths;
@@ -133,7 +134,7 @@ pub(crate) struct Fixture {
     pub(crate) ide: Model<Ide>,
     chat: Chat,
     /// The folder holding the host's state and the threads' work, removed with the fixture.
-    home: tempfile::TempDir,
+    _home: tempfile::TempDir,
 }
 
 impl Fixture {
@@ -150,12 +151,13 @@ impl Fixture {
         };
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         ide.update(|ide| ide.reach_chat_here(move || link_to(&host)));
-        Self { ide, chat: Chat { dir: work.to_string_lossy().into_owned(), owner: None, elsewhere: Vec::new() }, home }
+        Self { ide, chat: Chat { dir: work.to_string_lossy().into_owned(), owner: None, elsewhere: Vec::new() }, _home: home }
     }
 
     /// The workspace of a project in the threads' folder.
+    #[cfg(unix)]
     pub(crate) fn project(&self) -> Model<Workspace> {
-        let opened = self.ide.update(|ide| ide.open_project(self.home.path().join("work"))).unwrap();
+        let opened = self.ide.update(|ide| ide.open_project(self.chat.dir.clone().into())).unwrap();
         self.ide.read().projects()[opened.index].workspace().unwrap().clone()
     }
 

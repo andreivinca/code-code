@@ -7,6 +7,7 @@ use code_code_core::ide::ProjectsView;
 use code_code_core::plugin::Plugins;
 use code_code_core::plugin::remote::Connection;
 use code_code_core::runtime;
+#[cfg(unix)]
 use code_code_core::workspace::{TestRunEnd, WorkspaceState as _};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, SharedString, TestAppContext};

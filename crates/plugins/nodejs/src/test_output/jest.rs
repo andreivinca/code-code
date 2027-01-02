@@ -142,8 +142,8 @@ impl TestListReader for JestListReader {
 
 #[cfg(test)]
 mod tests {
-    use super::{JestListReader, JestReader};
-    use super::super::tests::{details, failed, ignored, listed, passed, read};
+    use super::JestReader;
+    use super::super::tests::{details, failed, ignored, passed, read};
 
     /// What Jest 30 printed.
     const OUTPUT: &str = r"
@@ -200,6 +200,9 @@ Tests:       1 failed, 1 skipped, 3 passed, 5 total
     #[cfg(unix)]
     #[test]
     fn a_list_has_the_files_as_a_run_names_them() {
+        use super::JestListReader;
+        use super::super::tests::listed;
+
         let output = "/w/shop/sum.test.js\n/w/shop/test/cart.test.js\n";
         assert_eq!(listed(JestListReader::new(std::path::Path::new("/w/shop")), output), [("./sum.test.js".to_string(), Vec::new()), ("test/cart.test.js".to_string(), Vec::new())]);
     }
