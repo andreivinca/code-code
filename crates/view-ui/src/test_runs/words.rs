@@ -7,15 +7,26 @@ use code_code_core::plugin::{TestOutcome, TestSearchNeeds};
 use code_code_core::workspace::{FoundSummary, TestReport, TestRunEnd, TestRunState, TestRunSummary, TestSearchStatus};
 use gpui_kit::assets::IconName;
 
-/// What `machine`, a test machine by its name from the project's (the project's own, called
-/// `own`, for `None`), is called, and its icon; `machines` are the names and the labels of those
-/// the tests can run on.
-pub fn place(machine: Option<&str>, own: &str, machines: &[(String, String)]) -> (IconName, String) {
+/// What `machine`, a test machine by its name from the project's (the project's own for `None`),
+/// is called, and its icon. `host` is the name of the project's own, `None` when the user sits at
+/// it; `machines` are the names and the labels of those the tests can run on.
+pub fn place(machine: Option<&str>, host: Option<&str>, machines: &[(String, String)]) -> (IconName, String) {
     let Some(name) = machine else {
-        return (IconName::Monitor, own.to_string());
+        return (IconName::Monitor, host.map_or("Local", own_name).to_string());
     };
     let label = machines.iter().find(|(machine, _)| machine == name).map_or_else(|| own_name(name), |(_, label)| label);
     (IconName::FlaskConical, label.to_string())
+}
+
+/// What [`place`] says, where the user chooses among the machines: which one the project is on
+/// too.
+pub fn place_to_choose(machine: Option<&str>, host: Option<&str>, machines: &[(String, String)]) -> (IconName, String) {
+    let (icon, name) = place(machine, host, machines);
+    match (machine, host) {
+        (None, None) => (icon, "Project host (local)".to_string()),
+        (None, Some(_)) => (icon, format!("Project host ({name})")),
+        (Some(_), _) => (icon, name),
+    }
 }
 
 /// What the button says that runs the tests of the command chosen: how many, when they were
@@ -117,5 +128,21 @@ pub fn without_details(outcome: Option<TestOutcome>) -> &'static str {
         Some(TestOutcome::Passed) => "What a test that passes prints is not shown by the command.",
         Some(TestOutcome::Failed) => "The command did not say what it printed.",
         Some(TestOutcome::Ignored) => "The run left it out.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{place, place_to_choose};
+
+    #[test]
+    fn the_project_s_own_machine_is_told_from_the_test_machines() {
+        let machines = [("buildbox".to_string(), "Bench".to_string())];
+        let called = |machine: Option<&str>, host: Option<&str>| (place(machine, host, &machines).1, place_to_choose(machine, host, &machines).1);
+        let both = |short: &str, long: &str| (short.to_string(), long.to_string());
+        assert_eq!(called(None, None), both("Local", "Project host (local)"));
+        assert_eq!(called(None, Some("workpc/boxdev")), both("boxdev", "Project host (boxdev)"));
+        assert_eq!(called(Some("buildbox"), None), both("Bench", "Bench"));
+        assert_eq!(called(Some("gone/oldbox"), None), both("oldbox", "oldbox"));
     }
 }

@@ -4,7 +4,7 @@
 
 use crate::press::ClaimsPress as _;
 use crate::theme::Palette;
-use code_code_touch_kit::{ContextSheetExt, SheetHeader};
+use code_code_touch_kit::{ContextSheetExt, RoomyContextMenu as _, SheetHeader};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
@@ -170,7 +170,7 @@ pub(crate) trait ImageMenu:
             })
             .into_any_element()
         } else {
-            self.context_menu(move |menu, _, _| {
+            self.roomy_context_menu(move |menu, _, _| {
                 actions(&pic)
                     .into_iter()
                     .fold(menu, |menu, item| menu.item(item))

@@ -13,7 +13,7 @@ use agent_chat_ui::store::request_in;
 use agent_chat_ui::theme::Palette;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -26,7 +26,7 @@ use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::plugin::remote::TestsOf;
 use code_code_core::workspace::RunState;
-use code_code_touch_kit::{BRANCH_LINE, Branch, tree as branches_of};
+use code_code_touch_kit::{BRANCH_LINE, Branch, RoomyContextMenu as _, tree as branches_of};
 use loft_protocol::{Request, Response, ThreadId};
 
 use crate::theme;
@@ -373,7 +373,7 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         });
     let row_element = sliding::reorderable(row_element, list.clone(), position, Axis::Vertical, move_row, cx)
         .test_support()
-        .context_menu(move |menu, _, _| {
+        .roomy_context_menu(move |menu, _, _| {
             let (s1, s2, path) = (s_menu.clone(), s_menu.clone(), path.clone());
             let menu = menu
                 .when(editable, |menu| {

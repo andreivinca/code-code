@@ -104,10 +104,11 @@ impl TestReader for SpecReader {
 }
 
 /// The title and the outcome of `line`, a test's or a suite's that ended:
-/// `﹣ is slow (0.06ms) # SKIP`.
+/// `﹣ is slow (0.06ms) # SKIP`, or with the reason it was given in place of `SKIP`.
 fn marked(line: &str) -> Option<(&str, TestOutcome)> {
     let (title, outcome) = MARKS.iter().find_map(|(mark, outcome)| Some((line.strip_prefix(mark)?, *outcome)))?;
-    let title = ["# SKIP", "# TODO"].iter().find_map(|note| title.split_once(note)).map_or(title, |(title, _)| title.trim_end());
+    let mut before_notes = title.match_indices(" # ").map(|(at, _)| &title[..at]);
+    let title = before_notes.find(|title| title.ends_with("ms)")).unwrap_or(title);
     Some((untimed(title), outcome))
 }
 
@@ -170,6 +171,29 @@ test at test/orders.test.js:3:9
             failed("orders", "ships"),
             details("cart", "removing > takes one > out", text, "/w/test/cart.test.js", 6),
             details("orders", "ships", "'no'", "test/orders.test.js", 3),
+        ]);
+    }
+
+    /// What Node.js 26 printed.
+    const NOTES: &str = r"✔ counts # signs (5ms) (0.769223ms)
+﹣ needs a server (0.066481ms) # no server (5ms) # here
+﹣ is slow (0.086831ms) # SKIP
+✔ is still to be written (0.114899ms) # later
+⚠ is half written (0.167218ms) # later
+▶ orders
+  ✔ ships (0.170858ms) # TODO
+✔ orders (0.341605ms) # not all
+";
+
+    #[test]
+    fn a_test_s_name_ends_before_why_it_was_left_out() {
+        assert_eq!(read(NodeTestReader::new("shop"), NOTES), [
+            passed("shop", "counts # signs (5ms)"),
+            ignored("shop", "needs a server"),
+            ignored("shop", "is slow"),
+            passed("shop", "is still to be written"),
+            ignored("shop", "is half written"),
+            passed("orders", "ships"),
         ]);
     }
 }

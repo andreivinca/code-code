@@ -25,7 +25,7 @@ fn the_tests_are_found_and_run_and_one_opens_on_its_screen(cx: &mut TestAppConte
     fixture.tap("find-tests", cx);
     fixture.wait("tests-found", false, cx);
     fixture.tap("run-tests", cx);
-    fixture.wait("tests-headline", false, cx);
+    fixture.wait("test-run-shown", false, cx);
     // The scripted run ends one test more at each look, and the page looks again each second.
     for _ in 0..TESTS {
         fixture.settle(cx);

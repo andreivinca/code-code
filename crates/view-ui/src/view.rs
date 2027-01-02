@@ -12,9 +12,9 @@ use std::ops::Range;
 use code_code_core::plugin::export::ExportFormat;
 use code_code_core::plugin::view::{Cell, Grid, GridColumn, GridRow, RowState, View, ViewBody};
 use code_code_core::workspace::GridEdit;
-use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu};
+use code_code_touch_kit::{ContextSheetExt as _, RoomyContextMenu as _, SheetHeader, open_menu};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::assets::IconName;
@@ -241,7 +241,7 @@ impl<S: ViewSource> PluginView<S> {
             .vertical_scrollbar(&self.scroll)
             .horizontal_scrollbar(&self.columns_scroll);
         match self.pointer {
-            Pointer::Mouse => grid.context_menu(move |popup, _, _| grid_menu(&menu).into_iter().fold(popup, PopupMenu::item)).into_any_element(),
+            Pointer::Mouse => grid.roomy_context_menu(move |popup, _, _| grid_menu(&menu).into_iter().fold(popup, PopupMenu::item)).into_any_element(),
             Pointer::Finger => grid.into_any_element(),
         }
     }

@@ -5,8 +5,9 @@
 
 use code_code_core::events::DocumentId;
 use code_code_core::workspace::{Command, Reply};
+use code_code_touch_kit::RoomyDropdownMenu as _;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -46,7 +47,7 @@ impl WorkspaceView {
                 .child(
                     buttons::ghost_button(Button::new("query-context"), cx)
                         .label(label)
-                        .dropdown_menu(move |menu, window, cx| context_menu(menu, &weak, id, window, cx)),
+                        .roomy_dropdown_menu(move |menu, window, cx| context_menu(menu, &weak, id, window, cx)),
                 )
                 .when_some(running, |el, running| el.child(div().text_xs().text_color(muted).child(format!("Running {running}...")))),
         )

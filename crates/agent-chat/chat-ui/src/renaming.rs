@@ -3,7 +3,7 @@
 
 use agent_chat_model::renaming::new_title;
 use agent_chat_model::threads::row_title;
-use code_code_touch_kit::{ContextSheetExt, PalettePrompt, SheetHeader, open_menu};
+use code_code_touch_kit::{ContextSheetExt, PalettePrompt, RoomyContextMenu as _, SheetHeader, open_menu};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::notification::{Notification, NotificationType};
@@ -26,7 +26,7 @@ pub trait ThreadMenu: ContextMenuExt + ContextSheetExt + IntoElement + 'static {
             PopupMenuItem::new("Rename").on_click(move |_, window, cx| rename(window, cx))
         };
         if !phone {
-            return self.context_menu(move |menu, _, _| menu.item(item())).into_any_element();
+            return self.roomy_context_menu(move |menu, _, _| menu.item(item())).into_any_element();
         }
         let title = title.into();
         self.context_sheet(move |window, cx| open_menu(SheetHeader::named(title.clone()), vec![item().icon(IconName::Pencil)], |_| {}, window, cx)).into_any_element()

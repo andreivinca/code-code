@@ -1,29 +1,56 @@
-//! The icons that say at a glance how a run or a test went, and the line that says how much of a
-//! run passed and failed.
+//! The icons that say at a glance how a run or a test went.
 
 use agent_chat_ui::spinner::Spinner;
 use code_code_chat::test_runs::TestRunState;
 use code_code_core::plugin::TestOutcome;
-use code_code_core::workspace::TestRunSummary;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Size, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Size};
 use gpui_kit::*;
 
-/// The height of the line that says how much of a run passed and failed.
-const PROGRESS_HEIGHT: Pixels = px(2.);
+/// How much of its color the card of a run has, and the circle around its mark.
+const CARD_OPACITY: f32 = 0.08;
+const BADGE_OPACITY: f32 = 0.16;
+
+/// How much of the text's color is under a count.
+const COUNT_OPACITY: f32 = 0.08;
 
 /// What says at a glance how a run stands.
 pub fn mark(state: TestRunState, cx: &App) -> AnyElement {
+    let (icon, color) = run_icon(state, cx);
+    match state {
+        TestRunState::Running => Spinner::new().into_any_element(),
+        _ => Icon::new(icon).small().flex_none().text_color(color).into_any_element(),
+    }
+}
+
+/// [`mark`] in a circle of its color, `size` wide.
+pub fn badge(state: TestRunState, size: Pixels, cx: &App) -> Div {
+    let (_, color) = run_icon(state, cx);
+    div().flex().flex_none().items_center().justify_center().size(size).rounded_full().bg(color.opacity(BADGE_OPACITY)).child(mark(state, cx))
+}
+
+/// What the card of a run that stands so is filled with.
+pub fn card_fill(state: TestRunState, cx: &App) -> Hsla {
+    run_icon(state, cx).1.opacity(CARD_OPACITY)
+}
+
+/// How many tests are under a row.
+pub fn count(tests: usize, cx: &App) -> Div {
     let colors = &cx.theme().colors;
-    let (icon, color) = match state {
-        TestRunState::Running => return Spinner::new().into_any_element(),
+    div().flex_none().px_1p5().rounded_full().bg(colors.foreground.opacity(COUNT_OPACITY)).text_xs().text_color(colors.muted_foreground).child(tests.to_string())
+}
+
+/// The icon of a run that stands so, and its color; one that goes on has a spinner in its place.
+fn run_icon(state: TestRunState, cx: &App) -> (IconName, Hsla) {
+    let colors = &cx.theme().colors;
+    match state {
+        TestRunState::Running => (IconName::LoaderCircle, colors.muted_foreground),
         TestRunState::Sending => (IconName::CircleArrowUp, colors.muted_foreground),
         TestRunState::Queued => (IconName::Clock, colors.muted_foreground),
         TestRunState::Passed => (IconName::Check, colors.success),
         TestRunState::Failed | TestRunState::NotStarted => (IconName::CircleX, colors.danger),
         TestRunState::Stopped | TestRunState::Interrupted => (IconName::CircleAlert, colors.warning),
-    };
-    Icon::new(icon).small().flex_none().text_color(color).into_any_element()
+    }
 }
 
 /// What says at a glance how a test ended, or that it did not run, as large as `size`.
@@ -41,18 +68,4 @@ pub fn test_icon(outcome: Option<TestOutcome>, cx: &App) -> (IconName, Hsla) {
         Some(TestOutcome::Failed) => (IconName::CircleX, colors.danger),
         Some(TestOutcome::Ignored) => (IconName::Minus, colors.muted_foreground),
     }
-}
-
-/// How much of `run` passed and failed, as a line under its header.
-pub fn progress_line(run: &TestRunSummary, cx: &App) -> Div {
-    let all = run.expected.max(run.counts.ended());
-    let colors = &cx.theme().colors;
-    let part = |count: usize, color: Hsla| div().h_full().w(relative(count as f32 / all.max(1) as f32)).bg(color);
-    h_flex()
-        .flex_none()
-        .h(PROGRESS_HEIGHT)
-        .w_full()
-        .bg(colors.border)
-        .child(part(run.counts.passed + run.counts.ignored, colors.success))
-        .child(part(run.counts.failed, colors.danger))
 }

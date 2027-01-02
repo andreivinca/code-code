@@ -7,7 +7,7 @@ use agent_chat_ui::active::{DotState, LeadOf, lead_mark};
 use agent_chat_ui::theme::Palette;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -23,7 +23,7 @@ use super::rows::{self, ProjectList, Row};
 use code_code_core::ide::{ProjectsView, test_machine_label};
 use code_code_core::machine_name::{is_under, own_name, reached_through};
 use code_code_core::plugin::remote::{Connection, MachineLoad};
-use code_code_touch_kit::{BRANCH_LINE, Branch, tree, tree_part};
+use code_code_touch_kit::{BRANCH_LINE, Branch, RoomyContextMenu as _, tree, tree_part};
 
 use crate::theme;
 use crate::ui::{buttons, sliding};
@@ -314,7 +314,7 @@ impl<'a> Tree<'a> {
             .children((self.lead != Some(name.as_str())).then(|| self.lead_button(machine, cx)))
             .child(open_button(SharedString::from(format!("open-on-{name}")), Some(name.clone()), &[], self.shell, cx))
             .test_support()
-            .context_menu(move |menu, _, _| {
+            .roomy_context_menu(move |menu, _, _| {
                 let (editor, edited) = (shell.clone(), chosen.clone());
                 let (leaver, left) = (shell.clone(), chosen.clone());
                 let (switcher, switched) = (shell.clone(), chosen.clone());

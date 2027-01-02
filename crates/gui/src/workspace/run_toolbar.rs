@@ -10,13 +10,14 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::command::CommandItem;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use code_code_core::plugin::{RunChoice, RunMenu, RunSection};
 use code_code_core::workspace::{Command, RunState, Step};
+use code_code_touch_kit::RoomyDropdownMenu as _;
 
 use super::WorkspaceView;
 use crate::theme;
@@ -64,7 +65,7 @@ impl WorkspaceView {
             true => chip.child(icon).tooltip(says.clone()),
             false => chip.icon(icon).label(label).child(div().pl_1p5().border_l_1().border_color(border).text_color(muted).child(detail)),
         };
-        let chip = chip.small().dropdown_caret(true).dropdown_menu(move |menu, _, _| {
+        let chip = chip.small().dropdown_caret(true).roomy_dropdown_menu(move |menu, _, _| {
             let menu = menu.max_h(px(560.)).scrollable(true);
             sections.iter().enumerate().fold(menu, |menu, (ix, section)| {
                 let menu = menu.when(ix > 0, PopupMenu::separator).label(section.title.clone());

@@ -6,11 +6,12 @@ use std::rc::Rc;
 
 use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues, PluginFuture};
 use code_code_form_ui::{FieldValue, FormState, label};
+use code_code_touch_kit::RoomyDropdownMenu as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -140,7 +141,7 @@ impl FormDialog {
     fn render_dropdown(&self, index: usize, chosen: &str, choices: &[(String, String)], cx: &mut Context<Self>) -> impl IntoElement {
         let label = choices.iter().find(|(value, _)| value == chosen).map(|(_, label)| label.clone()).unwrap_or_default();
         let (choices, chosen, dialog) = (choices.to_vec(), chosen.to_string(), cx.entity().downgrade());
-        buttons::filled_button(Button::new(("form-dropdown", index)), cx).label(label).small().w_full().dropdown_caret(true).dropdown_menu(move |menu, _, _| {
+        buttons::filled_button(Button::new(("form-dropdown", index)), cx).label(label).small().w_full().dropdown_caret(true).roomy_dropdown_menu(move |menu, _, _| {
             choices.iter().fold(menu, |menu, (value, label)| {
                 let (dialog, value) = (dialog.clone(), value.clone());
                 menu.item(PopupMenuItem::new(label.clone()).checked(*value == chosen).on_click(move |_, _, cx| {

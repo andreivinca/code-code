@@ -3477,7 +3477,8 @@ fn render_turn_footer(
     agents: Vec<(&'static str, &'static str)>,
     p: &Palette,
 ) -> AnyElement {
-    use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+    use code_code_touch_kit::RoomyDropdownMenu as _;
+    use gpui_kit::component::menu::PopupMenuItem;
     let Some(turn) = model.turns.get(turn_ix) else {
         return div().into_any_element();
     };
@@ -3577,7 +3578,7 @@ fn render_turn_footer(
                 code_code_touch_kit::open_menu(header, choices(), |_| {}, window, cx);
             }).into_any_element()
         } else {
-            button.dropdown_menu(move |menu, _, _| choices().into_iter().fold(menu, |menu, item| menu.item(item))).into_any_element()
+            button.roomy_dropdown_menu(move |menu, _, _| choices().into_iter().fold(menu, |menu, item| menu.item(item))).into_any_element()
         }
     });
 

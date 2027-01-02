@@ -3,12 +3,13 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use code_code_core::plugin::remote::Opening;
+use code_code_touch_kit::RoomyDropdownMenu as _;
 
 use super::actions::*;
 use super::{WorkspaceEvent, WorkspaceView};
@@ -43,7 +44,7 @@ impl WorkspaceView {
             open_commands: self.open_commands.clone(),
             remote_commands: self.remote_commands.clone(),
         });
-        let button = buttons::ghost_button(Button::new("main-menu"), cx).icon(IconName::Menu).small().tooltip("Menu").dropdown_menu(move |popup, window, cx| {
+        let button = buttons::ghost_button(Button::new("main-menu"), cx).icon(IconName::Menu).small().tooltip("Menu").roomy_dropdown_menu(move |popup, window, cx| {
             let (file, view, build) = (menu.clone(), menu.clone(), menu.clone());
             popup
                 .submenu("File", window, cx, move |popup, _, _| file.file(popup))

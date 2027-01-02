@@ -642,8 +642,8 @@ the one chosen is also what an agent runs when it names no command.
 While a run goes on, the list marks each test as it ends, with those that failed first. Click a test to open it in
 a tab of the editor area: how it ended, what it printed, a link to the line where it failed, and a button that runs only
 that test. The tab stays on its test and shows how it ends each time it runs. Stop ends the run; **Run Again**
-repeats it, and **Run These Again** only the tests that failed. Beside how a run stands is the machine it runs on. Earlier runs are listed below; click one to see
-its tests. **Show Output**, beside how a run stands, opens what its command printed in a tab of the editor area, which follows
+repeats it, and **Run These Again** only the tests that failed. Under how a run stands are the machine it runs on and when it ended. The runs that ended are listed below, each
+with the same buttons; click one to see its tests. The one shown is marked there, and the last one is the first. **Show Output**, beside how a run stands, opens what its command printed in a tab of the editor area, which follows
 the command while it goes on, and then the runs that come after it. Closing that tab leaves the run as it is.
 
 An agent tests the project with code-code's `run_tests`, and its runs show in the same tab. It rests
@@ -660,7 +660,8 @@ that. The flask is not there for a project without tests, or when code-code on t
    **Use as Test Machine**, or, on that machine, **Tests: Use as Test Machine** in the command palette. It stays a
    normal code-code, with its own projects and Lead. Its Lead has a green flask instead of the golden crown, and the
    Lead's chat is green on the phone. In the network's graph it is green, with a flask.
-2. Choose it at the top of the **Tests** tab, where the machine the tests run on shows. It can be a machine
+2. Choose it at the top of the **Tests** tab, where the machine the tests run on shows. **Project host** is the one the
+   project is on: **(local)** when you sit at it, else with its name, as in **(boxdev)**. A test machine can be one
    added here or one of those behind it; one shows once it is connected. The choice is kept with the project.
 
 The files go there as they are when you start the run, also those not committed, without what Git ignores. For a project not in

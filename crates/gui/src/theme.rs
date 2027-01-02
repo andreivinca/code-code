@@ -30,6 +30,9 @@ pub const CHOSEN_BACKGROUND: u32 = 0x123e40;
 /// The size of the monospace text: the editors' and the terminals'.
 pub const MONO_FONT_SIZE: Pixels = px(13.);
 
+/// The size of a rem in the windows.
+pub const REM_SIZE: Pixels = px(13.);
+
 /// The size of a rem in the diff views, which make their code 13/16 of a rem: as large
 /// as the editors' ([`MONO_FONT_SIZE`]).
 pub const DIFF_REM_SIZE: Pixels = px(16.);
@@ -42,7 +45,7 @@ pub const CHAT_REM_SIZE: Pixels = px(15.);
 pub fn apply(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     let c = |hex: u32| -> Hsla { rgb(hex).into() };
-    theme.font_size = px(13.);
+    theme.font_size = REM_SIZE;
     theme.mono_font_size = MONO_FONT_SIZE;
     if cfg!(windows) {
         theme.mono_font_family = "Cascadia Mono".into();

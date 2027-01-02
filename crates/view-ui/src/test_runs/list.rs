@@ -72,10 +72,19 @@ impl TestList {
         self.known.runs.iter().find(|run| Some(run.id) == self.shown)
     }
 
-    /// The runs besides the one shown: those that wait or run, then those that ended, the latest
-    /// first.
-    pub fn other_runs(&self) -> (Vec<&TestRunSummary>, Vec<&TestRunSummary>) {
-        let (mut ended, going_on): (Vec<_>, Vec<_>) = self.known.runs.iter().filter(|run| Some(run.id) != self.shown).partition(|run| run.state.has_ended());
+    pub fn is_shown(&self, run: &TestRunSummary) -> bool {
+        Some(run.id) == self.shown
+    }
+
+    /// The runs to choose among: those that wait or run besides the one shown, then all those
+    /// that ended, the latest first, so that each keeps its place when another is chosen. None
+    /// that ended while the one shown is the only one.
+    pub fn runs_to_choose(&self) -> (Vec<&TestRunSummary>, Vec<&TestRunSummary>) {
+        let (mut ended, mut going_on): (Vec<_>, Vec<_>) = self.known.runs.iter().partition(|run| run.state.has_ended());
+        going_on.retain(|run| !self.is_shown(run));
+        if ended.iter().all(|run| self.is_shown(run)) {
+            ended.clear();
+        }
         ended.reverse();
         (going_on, ended)
     }
@@ -222,11 +231,25 @@ mod tests {
         list.choose(Some(first));
         assert_eq!(list.lacks_tests(), Some((first, 0)), "the tests of the other are let go");
         assert!(!list.take_tests((second, 1), vec![passed("removes")]), "an answer that comes late is for another run");
-        let (going_on, _) = list.other_runs();
+        let (going_on, _) = list.runs_to_choose();
         assert_eq!(going_on.iter().map(|run| run.id).collect::<Vec<_>>(), [second]);
 
         list.know(ProjectTests { runs: vec![run(second, ended(), 1)], ..ProjectTests::default() });
         assert_eq!(list.run_shown().map(|run| run.id), Some(second), "the one chosen is kept no more");
+    }
+
+    #[test]
+    fn the_runs_that_ended_keep_their_places_whichever_shows() {
+        let ended = |id| run(id, TestRunState::Ended(TestRunEnd::Passed), 1);
+        let (first, second, third) = (TestRunId::next(), TestRunId::next(), TestRunId::next());
+        let listed = |list: &TestList| list.runs_to_choose().1.iter().map(|run| (run.id, list.is_shown(run))).collect::<Vec<_>>();
+        let mut list = TestList::default();
+        list.know(ProjectTests { runs: vec![ended(first)], ..ProjectTests::default() });
+        assert_eq!(listed(&list), [], "there is no other to choose");
+        list.know(ProjectTests { runs: vec![ended(first), ended(second), ended(third)], ..ProjectTests::default() });
+        assert_eq!(listed(&list), [(third, true), (second, false), (first, false)]);
+        list.choose(Some(second));
+        assert_eq!(listed(&list), [(third, false), (second, true), (first, false)]);
     }
 
     #[test]

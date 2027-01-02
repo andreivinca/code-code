@@ -3,11 +3,12 @@
 //! machine, the machines it adds), and the system's dialog that picks it on this machine.
 
 use gpui_kit::component::IconName;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::*;
 
 use super::super::{RemoteCommand, Shell};
 use code_code_core::plugin::remote::Opening;
+use code_code_touch_kit::RoomyDropdownMenu as _;
 
 use crate::ui::{buttons, prompts};
 
@@ -20,7 +21,7 @@ pub(super) fn open_button(id: impl Into<ElementId>, machine: Option<String>, rem
     let forms: Vec<(String, String)> =
         shell.upgrade().map(|s| s.read(cx).creation_forms(machine.as_deref())).unwrap_or_default().into_iter().map(|(kind, form)| (kind, format!("{}...", form.title))).collect();
     let remotes = remotes.to_vec();
-    buttons::icon_button(id, IconName::Plus, "Add Project", cx).dropdown_menu(move |menu, _, _| {
+    buttons::icon_button(id, IconName::Plus, "Add Project", cx).roomy_dropdown_menu(move |menu, _, _| {
         let menu = project_files.iter().cloned().chain([Opening::Folder]).fold(menu, |menu, opening| {
             let (shell, machine) = (shell.clone(), machine.clone());
             menu.item(PopupMenuItem::new(opening.label().to_string()).on_click(move |_, window, cx| match &machine {

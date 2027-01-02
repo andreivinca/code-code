@@ -9,11 +9,12 @@ use agent_chat_ui::theme::relative_time;
 use code_code_chat::changes::{PastTurn, Since, edited_files, past_turns};
 use code_code_core::git::{Change, Comparison};
 use code_code_core::workspace::{Command, Reply};
+use code_code_touch_kit::RoomyDropdownMenu as _;
 use code_code_view_ui::buttons::BUTTON_SIZE;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use loft_protocol::ThreadId;
@@ -107,7 +108,7 @@ impl ChangesPanel {
             }
             since => button.label(since.title()),
         };
-        button.dropdown_caret(true).dropdown_menu(move |menu, window, cx| {
+        button.dropdown_caret(true).roomy_dropdown_menu(move |menu, window, cx| {
             let Some(panel) = weak.upgrade() else {
                 return menu;
             };

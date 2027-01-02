@@ -376,7 +376,7 @@ impl Render for ChangesPanel {
             )
             .children(status.map(|status| div().p_2().text_sm().text_color(muted).child(status)))
             .when(!self.changes.is_empty(), |el| {
-                el.child(div().flex_1().min_h_0().text_sm().child(tree(&self.tree, move |ix, entry, selected, _, _| {
+                el.child(div().flex_1().min_h_0().text_sm().child(tree_row::with_roomy_menus(tree(&self.tree, move |ix, entry, selected, _, _| {
                     let item = entry.item();
                     let id = item.id.to_string();
                     let file = change_index(&id).and_then(|i| kinds.get(i).copied());
@@ -391,34 +391,32 @@ impl Render for ChangesPanel {
                     let folder = file.and_then(|_| change_index(&id)).and_then(|i| folders.as_ref().map(|folders| folders[i].clone()));
                     let chevron = folders.is_none().then(|| tree_row::chevron(entry, muted));
                     let weak = weak.clone();
-                    tree_row::row(ix, entry)
-                        .selected(selected)
+                    let content = h_flex()
+                        .w_full()
+                        .gap_1()
+                        .children(chevron)
+                        .child(icon.small().text_color(icon_color))
                         .child(
-                            h_flex()
-                                .w_full()
-                                .gap_1()
-                                .children(chevron)
-                                .child(icon.small().text_color(icon_color))
-                                .child(
-                                    div()
-                                        .when(folder.is_none(), |d| d.flex_1())
-                                        .min_w_0()
-                                        .truncate()
-                                        .when(file == Some(ChangeKind::Deleted), |d| d.line_through().text_color(muted))
-                                        .child(item.label.clone()),
-                                )
-                                .when_some(folder, |el, folder| {
-                                    el.child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(folder))
-                                })
-                                .when_some(file, |el, kind| {
-                                    let badge = div().flex_none().pr_2().text_xs();
-                                    el.child(match turns {
-                                        Some(1) => badge.text_color(muted).child("1 turn"),
-                                        Some(n) => badge.text_color(muted).child(format!("{n} turns")),
-                                        None => badge.text_color(kind_color(kind)).child(kind.letter()),
-                                    })
-                                }),
+                            div()
+                                .when(folder.is_none(), |d| d.flex_1())
+                                .min_w_0()
+                                .truncate()
+                                .when(file == Some(ChangeKind::Deleted), |d| d.line_through().text_color(muted))
+                                .child(item.label.clone()),
                         )
+                        .when_some(folder, |el, folder| {
+                            el.child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(folder))
+                        })
+                        .when_some(file, |el, kind| {
+                            let badge = div().flex_none().pr_2().text_xs();
+                            el.child(match turns {
+                                Some(1) => badge.text_color(muted).child("1 turn"),
+                                Some(n) => badge.text_color(muted).child(format!("{n} turns")),
+                                None => badge.text_color(kind_color(kind)).child(kind.letter()),
+                            })
+                        });
+                    tree_row::row(ix, entry, content)
+                        .selected(selected)
                         .on_click(move |_, _, cx| {
                             let id = id.clone();
                             let _ = weak.update(cx, |this, cx| this.on_click(&id, cx));
@@ -442,7 +440,7 @@ impl Render for ChangesPanel {
                         let changes = changes.clone();
                         let _ = weak.update(cx, |_, cx| cx.emit(ChangesEvent::Revert(changes)));
                     }))
-                })))
+                }))))
             })
     }
 }

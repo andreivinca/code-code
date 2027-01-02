@@ -161,7 +161,7 @@ impl WorkspaceView {
             )
             .child(
                 div().flex_1().min_h_0().text_sm().child(
-                    tree(&self.explorer.state, move |ix, entry, selected, _, cx| {
+                    tree_row::with_roomy_menus(tree(&self.explorer.state, move |ix, entry, selected, _, cx| {
                         let item = entry.item();
                         let id = item.id.to_string();
                         let kind = explorer::kind_of(&id);
@@ -203,9 +203,8 @@ impl WorkspaceView {
                             }
                             None => div().min_w_0().truncate().when(bold, |d| d.font_weight(FontWeight::BOLD)).child(item.label.clone()).into_any_element(),
                         };
-                        let row = tree_row::row(ix, entry)
-                            .selected(selected || is_active)
-                            .child(h_flex().w_full().min_w_0().gap_1().child(chevron).child(icon.small().flex_none()).child(name));
+                        let content = h_flex().w_full().min_w_0().gap_1().child(chevron).child(icon.small().flex_none()).child(name);
+                        let row = tree_row::row(ix, entry, content).selected(selected || is_active);
                         // The row being named takes clicks into its text box.
                         if naming.as_ref().is_some_and(|(naming_id, _)| *naming_id == id) {
                             return row;
@@ -227,7 +226,7 @@ impl WorkspaceView {
                             .unwrap_or_default();
                         let row = RowMenu { id: &id, is_root, can_paste, here, actions, file };
                         tree_context_menu(menu, row, menu_weak.clone())
-                    }),
+                    })),
                 ),
             )
     }

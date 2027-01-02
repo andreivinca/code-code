@@ -26,7 +26,7 @@ use agent_chat_model::active::now_ms;
 use agent_chat_model::background::{listed as background_tasks, title_line};
 use agent_chat_model::items::human_duration;
 use agent_chat_model::threads::started_threads as started_threads_of;
-use code_code_touch_kit::{MenuSection, SheetHeader, count_tag, sheet_detail, with_rem_size};
+use code_code_touch_kit::{MENU_REM_SIZE, MenuSection, SheetHeader, count_tag, sheet_detail, with_rem_size};
 use gpui_kit_material::components::{Badge, BadgeColor, IconButton};
 use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_kit_material::tokens::typography::BASE_PX;
@@ -255,7 +255,7 @@ impl ChatView {
                     false => this.close_work(cx),
                 }))
                 .trigger(button)
-                .content(move |_, _, _| div().children(menu.clone()))
+                .content(move |_, _, _| with_rem_size(MENU_REM_SIZE, div().children(menu.clone())))
                 .into_any_element()
         };
         // The flash and the dot are the button's siblings, never around it: the

@@ -6,18 +6,16 @@ use agent_chat_model::reports::local_time_ms;
 use agent_chat_ui::theme::Palette;
 use code_code_chat::test_runs::TestRunState as Standing;
 use code_code_core::workspace::{CommandProgress, FoundSummary, TestSearchStage, TestSearchStatus};
-use code_code_view_ui::test_runs::{counted, find_label, finding, mark, nothing_known, place, search_failed};
+use code_code_touch_kit::RoomyDropdownMenu as _;
+use code_code_view_ui::test_runs::{counted, find_label, finding, mark, nothing_known, place, place_to_choose, search_failed};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::{TestsEvent, TestsPanel, note};
 use crate::ui::{buttons, panel_header};
-
-/// What the machine the tests run on is called when it is the one of the window.
-const THIS_MACHINE: &str = "This machine";
 
 impl TestsPanel {
     /// Where the tests run and what runs them, in the panel's header, with what finds them again
@@ -45,20 +43,20 @@ impl TestsPanel {
     pub(super) fn place(&self, machine: Option<&str>) -> (AssetIcon, String) {
         let location = self.workspace.upgrade().and_then(|workspace| workspace.location());
         let machines = self.ide.read().test_machines_of(location.as_deref());
-        place(machine, location.as_deref().unwrap_or(THIS_MACHINE), &machines)
+        place(machine, location.as_deref(), &machines)
     }
 
     /// The machine the tests run on, and the menu of those they can.
     fn render_machine(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let location = self.workspace.upgrade().and_then(|workspace| workspace.location());
         let machines = self.ide.read().test_machines_of(location.as_deref());
-        let (icon, place) = self.place(self.list.known().machine.as_deref());
-        let (own_icon, own) = self.place(None);
+        let (icon, place) = place_to_choose(self.list.known().machine.as_deref(), location.as_deref(), &machines);
+        let (own_icon, own) = place_to_choose(None, location.as_deref(), &machines);
         let choices: Vec<(Option<String>, AssetIcon, String)> = std::iter::once((None, own_icon, own))
             .chain(machines.iter().map(|(name, label)| (Some(name.clone()), AssetIcon::FlaskConical, label.clone())))
             .collect();
         let (panel, chosen) = (cx.weak_entity(), self.list.known().machine.clone());
-        buttons::ghost_button(Button::new("tests-machine"), cx).small().h(buttons::BUTTON_SIZE).icon(icon).label(place).tooltip("Where the Tests Run").dropdown_caret(true).dropdown_menu(move |menu, _, _| {
+        buttons::ghost_button(Button::new("tests-machine"), cx).small().h(buttons::BUTTON_SIZE).icon(icon).label(place).tooltip("Where the Tests Run").dropdown_caret(true).roomy_dropdown_menu(move |menu, _, _| {
             let menu = choices.iter().fold(menu, |menu, (machine, icon, label)| {
                 let (panel, picked) = (panel.clone(), machine.clone());
                 let item = PopupMenuItem::new(label.clone()).icon(Icon::new(*icon)).checked(*machine == chosen);

@@ -16,15 +16,17 @@ use code_code_core::plugin::{TestName, TestOutcome};
 use code_code_core::state::TestCommandChange;
 use code_code_core::workspace::{CommandProgress, TestRow, TestRunState, TestRunSummary, TestSearchStage, TestSearchStatus, TestsAgain, TestsAsked};
 use code_code_remote_client::Session;
-use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, grouped_button, open_menu, pressable};
-use code_code_view_ui::test_runs::{Branch, Row, TestList, counted, find_label, finding, mark, nothing_known, place, progress_line, run_label, search_failed, test_mark, without_tests};
+use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu, pressable};
+use code_code_view_ui::buttons::{BUTTON_RADIUS, icon_button};
+use code_code_view_ui::test_runs::{Branch, Row, TestList, badge, card_fill, count, counted, find_label, finding, mark, nothing_known, place, place_to_choose, run_label, search_failed, test_mark, without_tests};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, Size, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
+    AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
     TestSupportExt as _, UniformListScrollHandle, Window, div, px, relative, uniform_list,
 };
 
@@ -39,6 +41,22 @@ const BUSY_POLL: Duration = Duration::from_secs(1);
 
 /// How much of the page's height the other runs take at most.
 const OTHERS_HEIGHT: f32 = 0.3;
+
+/// How much of the accent is under the run shown, in the list of them.
+const SHOWN_OPACITY: f32 = 0.14;
+
+/// The width of the circle around a run's mark.
+const BADGE_SIZE: Pixels = px(36.);
+
+/// How tall the buttons are that run the tests and choose their command.
+const RUN_HEIGHT: Pixels = px(36.);
+
+/// How round the card of the run shown is.
+const CARD_RADIUS: Pixels = px(12.);
+
+/// How round the bar of a group of tests is, and the room over it.
+const BAR_RADIUS: Pixels = px(8.);
+const BAR_GAP: Pixels = px(4.);
 
 /// The project's tests.
 pub(super) struct TestsView {
@@ -59,6 +77,9 @@ pub(super) struct TestsView {
     /// What was asked of them and is on its way.
     changing: Option<Task<()>>,
     scroll: UniformListScrollHandle,
+    /// Where the lists of the runs that go on and of those that ended are scrolled to.
+    going_on_scroll: ScrollHandle,
+    ended_scroll: ScrollHandle,
 }
 
 #[derive(Clone)]
@@ -84,6 +105,8 @@ impl TestsView {
             polling: None,
             changing: None,
             scroll: UniformListScrollHandle::new(),
+            going_on_scroll: ScrollHandle::new(),
+            ended_scroll: ScrollHandle::new(),
         }
     }
 
@@ -260,35 +283,50 @@ impl TestsView {
         cx.emit(Ask::TestOutput { machine: self.machine.read(cx).id().to_owned(), target: self.target.clone(), id, command });
     }
 
-    /// Where the tests run and what finds them again once they were found, over what runs them.
+    /// Where the tests run, then what finds them again once they were found and what runs them,
+    /// in one row as the desktop's.
     fn controls(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let has_found = self.list.known().found().is_some();
         let find = self.list.known().search.as_ref().filter(|_| has_found).map(|search| self.find_again(search, p, cx));
-        let places = h_flex().gap_2().child(div().flex_1().min_w_0().child(self.chosen_machine(p, cx))).children(find);
-        v_flex().flex_none().px(p.gutter).pb_3().gap_2().border_b_1().border_color(p.border).child(places).child(self.run_buttons(p, cx))
+        h_flex()
+            .flex_none()
+            .pl_1()
+            .pr(p.gutter)
+            .pb_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(p.border)
+            .child(h_flex().flex_1().min_w_0().child(self.chosen_machine(p, cx)))
+            .children(find)
+            .child(self.run_buttons(p, cx))
     }
 
-    /// The machine the tests run on, which offers the others they can.
+    /// The machine the tests run on, by its name alone, for the row has little room; it offers
+    /// the others they can.
     fn chosen_machine(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let (icon, place) = self.place(self.list.known().machine.as_deref(), cx);
-        let chip = h_flex()
-            .w_full()
+        let (icon, name) = self.place(self.list.known().machine.as_deref(), cx);
+        let machine = h_flex()
+            .max_w_full()
             .h(p.touch)
             .px_3()
             .gap_2()
-            .rounded(px(12.))
-            .bg(p.elevated)
-            .text_size(px(15.))
-            .child(Icon::new(icon).with_size(px(18.)).flex_none().text_color(p.muted_foreground))
-            .child(div().flex_1().min_w_0().truncate().child(place))
+            .rounded(BUTTON_RADIUS)
+            .child(Icon::new(icon).with_size(px(18.)).flex_none())
+            .child(div().min_w_0().truncate().child(name))
             .child(Icon::new(IconName::ChevronDown).with_size(px(16.)).flex_none().text_color(p.muted_foreground));
-        pressable("tests-machine", chip, p.touch, p.foreground, cx.listener(|this, _, window, cx| this.offer_machines(window, cx)))
+        pressable("tests-machine", machine, p.touch, p.foreground, cx.listener(|this, _, window, cx| this.offer_machines(window, cx)))
     }
 
     /// What `machine`, a test machine by its name from the project's (the project's own for
     /// `None`), is called, and its icon.
     fn place(&self, machine: Option<&str>, cx: &App) -> (IconName, String) {
-        place(machine, self.machine.read(cx).name(), &self.machines)
+        place(machine, Some(self.machine.read(cx).name()), &self.machines)
+    }
+
+    /// What `machine`, a test machine by its name from the project's (the project's own for
+    /// `None`), is called where the user chooses one, and its icon.
+    fn place_to_choose(&self, machine: Option<&str>, cx: &App) -> (IconName, String) {
+        place_to_choose(machine, Some(self.machine.read(cx).name()), &self.machines)
     }
 
     fn offer_machines(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -296,7 +334,7 @@ impl TestsView {
         let machines = std::iter::once(None).chain(self.machines.iter().map(|(name, _)| Some(name.clone())));
         let mut items: Vec<PopupMenuItem> = machines
             .map(|machine| {
-                let (icon, label) = self.place(machine.as_deref(), cx);
+                let (icon, label) = self.place_to_choose(machine.as_deref(), cx);
                 let item = PopupMenuItem::new(label).icon(Icon::new(icon)).checked(machine == chosen);
                 item.on_click(cx.listener(move |this, _, _, cx| this.change(Action::Call(choosing_machine(machine.as_deref())), cx)))
             })
@@ -310,21 +348,22 @@ impl TestsView {
     /// The button that runs all the tests of the command chosen, joined to the one that offers
     /// the commands.
     fn run_buttons(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
-        let is_changing = self.changing.is_some();
-        let run = Button::new("run-tests").primary().icon(IconName::FlaskConical).label(run_label(self.list.known())).disabled(is_changing);
+        let style = ButtonCustomVariant::new(cx).color(p.accent).foreground(p.foreground).hover(p.accent.opacity(0.3)).active(p.accent.opacity(0.4));
+        let button = |id: &'static str, icon: IconName| Button::new(id).custom(style).h(RUN_HEIGHT).rounded(BUTTON_RADIUS).icon(icon);
+        let run = button("run-tests", IconName::FlaskConical).px_3().rounded_r(px(0.)).label(run_label(self.list.known())).disabled(self.changing.is_some());
         let run = run.on_click(cx.listener(|this, _, _, cx| this.run(TestsAsked::Of { command: None, group: None, test: None }, cx)));
-        let commands = Button::new("tests-commands").primary().icon(IconName::ChevronDown).tooltip("Choose the Command").w(p.touch);
+        let commands = button("tests-commands", IconName::ChevronDown).px_0().w(RUN_HEIGHT).rounded_l(px(0.)).tooltip("Choose the Command");
         let commands = commands.on_click(cx.listener(|_, _, window, cx| commands::open(cx.entity(), window, cx)));
-        h_flex().gap(px(3.)).child(grouped_button(run, 0, 2, p.touch, px(12.)).flex_1()).child(grouped_button(commands, 1, 2, p.touch, px(0.)).flex_none())
+        h_flex().flex_none().gap_px().child(run).child(commands)
     }
 
     /// What finds the tests again, or stops that.
     fn find_again(&self, search: &TestSearchStatus, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         if search.stage.is_some() {
-            let stop = ui::colored_button("stop-finding-tests", IconName::Square, p.danger, "Stop", p);
+            let stop = tool_button("stop-finding-tests", Icon::new(IconName::Square).text_color(p.danger), "Stop", p, cx);
             return stop.on_click(cx.listener(|this, _, _, cx| this.change(Action::StopFinding, cx))).into_any_element();
         }
-        let find = ui::header_button("find-tests", IconName::RotateCw, find_label(search.needs), p);
+        let find = tool_button("find-tests", Icon::new(IconName::RotateCw), find_label(search.needs), p, cx);
         find.disabled(self.changing.is_some()).on_click(cx.listener(|this, _, _, cx| this.change(Action::Find, cx))).into_any_element()
     }
 
@@ -336,7 +375,7 @@ impl TestsView {
             false => ("find-tests", Icon::new(IconName::Search), find_label(search.needs), Action::Find),
         };
         let button = ui::action(id, label, false, p).icon(icon).disabled(self.changing.is_some()).on_click(cx.listener(move |this, _, _, cx| this.change(action.clone(), cx)));
-        Some(div().px(p.gutter).py_2().child(button))
+        Some(h_flex().px(p.gutter).py_2().child(button))
     }
 
     /// How the search for the tests stands while it goes on, or why it did not find them all.
@@ -351,7 +390,7 @@ impl TestsView {
             (None, Some(failure)) => {
                 let reason = ui::detail(failure.lines().next().unwrap_or_default().to_string(), p.muted_foreground).truncate();
                 let output = search.output.map(|id| {
-                    let show = ui::header_button("find-tests-output", IconName::ScrollText, "Show Output", p);
+                    let show = tool_button("find-tests-output", Icon::new(IconName::ScrollText), "Show Output", p, cx);
                     show.on_click(cx.listener(move |this, _, _, cx| this.show_output(id, String::new(), cx)))
                 });
                 let said = v_flex().id("find-tests-failure").test_support().flex_1().min_w_0().child(div().truncate().child(search_failed(search))).child(reason);
@@ -372,44 +411,59 @@ impl TestsView {
             .child(ui::detail(progress.last_line.trim().to_string(), p.muted_foreground).truncate().font_family(p.mono.clone()))
     }
 
-    /// The run shown: how it stands and where it runs, over its command, and what can be done
-    /// with it.
-    fn run_header(&self, run: &TestRunSummary, p: &Palette, cx: &mut Context<Self>) -> Div {
+    /// A run, the one shown or another: how it stands, over where it runs and when it ended,
+    /// and what can be done with it.
+    fn run_row(&self, run: &TestRunSummary, p: &Palette, cx: &mut Context<Self>) -> Div {
         let described = summarized(run);
         let before = (run.state == TestRunState::Queued && run.before > 0).then(|| format!(" · {} before it", run.before));
         let (id, command) = (run.id, run.command.clone());
         let action = match run.state.has_ended() {
-            true => ui::header_button("tests-again", IconName::RotateCw, "Run Again", p).on_click(cx.listener(move |this, _, _, cx| this.run(TestsAsked::Again(id, TestsAgain::All), cx))),
-            false => ui::colored_button("tests-stop", IconName::Square, p.danger, "Stop", p).on_click(cx.listener(move |this, _, _, cx| this.change(Action::Stop(id), cx))),
+            true => tool_button("tests-again", Icon::new(IconName::RotateCw), "Run Again", p, cx).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.run(TestsAsked::Again(id, TestsAgain::All), cx);
+            })),
+            false => tool_button("tests-stop", Icon::new(IconName::Square).text_color(p.danger), "Stop", p, cx).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.change(Action::Stop(id), cx);
+            })),
         };
         let output = run.has_output.then(|| {
-            let show = ui::header_button("test-run-output", IconName::ScrollText, "Show Output", p);
-            show.on_click(cx.listener(move |this, _, _, cx| this.show_output(id, command.clone(), cx)))
+            let show = tool_button("test-run-output", Icon::new(IconName::ScrollText), "Show Output", p, cx);
+            show.on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.show_output(id, command.clone(), cx);
+            }))
         });
         let (icon, place) = self.place(run.on.as_deref(), cx);
-        let place = h_flex().gap_1().min_w_0().child(Icon::new(icon).xsmall().flex_none().text_color(p.muted_foreground)).child(ui::detail(place, p.muted_foreground).truncate());
+        let place = h_flex().gap_1().min_w_0().child(Icon::new(icon).xsmall().flex_none().text_color(p.muted_foreground)).child(ui::detail(place, p.muted_foreground).min_w_0().truncate());
+        let ended = run.ended_at_ms.and_then(local_time_ms).map(|time| ui::detail(format!("· {time}"), p.muted_foreground).flex_none());
         h_flex()
             .flex_none()
             .px(p.gutter)
             .py_2()
-            .gap_2()
-            .child(mark(described.progress.state, cx))
+            .gap_3()
+            .child(badge(described.progress.state, BADGE_SIZE, cx))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().id("tests-headline").test_support().truncate().font_semibold().child(format!("{}{}", headline(&described), before.unwrap_or_default())))
-                    .child(place)
-                    .child(ui::detail(run.command.clone(), p.muted_foreground).truncate().font_family(p.mono.clone())),
+                    .child(div().truncate().font_semibold().child(format!("{}{}", headline(&described), before.unwrap_or_default())))
+                    .child(place.children(ended)),
             )
             .children(output)
             .child(action.disabled(self.changing.is_some()))
     }
 
+    /// The run whose tests show, on a card of the color of how it stands.
+    fn shown(&self, run: &TestRunSummary, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let fill = card_fill(summarized(run).progress.state, cx);
+        div().flex_none().px(p.gutter).py_2().child(self.run_row(run, p, cx).id("test-run-shown").test_support().pl_3().pr_1().rounded(CARD_RADIUS).bg(fill))
+    }
+
     fn row(&self, ix: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let row = self.list.rows()[ix].clone();
-        let name = |name: String| div().min_w_0().truncate().child(name);
-        let count = |count: String| ui::detail(count, p.muted_foreground).flex_none().ml_auto();
+        let name = |name: String| div().flex_1().min_w_0().truncate().child(name);
+        let said = |said: String| ui::detail(said, p.muted_foreground).flex_none();
         let base = |depth: usize| ui::tree_row(("test-row", ix), depth, p).test_support().w_full();
         match row {
             Row::Branch { branch, count: under, open, waits } => {
@@ -420,8 +474,8 @@ impl TestsView {
                     Branch::Package(package) => (test_mark(Some(TestOutcome::Passed), Size::Small, cx), package.clone()),
                 };
                 let again = self.list.run_to_repeat_failed().filter(|_| branch == Branch::Failed).map(|id| {
-                    let again = Button::new("failed-tests-again").ghost().small().h(p.touch).icon(IconName::RotateCw).label("Run These Again");
-                    again.ml_auto().on_click(cx.listener(move |this, _, _, cx| {
+                    let again = Button::new("failed-tests-again").ghost().small().icon(IconName::RotateCw).label("Run These Again");
+                    again.on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.run(TestsAsked::Again(id, TestsAgain::Failed), cx);
                     }))
@@ -431,12 +485,21 @@ impl TestsView {
                     _ => None,
                 };
                 let is_counted = branch != Branch::Running && under > 0 && again.is_none();
-                base(0)
+                let bar = h_flex()
+                    .size_full()
+                    .px_3()
+                    .gap_2()
+                    .rounded(BAR_RADIUS)
+                    .bg(p.elevated)
                     .child(ui::disclosure((under > 0).then_some(open), p))
                     .child(icon)
-                    .child(name(label))
+                    .child(name(label).font_medium())
                     .children(again)
-                    .when(is_counted, |row| row.child(count(under.to_string())))
+                    .when(is_counted, |row| row.child(count(under, cx)));
+                base(0)
+                    .h(p.touch)
+                    .pt(BAR_GAP)
+                    .child(bar)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.list.toggle(branch.clone());
                         cx.notify();
@@ -444,7 +507,7 @@ impl TestsView {
                     .when_some(package, |row, package| row.context_sheet(self.run_menu(package, None, cx)))
                     .into_any_element()
             }
-            Row::Package { name: package, ended } => base(1).child(mark(Standing::Running, cx)).child(name(package)).child(count(format!("{ended} so far"))).into_any_element(),
+            Row::Package { name: package, ended } => base(1).child(mark(Standing::Running, cx)).child(name(package)).child(said(format!("{ended} so far"))).into_any_element(),
             Row::Test(test) => {
                 let TestRow { test, outcome } = self.list.test(test).clone();
                 let run = self.list.run_shown().map(|run| run.id);
@@ -452,8 +515,8 @@ impl TestsView {
                 base(1)
                     .child(test_mark(Some(outcome), Size::Small, cx))
                     .child(name(test_name).when(outcome == TestOutcome::Ignored, |name| name.text_color(p.muted_foreground)))
-                    .when(outcome == TestOutcome::Failed, |row| row.child(count(group)))
-                    .when(outcome == TestOutcome::Ignored, |row| row.child(count("ignored".to_string())))
+                    .when(outcome == TestOutcome::Failed, |row| row.child(said(group)))
+                    .when(outcome == TestOutcome::Ignored, |row| row.child(said("ignored".to_string())))
                     .on_click(cx.listener(move |this, _, _, cx| this.open(run, test.clone(), cx)))
                     .into_any_element()
             }
@@ -491,36 +554,34 @@ impl TestsView {
         }
     }
 
-    /// The runs besides the one shown: those that wait or run, then those that ended, the
-    /// latest first.
+    /// The runs to choose among: those that wait or run, then those that ended, the latest first.
     fn others(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (going_on, ended) = self.list.other_runs();
+        let (going_on, ended) = self.list.runs_to_choose();
         if ended.is_empty() && going_on.is_empty() {
             return None;
         }
-        let title = |title: &'static str| ui::detail(title, p.muted_foreground).px(p.gutter).py_1();
-        let mut list = v_flex().id("other-test-runs").test_support().flex_none().max_h(relative(OTHERS_HEIGHT)).overflow_y_scroll().border_t_1().border_color(p.border).py_1();
-        if !going_on.is_empty() {
-            list = list.child(title("Under Way")).children(going_on.into_iter().map(|run| self.other(run, p, cx)));
-        }
-        if !ended.is_empty() {
-            list = list.child(title("Earlier")).children(ended.into_iter().map(|run| self.other(run, p, cx)));
-        }
-        Some(list.into_any_element())
+        let going_on = self.runs("Under Way", going_on, &self.going_on_scroll, p, cx);
+        let ended = self.runs("Earlier", ended, &self.ended_scroll, p, cx);
+        Some(v_flex().id("other-test-runs").test_support().flex_none().max_h(relative(OTHERS_HEIGHT)).children(going_on).children(ended).into_any_element())
     }
 
+    /// The list `runs`, which scrolls under its `title`; `None` without any.
+    fn runs(&self, title: &'static str, runs: Vec<&TestRunSummary>, scroll: &ScrollHandle, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        if runs.is_empty() {
+            return None;
+        }
+        let rows = runs.into_iter().map(|run| self.other(run, p, cx)).collect::<Vec<_>>();
+        let list = v_flex().id(title).min_h_0().overflow_y_scroll().track_scroll(scroll).children(rows);
+        let bar = Scrollbar::vertical(scroll).mode(ScrollbarMode::Always);
+        let title = ui::detail(title, p.muted_foreground).flex_none().px(p.gutter).py_1p5().border_b_1().border_color(p.border);
+        Some(v_flex().min_h_0().child(title).child(v_flex().relative().min_h_0().child(list).child(bar)))
+    }
+
+    /// A run of a list, over a line that parts it from the next; the one shown is marked.
     fn other(&self, run: &TestRunSummary, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let described = summarized(run);
-        let (id, (_, place)) = (run.id, self.place(run.on.as_deref(), cx));
-        ui::tree_row(SharedString::from(format!("test-run-{id}")), 0, p)
-            .test_support()
-            .flex_none()
-            .child(mark(described.progress.state, cx))
-            .child(div().flex_none().child(headline(&described)))
-            .child(ui::detail(place, p.muted_foreground).flex_1().min_w_0().truncate())
-            .children(run.ended_at_ms.and_then(local_time_ms).map(|time| ui::detail(time, p.muted_foreground).flex_none()))
-            .on_click(cx.listener(move |this, _, _, cx| this.choose(id, cx)))
-            .into_any_element()
+        let id = run.id;
+        let row = self.run_row(run, p, cx).border_b_1().border_color(p.border).when(self.list.is_shown(run), |row| row.bg(p.accent.opacity(SHOWN_OPACITY)));
+        pressable(SharedString::from(format!("test-run-{id}")), row, p.touch, p.foreground, cx.listener(move |this, _, _, cx| this.choose(id, cx)))
     }
 
     /// The rows of the tests.
@@ -533,8 +594,14 @@ impl TestsView {
                 range.map(|ix| this.row(ix, &p, cx)).collect::<Vec<_>>()
             })
         };
-        (count > 0).then(|| uniform_list("tests", count, rows).track_scroll(&self.scroll).flex_1().min_h_0().into_any_element())
+        let bar = Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always);
+        (count > 0).then(|| div().relative().flex_1().min_h_0().child(uniform_list("tests", count, rows).track_scroll(&self.scroll).size_full()).child(bar).into_any_element())
     }
+}
+
+/// A button of only an `icon`, as the desktop's panels have them, large enough for a finger.
+fn tool_button(id: &'static str, icon: Icon, label: &'static str, p: &Palette, cx: &App) -> Button {
+    icon_button(id, icon, label, cx).with_size(Size::Large).size(p.touch).p_0()
 }
 
 impl Render for TestsView {
@@ -552,6 +619,6 @@ impl Render for TestsView {
         // Tests that were found show from the start; what the command does meanwhile, over them.
         let without = (!self.list.has_ended_tests()).then(|| self.without_tests(run, &p, cx).flex_none());
         let filler = rows.is_none().then(|| div().flex_1());
-        page.child(self.run_header(run, &p, cx)).child(progress_line(run, cx)).children(without).children(rows).children(filler).children(self.others(&p, cx))
+        page.child(self.shown(run, &p, cx)).children(without).children(rows).children(filler).children(self.others(&p, cx))
     }
 }

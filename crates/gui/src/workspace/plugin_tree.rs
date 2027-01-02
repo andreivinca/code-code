@@ -121,30 +121,28 @@ impl WorkspaceView {
             .children(message.map(|message| message.px_2().py_1().text_sm()))
             .child(
                 div().flex_1().min_h_0().text_sm().child(
-                    tree(&self.plugin_tree.state, move |ix, entry, selected, _, _| {
+                    tree_row::with_roomy_menus(tree(&self.plugin_tree.state, move |ix, entry, selected, _, _| {
                         let item = entry.item();
                         let id = item.id.to_string();
-                        let row = tree_row::row(ix, entry).selected(selected);
                         let nodes = shown.roots.as_deref().unwrap_or_default();
                         if let Some(parent) = id.strip_suffix(PLACEHOLDER) {
                             let text = placeholder_text(nodes, parent);
-                            return row.child(h_flex().w_full().gap_1().child(tree_row::disclosure(None, muted)).child(div().text_color(muted).italic().child(text)));
+                            let content = h_flex().w_full().gap_1().child(tree_row::disclosure(None, muted)).child(div().text_color(muted).italic().child(text));
+                            return tree_row::row(ix, entry, content).selected(selected);
                         }
                         let node = TreeNode::find(nodes, &id);
                         let shape = node.map_or(ItemIcon::Other, |node| node.item.icon);
                         let (icon, color) = icons::tree_icon(shape, entry.is_expanded());
                         let detail = node.map(|node| node.item.detail.clone()).filter(|detail| !detail.is_empty());
                         let weak = weak.clone();
-                        row.child(
-                            h_flex()
-                                .w_full()
-                                .gap_1()
-                                .child(tree_row::chevron(entry, muted))
-                                .child(Icon::new(icon).small().text_color(color))
-                                .child(div().flex_none().child(item.label.clone()))
-                                .when_some(detail, |el, detail| el.child(div().min_w_0().truncate().text_xs().text_color(muted).child(detail))),
-                        )
-                        .on_click(move |event, window, cx| {
+                        let content = h_flex()
+                            .w_full()
+                            .gap_1()
+                            .child(tree_row::chevron(entry, muted))
+                            .child(Icon::new(icon).small().text_color(color))
+                            .child(div().flex_none().child(item.label.clone()))
+                            .when_some(detail, |el, detail| el.child(div().min_w_0().truncate().text_xs().text_color(muted).child(detail)));
+                        tree_row::row(ix, entry, content).selected(selected).on_click(move |event, window, cx| {
                             let id = id.clone();
                             let _ = weak.update(cx, |this, cx| this.on_plugin_tree_click(&id, event.click_count(), window, cx));
                         })
@@ -159,7 +157,7 @@ impl WorkspaceView {
                             })
                             .unwrap_or_default();
                         action_items(menu, &id, actions, &menu_weak)
-                    }),
+                    })),
                 ),
             )
     }

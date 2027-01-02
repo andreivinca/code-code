@@ -7,7 +7,7 @@ use code_code_core::plugin::Plugins;
 use code_code_core::plugin::remote::Connection;
 use code_code_core::workspace::{TestRunEnd, WorkspaceState as _};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{AppContext as _, SharedString, TestAppContext};
 
 use super::Fixture;
 use super::lead::{Stub, choose_on_row};
@@ -38,10 +38,14 @@ fn a_run_shows_in_its_tab_and_runs_again_from_there(cx: &mut TestAppContext) {
         workspace.test_runs().len() == 2 && workspace.test_runs()[1].end().is_some()
     });
     assert_eq!(shown(), Some((workspace.read().test_runs()[1].id(), 4)), "its tab goes on to the next run");
-    fixture.click("test-run-output", cx);
-    fixture.wait("test-output", false, cx);
+    // The earlier run has the same buttons as the one shown.
     let first = workspace.read().test_runs()[0].id();
-    fixture.wait(format!("test-run-{first}"), false, cx);
+    let earlier = SharedString::from(format!("test-run-{first}"));
+    fixture.wait(earlier.clone(), false, cx);
+    cx.update_window(fixture.window, |_, window, cx| window.within(earlier).click("test-run-output", cx)).unwrap();
+    cx.run_until_parked();
+    fixture.wait("test-output", false, cx);
+    assert_eq!(shown(), Some((first, 4)), "its button shows its own output");
 }
 
 /// A machine another one added runs the tests once its menu made it a test machine.
@@ -104,7 +108,9 @@ fn the_tests_are_found_when_their_tab_opens_and_run_by_group_or_alone(cx: &mut T
     fixture.click("run-tests", cx);
     fixture.until("all run", cx, |_, _| commands().last().is_some_and(|command| command == "echo all"));
     let run = workspace.read().test_runs().last().unwrap().id();
-    assert!(fixture.shows(format!("test-run-place-{run}"), cx), "where it runs is beside how it stands");
+    let place = SharedString::from(format!("test-run-place-{run}"));
+    let shows_place = cx.update_window(fixture.window, |_, window, _| window.within("test-run-shown").try_find(place).is_some()).unwrap();
+    assert!(shows_place, "where it runs is under how it stands");
 }
 
 #[gpui_kit::test]
