@@ -115,6 +115,11 @@ impl TestsView {
         self.list.known().are_any()
     }
 
+    /// What says how the run stands that waits or runs, while one does.
+    pub(super) fn under_way(&self, cx: &App) -> Option<AnyElement> {
+        self.list.run_under_way().map(|run| mark(summarized(run).progress.state, cx))
+    }
+
     /// The user sees the Run page, or no longer: read the tests while they do.
     pub(super) fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         match shown {

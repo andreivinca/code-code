@@ -40,6 +40,8 @@ struct RightTab {
     /// What the tab says, and the end of its element id.
     label: &'static str,
     tooltip: SharedString,
+    /// What says that something goes on in the tab, while it does.
+    under_way: Option<AnyElement>,
     /// The number beside the label, when there is one to show.
     count: Option<Div>,
     /// The action that shows the tab, for the key in its tooltip.
@@ -60,22 +62,23 @@ impl WorkspaceView {
         let current = self.right_tab_shown(cx);
 
         let mut panels = vec![
-            RightTab { tab: RightPanelTab::Explorer, label: "Explorer", tooltip: self.explorer_title().into(), count: None, action: Some(Rc::new(ShowExplorer)) },
-            RightTab { tab: RightPanelTab::Search, label: "Search", tooltip: "Search".into(), count: None, action: Some(Rc::new(FindInFiles)) },
+            RightTab { tab: RightPanelTab::Explorer, label: "Explorer", tooltip: self.explorer_title().into(), under_way: None, count: None, action: Some(Rc::new(ShowExplorer)) },
+            RightTab { tab: RightPanelTab::Search, label: "Search", tooltip: "Search".into(), under_way: None, count: None, action: Some(Rc::new(FindInFiles)) },
         ];
         if changes.is_some() {
             let count = (change_count > 0).then(|| count_tag(change_count));
-            panels.push(RightTab { tab: RightPanelTab::Changes, label: "Changes", tooltip: "Changes".into(), count, action: Some(Rc::new(ShowChanges)) });
+            panels.push(RightTab { tab: RightPanelTab::Changes, label: "Changes", tooltip: "Changes".into(), under_way: None, count, action: Some(Rc::new(ShowChanges)) });
         }
         if self.has_right_tab(RightPanelTab::Tests, cx) {
-            let failed = self.tests.read(cx).failed();
+            let tests = self.tests.read(cx);
+            let (failed, under_way) = (tests.failed(), tests.under_way(cx).map(|mark| div().id("tests-under-way").test_support().child(mark).into_any_element()));
             let danger = Palette::of(cx).danger;
             let count = (failed > 0).then(|| count_tag(failed).bg(danger.opacity(0.25)).text_color(danger));
-            panels.push(RightTab { tab: RightPanelTab::Tests, label: "Tests", tooltip: "Tests".into(), count, action: None });
+            panels.push(RightTab { tab: RightPanelTab::Tests, label: "Tests", tooltip: "Tests".into(), under_way, count, action: None });
         }
         let tab_row: Vec<_> = panels
             .into_iter()
-            .map(|RightTab { tab: which, label, tooltip, count, action }| {
+            .map(|RightTab { tab: which, label, tooltip, under_way, count, action }| {
                 let active = which == current;
                 let text_color = if active {
                     foreground
@@ -94,6 +97,7 @@ impl WorkspaceView {
                     .text_color(text_color)
                     .when(!active, |el| el.hover(|s| s.text_color(foreground)))
                     .child(label)
+                    .children(under_way)
                     .children(count)
                     .when(active, |el| {
                         el.child(div().absolute().bottom_0().left(px(8.)).right(px(8.)).h(px(2.)).rounded_full().bg(rgb(theme::ACCENT)))

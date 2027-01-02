@@ -367,11 +367,17 @@ impl RunView {
         ui::page().child(state).children(errors).child(output).children(terminals)
     }
 
-    /// The switch between the run and the tests, for a project that has some.
+    /// The switch between the run and the tests, for a project that has some. While the run
+    /// shows, a mark on the button of the tests says that some go on.
     fn parts(&self, part: Part, cx: &mut Context<Self>) -> Option<AnyElement> {
         let parts = [(Part::Run, "show-run", icon(IconName::Play), "Run"), (Part::Tests, "show-tests", icon(IconName::FlaskConical), "Tests")];
-        let switch = ui::icon_segments("run-parts", "What to show", part, parts, cx.listener(|this, part: &Part, _, cx| this.choose(*part, cx)));
-        self.tests.read(cx).are_any().then(|| switch.into_any_element())
+        let choose = cx.listener(|this, part: &Part, _, cx| this.choose(*part, cx));
+        let tests = self.tests.read(cx);
+        let mark = |of: Part| {
+            let under_way = tests.under_way(cx).filter(|_| of == Part::Tests && part == Part::Run)?;
+            Some(div().id("tests-under-way").test_support().child(under_way).into_any_element())
+        };
+        tests.are_any().then(|| ui::marked_icon_segments("run-parts", "What to show", part, parts, mark, choose).into_any_element())
     }
 }
 

@@ -11,7 +11,7 @@ mod surface;
 mod swipe;
 mod tree;
 
-pub use buttons::{TOUCH_TARGET, button_group, grouped_button, icon_segments};
+pub use buttons::{TOUCH_TARGET, button_group, grouped_button, icon_segments, marked_icon_segments};
 pub use count_tag::{COUNT_TEXT, count_tag};
 pub use gpui_kit_material::tokens::shape::RADIUS_EXTRA_LARGE as SHEET_RADIUS;
 pub use list::{group, group_row, pressable};

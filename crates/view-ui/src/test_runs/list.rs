@@ -75,6 +75,11 @@ impl TestList {
         self.known.runs.iter().find(|run| Some(run.id) == self.shown)
     }
 
+    /// The first of the runs that wait or run, if any does.
+    pub fn run_under_way(&self) -> Option<&TestRunSummary> {
+        self.known.runs.iter().find(|run| !run.state.has_ended())
+    }
+
     pub fn is_shown(&self, run: &TestRunSummary) -> bool {
         Some(run.id) == self.shown
     }
@@ -114,8 +119,7 @@ impl TestList {
     fn show_current(&mut self) {
         let runs = &self.known.runs;
         self.chosen = self.chosen.filter(|chosen| runs.iter().any(|run| run.id == *chosen));
-        let going_on = || runs.iter().find(|run| !run.state.has_ended()).or(runs.last()).map(|run| run.id);
-        let current = self.chosen.or_else(going_on);
+        let current = self.chosen.or_else(|| self.run_under_way().or(self.known.runs.last()).map(|run| run.id));
         if current != self.shown {
             self.shown = current;
             self.tests.clear();
@@ -289,6 +293,7 @@ mod tests {
         list.open_all(true);
         assert_eq!((list.all_are_open(), counted(&list)), (true, vec![true]));
         assert_eq!(list.run_shown().map(|run| run.id), Some(id), "the run keeps its place");
+        assert!(list.run_under_way().is_none(), "it ended");
         list.choose(None);
         assert!(!list.all_are_open());
         list.open_all(true);

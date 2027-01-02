@@ -14,7 +14,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, In
 
 use crate::phone::colors::Palette;
 
-pub(super) use code_code_touch_kit::icon_segments;
+pub(super) use code_code_touch_kit::{icon_segments, marked_icon_segments};
 pub(super) use self::data::item_icon;
 pub(super) use self::forms::{action, actions, card, choice, code, field, group_label, main_button, switch_field};
 pub(super) use self::navigation::{back, colored_button, count_badge, header, header_button, header_row, drawn_action, icon_action, round_button};

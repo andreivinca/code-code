@@ -117,6 +117,11 @@ impl TestsPanel {
         self.list.run_shown().map_or(0, |run| run.counts.failed)
     }
 
+    /// What says how the run stands that waits or runs, while one does.
+    pub fn under_way(&self, cx: &App) -> Option<AnyElement> {
+        self.list.run_under_way().map(|run| mark(summarized(run).progress.state, cx))
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.focus.focus(window, cx);
     }

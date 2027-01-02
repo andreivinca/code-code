@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::{AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, StatefulInteractiveElement as _, Styled, Window, px};
-use gpui_kit_material::components::{ButtonSize, IconButton, IconButtonVariant};
+use gpui_kit_material::components::{ButtonSize, IconButton, IconButtonVariant, MaterialButton};
 use gpui_kit_material::icons::Icon;
 
 /// The side of a compact phone button.
@@ -20,6 +20,10 @@ const GROUPED_BUTTON_INNER_RADIUS: f32 = 10. / 44.;
 /// How much of a button its round end takes from what stands in it, as a share of its
 /// height: centred on the whole button, that would seem too close to the round end.
 const GROUPED_BUTTON_ROUND_INSET: f32 = 4. / 44.;
+
+/// The room beside what a button with a mark holds, and between its icon and the mark.
+const MARKED_PADDING: Pixels = px(12.);
+const MARK_GAP: Pixels = px(8.);
 
 /// `buttons` standing together in a row, as a phone's top bar groups them
 /// (Claude's app has its search and its menu so): each its own surface, a
@@ -60,6 +64,19 @@ pub fn icon_segments<T: Copy + Eq + 'static, I: Into<Icon>, const N: usize>(
     options: [(T, &'static str, I, &'static str); N],
     on_change: impl Fn(&T, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    marked_icon_segments(id, label, selected, options, |_| None, on_change)
+}
+
+/// [`icon_segments`], each with what `mark` has for it beside its icon: a button with a mark is
+/// as much wider as that takes.
+pub fn marked_icon_segments<T: Copy + Eq + 'static, I: Into<Icon>, const N: usize>(
+    id: &'static str,
+    label: &'static str,
+    selected: T,
+    options: [(T, &'static str, I, &'static str); N],
+    mark: impl Fn(T) -> Option<AnyElement>,
+    on_change: impl Fn(&T, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let on_change = Rc::new(on_change);
     let segments = options.into_iter().enumerate().map(|(index, (value, id, icon, label))| {
         let on_change = on_change.clone();
@@ -69,14 +86,19 @@ pub fn icon_segments<T: Copy + Eq + 'static, I: Into<Icon>, const N: usize>(
             .selected(value == selected)
             .button_size(ButtonSize::ExtraSmall)
             .flex_none()
-            .w(TOUCH_TARGET)
             .min_h(TOUCH_TARGET)
             .on_click(move |_, window, cx| {
                 if value != selected {
                     on_change(&value, window, cx);
                 }
             });
-        grouped_button(button, index, N, TOUCH_TARGET, Pixels::ZERO).into_any_element()
+        match mark(value) {
+            Some(mark) => {
+                let button = MaterialButton::from(button).w_auto().gap(MARK_GAP).child(mark);
+                grouped_button(button, index, N, TOUCH_TARGET, MARKED_PADDING).into_any_element()
+            }
+            None => grouped_button(button.w(TOUCH_TARGET), index, N, TOUCH_TARGET, Pixels::ZERO).into_any_element(),
+        }
     });
     button_group(segments, TOUCH_TARGET).id(id).role(Role::Group).aria_label(label)
 }

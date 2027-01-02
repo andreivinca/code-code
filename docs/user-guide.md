@@ -643,7 +643,8 @@ the one chosen is also what an agent runs when it names no command.
 Once something ran, the tab shows that run, with only the tests it ran. The **All Tests** bar above it opens the whole
 list, to run something else, and closes it again; ↻, at its end, opens it too, and running anything closes it.
 
-While a run goes on, the list marks each test as it ends, with those that failed first. Click a test to open it in
+While a run goes on, a spinner beside the tab's name says so, also while another tab shows, and the list marks each test
+as it ends, with those that failed first. Click a test to open it in
 a tab of the editor area: how it ended, what it printed, a link to the line where it failed, and a button that runs only
 that test. The tab stays on its test and shows how it ends each time it runs. Stop ends the run; **Run Again**
 repeats it, and **Run These Again** only the tests that failed. Under how a run stands are the machine it runs on and when it ended. The runs that ended are listed below, each
@@ -654,8 +655,8 @@ An agent tests the project with code-code's `run_tests`, and its runs show in th
 meanwhile, and goes on by itself once the run ended, with the report in its thread. Stopping or closing that thread stops its
 runs. What you run yourself wakes no agent. One run goes on at a time on a machine; the others wait for their turn.
 
-**On the phone** the tests are on the project's **Run** page: the flask at its top shows them, and the triangle the program
-that runs. They are laid out as on the computer. Tap a test to see its details, and long-press one, or its group, to run only
+**On the phone** the tests are on the project's **Run** page: the flask at its top shows them, with a spinner while they run, and the
+triangle the program that runs. They are laid out as on the computer. Tap a test to see its details, and long-press one, or its group, to run only
 that. The flask is not there for a project without tests, or when code-code on the computer is older.
 
 **On another machine.** A long run need not load your computer, and another system can be tested too:

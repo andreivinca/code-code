@@ -51,6 +51,21 @@ fn a_run_shows_in_its_tab_and_runs_again_from_there(cx: &mut TestAppContext) {
     assert_eq!(shown(), Some((first, 4)), "its button shows its own output");
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_tab_says_that_tests_run_while_another_one_shows(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let WorkspaceHandle::Local { workspace, .. } = fixture.ide.read().current().unwrap() else {
+        panic!("the project is of this engine");
+    };
+    workspace.update(|workspace| workspace.run_tests(Some("sleep 60"))).unwrap();
+    fixture.wait("tests-under-way", false, cx);
+    assert!(!fixture.shows("run-tests", cx), "the tests do not show");
+    let run = workspace.read().test_runs()[0].id();
+    workspace.update(|workspace| workspace.stop_test_run(run)).unwrap();
+    fixture.wait("tests-under-way", true, cx);
+}
+
 /// A machine another one added runs the tests once its menu made it a test machine.
 #[gpui_kit::test]
 fn the_tests_run_on_the_machine_chosen_in_their_tab(cx: &mut TestAppContext) {
