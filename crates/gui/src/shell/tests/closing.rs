@@ -393,7 +393,7 @@ fn the_last_thread_shows_again_when_it_could_not_close(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_thread_that_stays_open_does_not_take_the_user_from_the_one_they_chose(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
-    let (first, _, second) = fixture.two_threads(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
     let third = fixture.new_thread(cx);
     fixture.until_both_show(&third, &fixture.app, cx);
     fixture.send(&third, cx);
@@ -401,7 +401,7 @@ fn a_thread_that_stays_open_does_not_take_the_user_from_the_one_they_chose(cx: &
     fixture.press_close(&third, cx);
     fixture.until_both_show(&second, &fixture.app, cx);
     cx.update(|cx| fixture.store(&fixture.app, cx).unwrap().update(cx, |store, cx| store.select_thread(first.clone(), cx)));
-    fixture.until("the thread chosen shows", cx, |this, cx| this.chat_thread(&this.app, cx).as_ref() == Some(&first));
+    fixture.until_both_show(&first, &worktree, cx);
 
     answer.try_send(Err(anyhow::anyhow!("The connection was lost"))).unwrap();
     fixture.show_active_threads(cx);
