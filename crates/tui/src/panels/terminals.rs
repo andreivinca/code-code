@@ -52,7 +52,6 @@ fn mark_of(tab: &TerminalTab) -> &'static str {
         TerminalKind::Shell => "❯",
         TerminalKind::Build => "⚙",
         TerminalKind::Run(_) => "▶",
-        TerminalKind::Tests => "⚗",
     }
 }
 

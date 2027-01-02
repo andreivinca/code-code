@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use code_code_chat::test_runs::{PROJECT_TESTS, TestsPage};
 use code_code_core::explorer;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::terminal::TerminalSize;
@@ -212,11 +213,13 @@ impl ScriptedMachine {
                 state.shells.retain(|shell| shell.id != id);
                 Ok(json!({ "closed": { "id": id } }))
             }
+            PROJECT_TESTS if api => state.tests.answer(serde_json::from_value(args["question"].clone())?, Path::new(project)),
+            PROJECT_TESTS => Ok(json!(TestsPage::default())),
             "get_phone_notifications" | "set_phone_notifications" => {
                 state.tells_phone = args["enabled"].as_bool().unwrap_or(state.tells_phone);
                 Ok(json!({ "enabled": state.tells_phone, "address": "https://ntfy.sh/scripted" }))
             }
-            _ => match state.server.tool(name, args) {
+            _ => match state.tests.tool(name, args).or_else(|| state.server.tool(name, args)) {
                 Some(answer) => answer,
                 None => Err(anyhow!("No tool {name} here")),
             },

@@ -10,6 +10,7 @@ use code_code_core::events::{DocumentId, FrontendId, TerminalId};
 use code_code_core::explorer::{Node, NodeKind, kind_of};
 use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::view::{PluginTree, TextRunner};
+use code_code_core::state::AddedTestCommands;
 use code_code_core::terminal::TerminalScreen;
 use code_code_core::workspace::{DebugView, Document, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, TestRunSummary, TestSearchStatus, Workspace, WorkspaceState as _};
 use serde::{Deserialize, Serialize};
@@ -107,6 +108,8 @@ workspace_data! {
     plugin_work: PluginWork,
     test_runs: Vec<TestRunSummary>,
     test_commands: Vec<String>,
+    added_test_commands: AddedTestCommands,
+    test_machine: Option<String>,
     test_search: Option<TestSearchStatus>,
 }
 
@@ -233,6 +236,8 @@ impl WorkspaceData {
             plugin_work: workspace.plugin_work().clone(),
             test_runs: workspace.test_run_summaries(),
             test_commands: workspace.test_commands(),
+            added_test_commands: workspace.added_test_commands(),
+            test_machine: workspace.test_machine(),
             test_search: workspace.test_search_status(),
         }
     }

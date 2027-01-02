@@ -7,6 +7,7 @@ use code_code_core::Ide;
 use code_code_core::events::DocumentId;
 use code_code_core::explorer::{self, NodeKind};
 use code_code_core::git::ChangeKind;
+use code_code_core::ide::test_machine_label;
 use code_code_core::plugin::RowAction;
 use code_code_core::plugin::remote::{Connection, Opening};
 use code_code_core::plugin::view::ItemAction;
@@ -445,6 +446,9 @@ fn machine_items(app: &App, name: &str) -> Vec<Item> {
     let mut items = vec![Item::choice(format!("Edit {label}..."), Action::EditMachine(name.into()))];
     if entry.machine().connection() == Connection::Online {
         items.push(Item::choice(format!("Disconnect {label}"), Action::DisconnectMachine(name.into())));
+    }
+    if let Some(is_one) = entry.machine().is_test_machine() {
+        items.push(Item::choice(test_machine_label(is_one), Action::SetTestMachine { machine: Some(name.into()), on: !is_one }));
     }
     items.push(Item::choice(format!("Remove {label}"), Action::RemoveMachine(name.into())));
     items

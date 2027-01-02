@@ -1,11 +1,13 @@
 //! The document views shared by desktop tabs and the phone's file screen.
 
 pub mod markdown;
+mod output;
 mod preview;
 
 use gpui_kit::component::input::{EditorState, TabSize};
 use gpui_kit::{Context, Window};
 
+pub use output::{change_output, output_editor};
 pub use preview::{FilePreview, Preview, picture};
 
 /// Shared source editor defaults for desktop documents and read-only phone views.

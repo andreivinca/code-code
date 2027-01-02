@@ -436,6 +436,12 @@ fn shown_by_lead(fixture: &Fixture, cx: &App) -> Option<ThreadId> {
     fixture.shell.read(cx).lead.read(cx).chats.get(&None).and_then(|chat| chat.shown_thread(cx))
 }
 
+/// Whether the row of the active thread `id` has a dot with a border of `color`.
+fn has_dot_in(color: gpui_kit::Hsla, id: &ThreadId, window: &gpui_kit::Window) -> bool {
+    let row = window.find(format!("active-{id}")).bounds().scale(window.scale_factor());
+    window.painted_quads().iter().any(|q| row.contains(&q.bounds.center()) && q.border_color == color && q.border_widths.left.0 > 0.)
+}
+
 #[gpui_kit::test]
 fn ctrl_tab_goes_to_a_lead_s_golden_thread_and_back(cx: &mut TestAppContext) {
     use gpui_kit::Modifiers;
@@ -454,11 +460,7 @@ fn ctrl_tab_goes_to_a_lead_s_golden_thread_and_back(cx: &mut TestAppContext) {
     cx.update_window(fixture.window, |_, window, cx| {
         window.render_frame(cx);
         let gold = agent_chat_ui::theme::Palette::of(cx).lead;
-        let golden = |id: &ThreadId| {
-            let row = window.find(format!("active-{id}")).bounds().scale(window.scale_factor());
-            window.painted_quads().iter().any(|q| row.contains(&q.bounds.center()) && q.border_color == gold && q.border_widths.left.0 > 0.)
-        };
-        assert!(golden(&lead) && !golden(&project));
+        assert!(has_dot_in(gold, &lead, window) && !has_dot_in(gold, &project, window));
         window.press("escape", cx);
     }).unwrap();
 
@@ -501,7 +503,7 @@ fn closing_the_last_thread_of_a_lead_lists_its_threads(cx: &mut TestAppContext) 
     let fixture = Fixture::start(cx);
     let lead = lead_thread(&fixture, "Plan the release");
     let leads_threads = |this: &Fixture, cx: &App| {
-        this.shell.read(cx).threads.read(cx).rows(agent_chat_ui::active::ThreadSet::Active, cx).into_iter().filter(|row| row.dot.state.lead).map(|row| row.dot.id).collect::<Vec<_>>()
+        this.shell.read(cx).threads.read(cx).rows(agent_chat_ui::active::ThreadSet::Active, cx).into_iter().filter(|row| row.dot.state.lead.is_some()).map(|row| row.dot.id).collect::<Vec<_>>()
     };
     let lists_threads = |this: &Fixture, cx: &App| this.shell.read(cx).lead.read(cx).chats.get(&None).is_some_and(|chat| chat.view.read(cx).lists_threads());
     fixture.until("the Lead's thread is listed", cx, |this, cx| leads_threads(this, cx) == [lead.clone()]);
@@ -517,6 +519,25 @@ fn closing_the_last_thread_of_a_lead_lists_its_threads(cx: &mut TestAppContext) 
 
     fixture.click(format!("thread-{lead}"), cx);
     fixture.until("the Lead shows the thread again", cx, |this, cx| shown_by_lead(this, cx).as_ref() == Some(&lead));
+}
+
+#[gpui_kit::test]
+fn the_lead_of_a_test_machine_has_green_threads(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let lead = lead_thread(&fixture, "Plan the release");
+    fixture.until("the Lead's thread is listed", cx, |this, cx| {
+        this.shell.read(cx).threads.read(cx).rows(agent_chat_ui::active::ThreadSet::Active, cx).iter().any(|row| row.dot.id == lead)
+    });
+    fixture.show_active_threads(cx);
+    for (is_one, green) in [(true, true), (false, false)] {
+        drop(fixture.ide.update(|ide| ide.set_test_machine(None, is_one)));
+        cx.run_until_parked();
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let p = agent_chat_ui::theme::Palette::of(cx);
+            assert_eq!((has_dot_in(p.test_lead, &lead, window), has_dot_in(p.lead, &lead, window)), (green, !green));
+        }).unwrap();
+    }
 }
 
 /// The crown of a machine's Lead tells of its own threads, not of the projects'.

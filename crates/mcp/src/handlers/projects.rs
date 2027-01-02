@@ -222,6 +222,15 @@ pub(super) async fn remove_machine(ide: &Model<Ide>, args: &ToolArgs) -> anyhow:
     Ok(reports::machines_json(&ide.read()))
 }
 
+/// Make this machine a test machine, or no longer one, as the call says.
+pub(super) async fn set_test_machine(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    anyhow::ensure!(args.all().get("on").is_some(), "Say with on whether it is a test machine");
+    let on = args.boolean("on", false)?;
+    let changing = ide.update(|ide| ide.set_test_machine(None, on));
+    changing.await?;
+    Ok(reports::machines_json(&ide.read()))
+}
+
 /// Do what `change` makes of the `parent` the call names.
 pub(super) async fn change_callers(ide: &Model<Ide>, args: &ToolArgs, change: fn(String) -> CallerChange) -> anyhow::Result<Value> {
     let parent = args.required_text("parent")?.to_string();

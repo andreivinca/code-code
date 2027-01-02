@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use agent_chat_model::active::{ActiveDot, DotState, shown_dots};
+use agent_chat_model::active::{ActiveDot, DotState, LeadOf, shown_dots};
 use agent_chat_model::artifacts::work_items;
 use agent_chat_model::commands::{Command, command_in, offered};
 use agent_chat_model::names::{harness_name, mode_label};
@@ -23,7 +23,7 @@ use crate::action::{Action, PopupOf};
 use crate::ask::{Ask, Reply};
 use crate::composer::{Composer, Typed};
 use crate::place;
-use crate::popup::{NO_THREADS, Popup, dot};
+use crate::popup::{NO_THREADS, Popup, dot, lead_mark};
 use crate::store::{ConnState, Delivery, News, Outgoing, Store, StoreEvent};
 use crate::transcript::Transcript;
 use crate::usage;
@@ -67,6 +67,8 @@ pub struct Chat {
     drag: Option<Drag>,
     /// The program that shows the chat has the dots of its threads elsewhere.
     switch_elsewhere: bool,
+    /// The Lead whose chat it is, when it is one's.
+    lead: LeadOf,
 }
 
 impl Chat {
@@ -84,7 +86,13 @@ impl Chat {
             hits: Hits::default(),
             drag: None,
             switch_elsewhere: false,
+            lead: LeadOf::Machine,
         }
+    }
+
+    /// Draw the Lead whose chat it is as the one `of` such a machine from now on.
+    pub fn set_lead(&mut self, of: LeadOf) {
+        self.lead = of;
     }
 
     /// Leave the dots of the threads, and the button that starts one, to the program that
@@ -610,7 +618,8 @@ impl Chat {
         }
         let mut x = line.x + 1;
         if self.store.is_leads() {
-            x += painter.text(x, line.y, 2, "♛ ", theme::GOLD);
+            let (mark, color) = lead_mark(self.lead);
+            x += painter.text(x, line.y, 1, mark, color) + 1;
         }
         if !self.switch_elsewhere {
             x += self.draw_switch(painter, x, line.y) + 1;

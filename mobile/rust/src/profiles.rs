@@ -176,7 +176,7 @@ mod tests {
 
     /// A project of a Windows machine.
     fn api() -> RemoteProjectInfo {
-        RemoteProjectInfo { name: "api".into(), path: "C:\\work\\api\\api.sln".into(), dir: "C:\\work\\api".into(), kind: "dotnet".into(), detail: "main".into() }
+        RemoteProjectInfo { name: "api".into(), path: "C:\\work\\api\\api.sln".into(), dir: "C:\\work\\api".into(), kind: "dotnet".into(), detail: "main".into(), tests_of: None }
     }
 
     #[test]

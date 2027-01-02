@@ -243,6 +243,8 @@ pub struct Machine {
     current: watch::Sender<Option<Session>>,
     /// The kinds of project its code-code opens, as it said when it last connected.
     kinds: Vec<KindLook>,
+    /// Whether it is a test machine, as it last said, online or not.
+    test_machine: Option<bool>,
     /// What was asked and answered last on the way to the connection being made.
     answered: Option<String>,
     /// The failed tries since the last connection, which make the wait longer.
@@ -275,6 +277,7 @@ impl Machine {
             connection: Connection::Connecting { banner: None },
             current: watch::Sender::new(None),
             kinds: Vec::new(),
+            test_machine: None,
             answered: None,
             failures: 0,
             task: None,
@@ -592,6 +595,23 @@ impl Machine {
         self.with_session(|session| async move { session.call(calls::change_callers(change)).await })
     }
 
+    /// Whether the machine is a test machine, as it last said, online or not: it looks the same
+    /// while the phone reaches it again.
+    pub fn is_test_machine(&self) -> Option<bool> {
+        self.test_machine
+    }
+
+    /// The machine said whether it is a test machine now.
+    fn test_machine_changed(&mut self, is_one: bool, cx: &mut Context<Self>) {
+        self.test_machine = Some(is_one);
+        cx.notify();
+    }
+
+    /// Make the machine a test machine, or no longer one.
+    pub fn set_test_machine(&self, on: bool) -> impl Future<Output = Result<()>> + 'static + use<> {
+        self.with_session(move |session| async move { session.call(calls::set_test_machine(on)).await })
+    }
+
     /// The machine said how busy it is now.
     fn load_changed(&mut self, changed: MachineLoad, cx: &mut Context<Self>) {
         if let Connection::Connected { load, .. } = &mut self.connection {
@@ -704,17 +724,17 @@ impl EventEmitter<Pinned> for Machine {}
 impl EventEmitter<Removed> for Machine {}
 
 /// Watch the projects of the machine's new connection `session`, the machines
-/// it added, who connects to it and how busy it is, and follow what it says until it ends.
+/// it added, who connects to it, whether it is a test machine and how busy it is, and follow what it says until it ends.
 async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedReceiver<Event>, cx: &mut AsyncApp) {
     let watching = {
         let session = session.clone();
-        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { tokio::join!(session.call(calls::watch_projects()), session.call(calls::watch_machines()), session.call(calls::watch_load()), session.call(calls::watch_callers())) }))
+        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { tokio::join!(session.call(calls::watch_projects()), session.call(calls::watch_machines()), session.call(calls::watch_load()), session.call(calls::watch_callers()), session.call(calls::watch_test_machine())) }))
     };
     let Ok(watching) = watching else {
         return;
     };
-    let watched = watching.await.map_err(anyhow::Error::from).and_then(|(projects, machines, load, callers)| Ok((projects?, machines, load, callers)));
-    let (projects, machines, load, callers) = match watched {
+    let watched = watching.await.map_err(anyhow::Error::from).and_then(|(projects, machines, load, callers, test_machine)| Ok((projects?, machines, load, callers, test_machine)));
+    let (projects, machines, load, callers, test_machine) = match watched {
         Ok(watched) => watched,
         Err(err) => {
             dialed.update(cx, |machine, cx| machine.lost(format!("{err:#}"), cx));
@@ -731,6 +751,9 @@ async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedR
     if let Err(err) = callers {
         tracing::debug!("a machine doesn't say who connects to it: {err:#}");
     }
+    if let Err(err) = test_machine {
+        tracing::debug!("a machine doesn't say whether it is a test machine: {err:#}");
+    }
     if !dialed.update(cx, |machine, cx| machine.connected(session.clone(), projects, machines, cx)) {
         session.close();
         return;
@@ -741,6 +764,7 @@ async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedR
             Event::Machines(machines) => dialed.update(cx, |machine, cx| machine.machines_changed(machines, cx)),
             Event::Load(load) => dialed.update(cx, |machine, cx| machine.load_changed(load, cx)),
             Event::Callers(callers) => dialed.update(cx, |machine, cx| machine.callers_changed(callers, cx)),
+            Event::TestMachine(is_one) => dialed.update(cx, |machine, cx| machine.test_machine_changed(is_one, cx)),
             Event::Dismissed(dismissal) => {
                 dialed.update(cx, |machine, cx| machine.dismissed(dismissal, cx));
                 return;

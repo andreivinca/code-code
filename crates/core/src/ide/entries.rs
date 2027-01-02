@@ -12,7 +12,7 @@ use crate::git;
 use crate::handle::WorkspaceHandle;
 use crate::machine_name::{elsewhere, own_name};
 use crate::paths;
-use crate::plugin::remote::{RemoteMachine, RemoteProject, RemoteProjectInfo, RemoteWorkspace};
+use crate::plugin::remote::{RemoteMachine, RemoteProject, RemoteProjectInfo, RemoteWorkspace, TestsOf};
 use crate::runtime::Model;
 use crate::state::{SavedProject, SavedRemote};
 use crate::workspace::Workspace;
@@ -42,6 +42,8 @@ pub struct ProjectEntry {
     pub(super) name: String,
     /// Git branch, to tell worktrees of one solution apart; empty outside a repository.
     pub(super) detail: String,
+    /// Whose project it is a copy of, when a machine sent it to have its tests run.
+    pub(super) tests_of: Option<TestsOf>,
     pub(super) workspace: Option<Model<Workspace>>,
     /// The workspace of a remote project, and the kind of its remote plugin.
     pub(super) remote: Option<RemoteEntry>,
@@ -79,7 +81,7 @@ impl ProjectEntry {
         } else {
             String::new()
         };
-        Self { detail, name, dir, path, kind: kind.to_string(), workspace: None, remote: None, registry: WorkspaceRegistry::default(), generation: next_generation() }
+        Self { detail, tests_of: None, name, dir, path, kind: kind.to_string(), workspace: None, remote: None, registry: WorkspaceRegistry::default(), generation: next_generation() }
     }
 
     /// A project that remote plugin `plugin` found or restored.
@@ -92,6 +94,7 @@ impl ProjectEntry {
             kind: info.kind,
             name: info.name,
             detail: info.detail,
+            tests_of: info.tests_of,
             workspace: None,
             remote,
             registry: WorkspaceRegistry::default(),
@@ -101,18 +104,45 @@ impl ProjectEntry {
 
     /// What the project list shows of it, for a list that shows it from elsewhere.
     pub fn info(&self) -> RemoteProjectInfo {
-        RemoteProjectInfo { name: self.name.clone(), path: self.path.clone(), dir: self.dir.clone(), kind: self.kind.clone(), detail: self.detail.clone() }
+        RemoteProjectInfo {
+            name: self.name.clone(),
+            path: self.path.clone(),
+            dir: self.dir.clone(),
+            kind: self.kind.clone(),
+            detail: self.detail.clone(),
+            tests_of: self.tests_of.clone(),
+        }
     }
 
     /// A remote project is as `info` says now: its machine may have renamed it, or a
     /// plugin there may have come to know its folder.
     pub(super) fn describe(&mut self, info: RemoteProjectInfo) {
-        let RemoteProjectInfo { name, path, dir, kind, detail } = info;
+        let RemoteProjectInfo { name, path, dir, kind, detail, tests_of } = info;
         self.name = name;
         self.path = path;
         self.dir = dir;
         self.kind = kind;
         self.detail = detail;
+        self.tests_of = tests_of;
+    }
+
+    /// It is a copy of a project of `of`, on the branch it was sent from.
+    pub(super) fn run_tests_of(&mut self, of: TestsOf) {
+        self.detail = of.branch.clone();
+        self.tests_of = Some(of);
+    }
+
+    /// Whose project it is a copy of, when a machine sent it to have its tests run.
+    pub fn tests_of(&self) -> Option<&TestsOf> {
+        self.tests_of.as_ref()
+    }
+
+    /// Fails for a copy tests run on: no agent works in it, so it has no chat.
+    pub fn expect_chat(&self) -> anyhow::Result<()> {
+        if let Some(of) = &self.tests_of {
+            anyhow::bail!("{} has no chat: it is a copy of a project of {}, which runs its tests here", self.name, of.computer);
+        }
+        Ok(())
     }
 
     /// What was opened: a project file, or the folder.
@@ -216,7 +246,7 @@ impl ProjectEntry {
     /// What the state file keeps of the project.
     pub(super) fn saved(&self) -> SavedProject {
         let remote = self.remote.as_ref().map(|remote| SavedRemote { plugin: remote.plugin.clone(), data: remote.workspace.saved(self.info()) });
-        SavedProject { path: self.path.clone(), kind: self.kind.clone(), remote }
+        SavedProject { path: self.path.clone(), kind: self.kind.clone(), remote, tests_of: self.tests_of.clone().filter(|_| !self.is_remote()) }
     }
 
     /// Save the project's session and end its processes, when it was loaded. A remote

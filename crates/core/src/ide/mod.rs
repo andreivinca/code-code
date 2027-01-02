@@ -26,6 +26,8 @@ mod phone_notifications;
 mod project_paths;
 mod projects_view;
 mod selection;
+mod sent_tests;
+mod test_machine;
 mod thread_workspaces;
 mod window;
 mod windows;
@@ -35,6 +37,7 @@ use std::cell::RefCell;
 use std::future::ready;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use anyhow::Context as _;
 
@@ -45,6 +48,7 @@ pub use entries::{MachineEntry, ProjectEntry, ProjectRef};
 pub use following::Attended;
 pub use projects_view::ProjectsView;
 pub use selection::ChatSelection;
+pub use test_machine::test_machine_label;
 pub use thread_workspaces::{BindingState, RemoteDestination, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
 pub use windows::AttachedWindow;
 pub use worktrees::WorktreeSwitch;
@@ -57,6 +61,7 @@ use crate::paths;
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{LocalFuture, Model, WeakModel};
+use crate::sent_files::TestCopies;
 use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable};
 use crate::test_queue::TestQueue;
 use crate::workspace::{Focus, Session, Workspace};
@@ -100,6 +105,8 @@ pub struct Ide {
     activity: Model<Activity>,
     /// Where the test runs of all workspaces take their turns.
     tests: TestQueue,
+    /// The copies of other machines' projects whose tests run here.
+    test_copies: Arc<TestCopies>,
     /// Which threads agents follow, besides what the state keeps of it.
     following: Following,
     /// What of the last session could not be brought back, told to the user by
@@ -201,7 +208,7 @@ impl Ide {
             let mut saved = s.projects.clone();
             // First run with projects: start from the last solution.
             if saved.is_empty() && core.is_none() {
-                saved.extend(s.recent.first().map(|path| SavedProject { path: path.clone(), kind: plugins.kind_of(path).to_string(), remote: None }));
+                saved.extend(s.recent.first().map(|path| SavedProject { path: path.clone(), kind: plugins.kind_of(path).to_string(), remote: None, tests_of: None }));
             }
             saved
         };
@@ -224,7 +231,11 @@ impl Ide {
                 Some(remote) => kept(restore_remote(&plugins, remote, &events), "A project of another machine could not be restored", &mut not_restored),
                 None => {
                     let kind = kind_now(p);
-                    Some(ProjectEntry::new(p.path.clone(), &kind, plugins.works_in_files(&kind)))
+                    let mut project = ProjectEntry::new(p.path.clone(), &kind, p.tests_of.is_none() && plugins.works_in_files(&kind));
+                    if let Some(of) = &p.tests_of {
+                        project.run_tests_of(of.clone());
+                    }
+                    Some(project)
                 }
             })
             .filter(on_machine)
@@ -244,6 +255,7 @@ impl Ide {
             frontend: FrontendId::next(),
             activity: activity.clone(),
             tests: TestQueue::default(),
+            test_copies: sent_tests::own_copies(),
             following: Following::default(),
             not_restored,
             core,
@@ -373,8 +385,12 @@ impl Ide {
     }
 
     fn attach(&mut self, ix: usize, opened: project::Project) {
+        let session = match self.projects[ix].tests_of {
+            Some(_) => Session::TestCopy,
+            None => Session::Project,
+        };
         let (path, name) = (opened.path().to_path_buf(), opened.name().to_string());
-        let workspace = self.new_workspace(Some(opened), Session::Project);
+        let workspace = self.new_workspace(Some(opened), session);
         let project = &mut self.projects[ix];
         project.path = path;
         project.name = name;
@@ -470,7 +486,11 @@ impl Ide {
     /// Fails when the neighbour cannot load.
     fn remove_project(&mut self, ix: usize) -> anyhow::Result<()> {
         let was_active = self.active() == Some(ix);
+        let copy = self.projects[ix].tests_of.as_ref().filter(|_| !self.projects[ix].is_remote()).map(|_| self.projects[ix].path.clone());
         self.detach_project(ix);
+        if let Some(path) = copy {
+            self.delete_test_copy(&path);
+        }
         let shown = match was_active && !self.projects.is_empty() {
             true => self.activate(ix.min(self.projects.len() - 1)),
             false => Ok(()),

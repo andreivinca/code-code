@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use agent_chat_model::active::{ActiveDot, DotState, is_working, now_ms};
+use agent_chat_model::active::{ActiveDot, DotState, LeadOf, is_working, now_ms};
 use agent_chat_model::artifacts::{Published, ReplyImage};
 use agent_chat_model::background::title_line;
 use agent_chat_model::choice::Pick;
@@ -60,12 +60,21 @@ pub fn dot(state: DotState) -> (&'static str, Color) {
     }
 }
 
-/// The dot of a thread listed among those of other chats: a Lead's is a ring, golden while
-/// there is nothing to tell.
+/// What marks the Lead `of` such a machine, and its color: a golden crown, or a green flask for
+/// a test machine's.
+pub fn lead_mark(of: LeadOf) -> (&'static str, Color) {
+    match of {
+        LeadOf::Machine => ("♛", theme::GOLD),
+        LeadOf::TestMachine => ("⚗", theme::TEST_MACHINE),
+    }
+}
+
+/// The dot of a thread listed among those of other chats: a Lead's is a ring, in the
+/// Lead's color while there is nothing to tell.
 pub fn dot_of(state: DotState) -> (&'static str, Color) {
     match (state.lead, dot(state)) {
-        (true, ("●", color)) => ("◉", color),
-        (true, (ring, theme::MUTED)) => (ring, theme::GOLD),
+        (Some(_), ("●", color)) => ("◉", color),
+        (Some(of), (ring, theme::MUTED)) => (ring, lead_mark(of).1),
         (_, dot) => dot,
     }
 }

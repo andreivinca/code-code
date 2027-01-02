@@ -178,6 +178,7 @@ pub fn projects_json(ide: &Ide) -> Value {
                 "kind": p.kind(),
                 "branch": p.detail(),
                 "host": p.remote().map(|remote| remote.location()),
+                "tests_of": p.tests_of(),
                 "active": ide.active() == Some(ix),
                 "loaded": workspace.is_some(),
                 "state": workspace.map_or("not loaded", |w| w.run_state().as_str()),
@@ -219,6 +220,7 @@ pub fn machines_json(ide: &Ide) -> Value {
                 "connection": connection,
                 "offline_reason": reason,
                 "load": entry.machine().load(),
+                "test_machine": entry.machine().is_test_machine(),
                 "expanded": view.expanded.contains(&name),
                 "lead_shown": lead.as_ref() == Some(&name),
                 "projects": projects,
@@ -229,6 +231,7 @@ pub fn machines_json(ide: &Ide) -> Value {
     let callers = ide.callers();
     json!({
         "this_computer": this_computer(),
+        "test_machine_here": ide.is_test_machine(None),
         "lead_shown_here": lead.is_none(),
         "machines": machines,
         "clients": callers.as_ref().map(clients_json),
@@ -282,7 +285,6 @@ fn terminal_kind_name(kind: &TerminalKind) -> &'static str {
         TerminalKind::Shell => "shell",
         TerminalKind::Build => "build",
         TerminalKind::Run(_) => "app",
-        TerminalKind::Tests => "tests",
     }
 }
 

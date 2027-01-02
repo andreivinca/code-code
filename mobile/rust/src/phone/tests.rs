@@ -15,6 +15,7 @@ mod project;
 mod scrolling;
 mod sending;
 mod sheets;
+mod test_runs;
 
 use std::cell::RefCell;
 use std::path::PathBuf;

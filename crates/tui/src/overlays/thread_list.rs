@@ -103,7 +103,7 @@ fn active_row(row: ThreadRow) -> Choice {
 
 #[cfg(test)]
 mod tests {
-    use agent_chat_model::active::{ActiveDot, ActiveThread};
+    use agent_chat_model::active::{ActiveDot, ActiveThread, LeadOf};
     use loft_protocol::Thread;
     use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::KeyModifiers;
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn a_thread_that_waits_has_a_turning_ring_and_says_for_what() {
-        let waits = |lead: bool, waiting_on: &[&str]| {
+        let waits = |lead: Option<LeadOf>, waiting_on: &[&str]| {
             let thread: Thread = serde_json::from_value(serde_json::json!({
                 "id": "t", "project_id": "p", "title": "t", "harness": "claude", "cwd": "/src",
                 "status": "idle", "created_at_ms": 0, "updated_at_ms": 0, "waiting_on": waiting_on,
@@ -161,8 +161,8 @@ mod tests {
             row.dot.state.lead = lead;
             row
         };
-        assert_eq!(dot_of(waits(false, &[]).dot.state), ("○", theme::MUTED));
-        for (lead, expected) in [(false, theme::MUTED), (true, theme::GOLD)] {
+        assert_eq!(dot_of(waits(None, &[]).dot.state), ("○", theme::MUTED));
+        for (lead, expected) in [(None, theme::MUTED), (Some(LeadOf::Machine), theme::GOLD), (Some(LeadOf::TestMachine), theme::TEST_MACHINE)] {
             let (mark, color) = dot_of(waits(lead, &["cargo test"]).dot.state);
             assert!("◜◝◞◟".contains(mark) && color == expected, "{mark}");
         }
@@ -170,7 +170,7 @@ mod tests {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 60, 10));
         let mut hits = Hits::default();
         let mut painter = Painter { buffer: &mut buffer, hits: &mut hits, pointer: Position::new(99, 99), caret: None };
-        let choices = threads.rows(vec![waits(false, &["cargo test"])], Vec::new());
+        let choices = threads.rows(vec![waits(None, &["cargo test"])], Vec::new());
         threads.list.draw(&mut painter, Rect::new(0, 0, 60, 10), &choices, true);
         let shown: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
         assert!(shown.contains("Lead · Waiting on cargo"), "{shown}");

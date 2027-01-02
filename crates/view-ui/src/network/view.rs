@@ -26,6 +26,13 @@ const HALO: Pixels = px(6.);
 /// How large the sign on a blocked connection is.
 const SIGN_RADIUS: Pixels = px(11.);
 
+/// How long the arrow of a connection is, and how far its corners are from the line.
+const ARROW_LENGTH: Pixels = px(12.);
+const ARROW_SIDE: Pixels = px(5.5);
+
+/// The gap between the sign of a blocked connection and its arrow, and between two arrows.
+const ARROW_GAP: Pixels = px(3.);
+
 /// The gap between a circle and its label.
 const LABEL_GAP: Pixels = px(5.);
 
@@ -51,6 +58,11 @@ const PARENT_FILL: u32 = 0x24486b;
 const PARENT_HOVER: u32 = 0x2f5c88;
 /// What a parent's label says it is.
 const PARENT_TEXT: u32 = 0x8cc4f7;
+/// A test machine's circle, and it under the pointer.
+const TEST_MACHINE_FILL: u32 = 0x22452a;
+const TEST_MACHINE_HOVER: u32 = 0x2c5a37;
+/// What a test machine's label says it is.
+const TEST_MACHINE_TEXT: u32 = 0x86d08f;
 /// The lines between machines, and from a machine to its projects.
 const LINK: u32 = 0x77777f;
 const PROJECT_LINK: u32 = 0x55555c;
@@ -115,6 +127,8 @@ struct Line {
     width: Pixels,
     color: Hsla,
     dashed: bool,
+    /// The arrows on it, each by its corners: who connects to whom.
+    arrows: Vec<[Point<Pixels>; 3]>,
 }
 
 /// What of a graph is drawn, each in front of the one before it.
@@ -229,7 +243,8 @@ impl<S: NetworkSource> NetworkGraph<S> {
                 LinkState::NotConnected => self.shade(rgb(LINK), false, cx),
                 LinkState::Blocked => rgb(DANGER).into(),
             };
-            drawing.lines.push(Line { ends, width: px(1.6), color, dashed: link.state != LinkState::Connected });
+            let arrows = arrows(ends, link.both_ways, link.state == LinkState::Blocked);
+            drawing.lines.push(Line { ends, width: px(1.6), color, dashed: link.state != LinkState::Connected, arrows });
             if link.state == LinkState::Blocked {
                 drawing.signs.push(self.render_blocked_sign(index, ends, cx));
             }
@@ -237,7 +252,7 @@ impl<S: NetworkSource> NetworkGraph<S> {
         for ((machine, grip), offsets) in graph.machines.iter().zip(&machines).zip(&layout.projects) {
             for (project, offset) in machine.projects.iter().zip(offsets) {
                 let beside = self.grip(&project.key, Some(grip.center), *offset, PROJECT_RADIUS, area, cx);
-                drawing.lines.push(Line { ends: (grip.center, beside.center), width: px(1.1), color: self.shade(rgb(PROJECT_LINK), machine.connected, cx), dashed: false });
+                drawing.lines.push(Line { ends: (grip.center, beside.center), width: px(1.1), color: self.shade(rgb(PROJECT_LINK), machine.connected, cx), dashed: false, arrows: Vec::new() });
                 drawing.projects.extend(self.render_project(project, machine.connected, &beside, area, cx));
                 drawing.grips.push(beside);
             }
@@ -254,11 +269,13 @@ impl<S: NetworkSource> NetworkGraph<S> {
         let (border, width) = match (here, parent) {
             (true, _) => (colors::ACCENT, px(2.6)),
             (_, true) => (PARENT, px(3.)),
+            _ if machine.test_machine => (colors::TEST_MACHINE, px(2.6)),
             _ => (MACHINE, px(1.8)),
         };
-        let (fill, hover): (Hsla, Hsla) = match parent {
-            true => (rgb(PARENT_FILL).into(), rgb(PARENT_HOVER).into()),
-            false => (cx.theme().background, cx.theme().list_active),
+        let (fill, hover): (Hsla, Hsla) = match (machine.test_machine, parent) {
+            (true, _) => (rgb(TEST_MACHINE_FILL).into(), rgb(TEST_MACHINE_HOVER).into()),
+            (_, true) => (rgb(PARENT_FILL).into(), rgb(PARENT_HOVER).into()),
+            _ => (cx.theme().background, cx.theme().list_active),
         };
         let halo = parent.then(|| circle(center, MACHINE_RADIUS + HALO).border(px(1.5)).border_color(Hsla::from(rgb(PARENT)).opacity(0.5)).into_any_element());
         let body = self
@@ -332,6 +349,7 @@ impl<S: NetworkSource> NetworkGraph<S> {
             (_, true, _) => (Some("parent"), rgb(PARENT_TEXT).into()),
             _ if !machine.blocked_by.is_empty() => (Some("connection blocked"), rgb(DANGER).into()),
             (.., false) => (Some("not connected"), cx.theme().muted_foreground),
+            _ if machine.test_machine => (Some("test machine"), rgb(TEST_MACHINE_TEXT).into()),
             _ => (None, cx.theme().muted_foreground),
         };
         v_flex()
@@ -511,6 +529,40 @@ impl Line {
         if let Ok(path) = path.build() {
             window.paint_path(path, self.color);
         }
+        for arrow in &self.arrows {
+            let mut path = PathBuilder::fill();
+            path.add_polygon(&arrow.map(|corner_of_arrow| corner + corner_of_arrow), true);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, self.color);
+            }
+        }
+    }
+}
+
+/// The arrows in the middle of the line from one of its `ends` to the other, each by its tip and
+/// its two other corners: one towards the second end, and one back when it goes `both_ways`. They
+/// leave room for the sign between them when the line has one (`signed`).
+fn arrows(ends: (Point<Pixels>, Point<Pixels>), both_ways: bool, signed: bool) -> Vec<[Point<Pixels>; 3]> {
+    let (from, to) = ends;
+    let way = to - from;
+    let length = way.magnitude() as f32;
+    if length == 0. {
+        return Vec::new();
+    }
+    let (along, across) = (point(way.x / length, way.y / length), point(-way.y / length, way.x / length));
+    let middle = point((from.x + to.x) / 2., (from.y + to.y) / 2.);
+    let base = match (signed, both_ways) {
+        (true, _) => SIGN_RADIUS + ARROW_GAP,
+        (false, true) => ARROW_GAP / 2.,
+        (false, false) => -ARROW_LENGTH / 2.,
+    };
+    let arrow = |side: f32| {
+        let at = |out: Pixels, aside: Pixels| middle + along * (f32::from(out) * side) + across * f32::from(aside);
+        [at(base + ARROW_LENGTH, px(0.)), at(base, ARROW_SIDE), at(base, -ARROW_SIDE)]
+    };
+    match both_ways {
+        true => vec![arrow(1.), arrow(-1.)],
+        false => vec![arrow(1.)],
     }
 }
 
@@ -583,6 +635,7 @@ fn circle(center: Point<Pixels>, radius: Pixels) -> Div {
 /// The icon of `machine`, which the window is on when it is `here`.
 fn machine_icon(machine: &Machine, here: bool) -> IconName {
     match machine.added_by {
+        _ if machine.test_machine => IconName::FlaskConical,
         _ if machine.is_phone() => IconName::Smartphone,
         None if !here => IconName::Monitor,
         _ => IconName::Server,

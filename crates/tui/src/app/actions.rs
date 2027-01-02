@@ -7,7 +7,7 @@ use code_code_core::Ide;
 use code_code_core::agent_instructions;
 use code_code_core::events::DocumentId;
 use code_code_core::git::Change;
-use code_code_core::ide::{ProjectRef, ProjectsView, saved_all};
+use code_code_core::ide::{ProjectRef, ProjectsView, saved_all, test_machine_label};
 use code_code_core::plugin::BuildScope;
 use code_code_core::plugin::remote::ReviewedClose;
 use code_code_core::runtime::LocalFuture;
@@ -78,6 +78,8 @@ pub enum Action {
     AddMachine(usize),
     EditMachine(String),
     DisconnectMachine(String),
+    /// Make the machine (this one for `None`) a test machine, or no longer one.
+    SetTestMachine { machine: Option<String>, on: bool },
     RemoveMachine(String),
     /// Show the Lead of the machine: this one for `None`.
     ShowLead(Option<String>),
@@ -317,6 +319,7 @@ impl App {
             Action::AddMachine(ix) => self.add_machine(ix),
             Action::EditMachine(name) => self.edit_machine(&name),
             Action::DisconnectMachine(name) => self.disconnect_machine(&name),
+            Action::SetTestMachine { machine, on } => self.set_test_machine(machine.as_deref(), on),
             Action::RemoveMachine(name) => self.remove_machine(&name),
             Action::ShowLead(machine) => self.show_lead(machine.as_deref()),
             Action::ShowThread(of, id) => {
@@ -600,7 +603,9 @@ impl App {
         let openings = ide.plugins().project_file_openings().into_iter().map(|opening| (format!("File: {}", opening.label()), Action::AskForPath(Wanted::Opening(opening))));
         let forms = ide.creation_forms(None).into_iter().map(|(kind, form)| (format!("Projects: {}...", form.title), Action::AddProject { machine: None, kind }));
         let machines = ide.plugins().remotes().iter().enumerate().map(|(ix, plugin)| (format!("Projects: {}", plugin.add_label()), Action::AddMachine(ix)));
-        Palette::commands(openings.chain(forms).chain(machines).collect())
+        let switching = ide.is_test_machine(None).map(|is_one| (format!("Tests: {}", test_machine_label(is_one)), Action::SetTestMachine { machine: None, on: !is_one }));
+        let output = self.shown.and_then(|shown| self.workspaces.get(&shown)).and_then(|view| view.handle.read().last_test_output()).map(|id| ("Tests: Show Output".to_string(), Action::send(Command::OpenTestOutput { id })));
+        Palette::commands(openings.chain(forms).chain(machines).chain(switching).chain(output).collect())
     }
 
     fn go_to_file(&mut self) {
@@ -704,6 +709,15 @@ impl App {
             self.toasts.show(format!("Could not disconnect from {name}"), format!("{error:#}"));
         }
         self.sync();
+    }
+
+    fn set_test_machine(&mut self, machine: Option<&str>, on: bool) {
+        let changing = self.ide.update(|ide| ide.set_test_machine(machine, on));
+        self.after(changing, |app, changed| {
+            if let Err(error) = changed {
+                app.toasts.show("The test machine was not changed", format!("{error:#}"));
+            }
+        });
     }
 
     /// Open item `id` of the plugin's tree, its children read the first time, or close it.

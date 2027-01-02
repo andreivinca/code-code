@@ -34,7 +34,6 @@ impl Workspace {
                 TerminalKind::Shell => work.shells.extend(terminal.process().map(|pid| (pid, terminal.title.clone()))),
                 TerminalKind::Build => work.lines.push("The build".to_string()),
                 TerminalKind::Run(name) => work.lines.push(format!("The app {name}")),
-                TerminalKind::Tests => {}
             }
         }
         work.lines.extend(self.test_runs.active_commands().map(|command| format!("The tests: {command}")));

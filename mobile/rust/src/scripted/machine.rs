@@ -8,6 +8,7 @@
 mod serve;
 mod server;
 mod terminals;
+mod test_runs;
 #[cfg(test)]
 mod tests;
 mod threads;
@@ -25,7 +26,7 @@ use code_code_core::paths;
 use code_code_core::plugin::{Capabilities, FOLDER_KIND};
 use code_code_core::plugin::icons::KindLook;
 #[cfg(test)]
-use code_code_core::plugin::remote::MachineChange;
+use code_code_core::plugin::remote::{MachineChange, TestsOf};
 use code_code_core::plugin::remote::{Blocked, Caller, CallerChange, Callers, Connected, RemoteProjectInfo, ReviewedClose, UnsavedDocument};
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session};
@@ -46,6 +47,7 @@ use crate::profiles::Profile;
 use serve::say;
 use server::Server;
 use terminals::Shell;
+use test_runs::ScriptedTests;
 
 /// The computer, as its code-code names it.
 const COMPUTER: &str = "me@scripted";
@@ -103,6 +105,7 @@ struct State {
     machine_watchers: Vec<mpsc::UnboundedSender<Value>>,
     /// Who connects to it, as it says: a laptop, for the phone to find.
     callers: Callers,
+    test_machine: bool,
     /// The connections watching that, each by what goes to it.
     caller_watchers: Vec<mpsc::UnboundedSender<Value>>,
     /// Whether the project runs.
@@ -125,6 +128,8 @@ struct State {
     shells: Vec<Shell>,
     /// The number of the next shell opened.
     next_shell: usize,
+    /// The tests of the project.
+    tests: ScriptedTests,
     /// How many times each tool was run, by its name, a project was asked
     /// to open (`OpenProject`), held or not, and a chat opened (`OpenChat`)
     /// or closed (`CloseChat`).
@@ -181,6 +186,7 @@ impl ScriptedMachine {
             machines: Vec::new(),
             machine_watchers: Vec::new(),
             callers: callers(),
+            test_machine: false,
             caller_watchers: Vec::new(),
             running: false,
             tells_phone: false,
@@ -192,6 +198,7 @@ impl ScriptedMachine {
             host_key: FINGERPRINT.to_owned(),
             shells: Vec::new(),
             next_shell: 1,
+            tests: ScriptedTests::default(),
             calls: HashMap::new(),
             held: HashMap::new(),
             reviews: HashMap::new(),
@@ -323,6 +330,14 @@ impl ScriptedMachine {
     /// host key `fingerprint` from now on.
     pub fn change_host_key(&self, fingerprint: &str) {
         self.inner.lock().host_key = fingerprint.to_owned();
+    }
+
+    /// List the folder `dir` as a copy of a project of `of`, whose tests run on it.
+    #[cfg(test)]
+    pub fn run_tests_of(&self, dir: &Path, of: TestsOf) {
+        let mut state = self.inner.lock();
+        state.projects.push(RemoteProjectInfo { tests_of: Some(of), ..project(dir) });
+        state.tell_watchers();
     }
 
     /// How many connections watch its projects now.
@@ -552,7 +567,7 @@ fn project(dir: &Path) -> RemoteProjectInfo {
     } else {
         kind_of(dir).unwrap_or(FOLDER_KIND)
     };
-    RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: kind.into(), detail: "main".into() }
+    RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: kind.into(), detail: "main".into(), tests_of: None }
 }
 
 /// How the scripted machine draws its kinds of project: a square in each kind's color,
@@ -574,7 +589,7 @@ fn opened(path: &Path) -> Result<RemoteProjectInfo> {
         bail!("No folder or project file {} here", path.display());
     };
     let name = name.to_string_lossy().into_owned();
-    Ok(RemoteProjectInfo { name, path: path.to_path_buf(), dir: dir.to_path_buf(), kind: SOLUTION_KIND.into(), detail: "main".into() })
+    Ok(RemoteProjectInfo { name, path: path.to_path_buf(), dir: dir.to_path_buf(), kind: SOLUTION_KIND.into(), detail: "main".into(), tests_of: None })
 }
 
 /// The kind of project the folder or file at `path` is, as the plugins

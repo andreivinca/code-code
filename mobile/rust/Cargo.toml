@@ -28,6 +28,7 @@ code-code-document-ui.workspace = true
 code-code-form-ui.workspace = true
 code-code-view-ui.workspace = true
 code-code-terminal-ui.workspace = true
+agent-chat-model.workspace = true
 agent-chat-ui.workspace = true
 agent-chat-connect.workspace = true
 agent-chat-host = { workspace = true, optional = true }

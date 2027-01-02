@@ -93,6 +93,7 @@ impl Hosts {
             host.follow_machines(added.heard_machines());
             host.follow_removals(added.heard_removals());
             host.watch_callers();
+            host.watch_test_machine();
             host.watch_load();
         }
         host
@@ -137,6 +138,11 @@ impl Hosts {
     /// Who connects to `machine`, as it last said, while connected.
     pub(crate) fn callers(&self, machine: &str) -> Option<Callers> {
         self.connections.borrow().get(machine)?.callers()
+    }
+
+    /// Whether `machine` is a test machine, as it last said, while connected.
+    pub(crate) fn is_test_machine(&self, machine: &str) -> Option<bool> {
+        self.connections.borrow().get(machine)?.is_test_machine()
     }
 
     /// How busy `machine` is, as it last said, while connected.

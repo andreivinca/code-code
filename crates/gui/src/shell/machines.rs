@@ -99,6 +99,24 @@ impl Shell {
         self.sync(window, cx);
     }
 
+    /// Make `machine` (this one for `None`) a test machine, or no longer one.
+    pub fn set_test_machine(&mut self, machine: Option<&str>, on: bool, cx: &mut Context<Self>) {
+        let changing = self.ide.update(|ide| ide.set_test_machine(machine, on));
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = changing.await {
+                let _ = this.update(cx, |this, cx| this.show_error("The test machine was not changed", &format!("{error:#}"), cx));
+            }
+        })
+        .detach();
+    }
+
+    /// A machine became a test machine, or no longer is one: what shows that is drawn again.
+    pub(super) fn test_machines_changed(&self, cx: &mut Context<Self>) {
+        self.ide.update(|ide| ide.remember_test_machines());
+        self.projects.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
     /// Show the Lead of the machine added as `machine` in the Lead panel; this machine's for `None`.
     pub fn show_lead(&mut self, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = self.ide.update(|ide| ide.show_lead(machine)) {

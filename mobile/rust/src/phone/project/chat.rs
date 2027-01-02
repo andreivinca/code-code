@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use agent_chat_ui::active::LeadOf;
 use agent_chat_ui::chat::{ChatView, started_by};
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::project_threads::{ChatScope, CreationState, NewThreadRequest};
@@ -94,11 +95,6 @@ impl ProjectScreen {
         let harness = draft.as_ref().map(|draft| draft.agent.clone()).unwrap_or_else(|| HarnessId(HarnessId::CLAUDE.to_owned()));
         let defaults = ChatDefaults { dir: self.key.dir.clone(), harness };
         let (store, view) = chat(&self.machine, defaults, self.key.scope.clone(), window, cx);
-        let title = match &self.project {
-            Some(project) => project.name.clone(),
-            None => self.machine.read(cx).name().to_owned(),
-        };
-        view.update(cx, |view, _| view.set_title(title, self.project.is_none()));
         let closer = ChatCloser::new(self.machine.downgrade(), self.project.as_ref().map(|project| project.path.clone()));
         store.update(cx, |store, _| {
             store.set_active_threads(Rc::new(KeptActiveThreads::new(self.chats.clone(), self.key.clone())));
@@ -122,7 +118,27 @@ impl ProjectScreen {
         cx.subscribe_in(&store, window, Self::follow).detach();
         store.update(cx, |store, cx| store.set_git(self.git.clone(), cx));
         self.chat = Some(Chat { view, store, _shown: shown, opening: None });
+        self.title_chat(cx);
         self.follow_thread(window, cx);
+    }
+
+    /// Title the chat, once it is made, by its project, or by the machine whose Lead it is, in
+    /// the looks of that one's.
+    pub(super) fn title_chat(&self, cx: &mut Context<Self>) {
+        let Some(chat) = &self.chat else {
+            return;
+        };
+        let (title, lead) = match &self.project {
+            Some(project) => (project.name.clone(), None),
+            None => {
+                let machine = self.machine.read(cx);
+                (machine.name().to_owned(), Some(LeadOf::of(machine.is_test_machine() == Some(true))))
+            }
+        };
+        chat.view.update(cx, |view, cx| {
+            view.set_title(title, lead);
+            cx.notify();
+        });
     }
 
     /// Do what the chat's `event` asks of the phone: show a file of the

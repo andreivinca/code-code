@@ -302,7 +302,7 @@ impl Ide {
                     anyhow::bail!("{} is open as a project of its own ({listed}): close it to open it as thread {}'s", mapped.display(), binding.thread);
                 }
                 let opened = self.plugins.open(mapped, &binding.kind)?;
-                Ok(OwnWorkspace::Here(self.new_workspace(Some(opened), Session::Checkout)))
+                Ok(OwnWorkspace::Here(self.new_workspace(Some(opened), Session::Checkout { of: self.projects[ix].path.clone() })))
             }
         }
     }
@@ -409,7 +409,7 @@ pub(super) mod tests {
     use crate::plugin::fixture::{self, NotebookPlugin};
     use crate::plugin::{FOLDER_KIND, Plugins, Provisioning};
     use crate::runtime::{self, Model};
-    use crate::state::Panel;
+    use crate::state::{Panel, TestCommandChange};
     use crate::testing::{Scratch, git};
     use crate::workspace::{Command, Workspace, WorkspaceState as _};
 
@@ -511,6 +511,9 @@ pub(super) mod tests {
         assert_eq!(original.read().dirty_count(), 0);
         assert_eq!(ide.read().saved_thread_selection(ix).as_deref(), Some("t1"));
         assert_eq!(ide.read().loaded().len(), 2);
+        let change = TestCommandChange::Choose { command: "make test".into(), replaces: None };
+        ide.update(|ide| ide.change_test_commands(id_of(&own), change)).unwrap();
+        assert_eq!(original.read().test_command().as_deref(), Some("make test"), "the project's workspaces test it alike");
 
         let refused = ide.update(|ide| ide.close_local_project(ix, false)).unwrap_err();
         assert!(format!("{refused:#}").contains("lib.rs"), "{refused:#}");

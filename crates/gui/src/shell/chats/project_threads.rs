@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
-use agent_chat_ui::active::{ActiveDot, ActiveThreads as _, DotState, ThreadSet};
+use agent_chat_ui::active::{ActiveDot, ActiveThreads as _, DotState, LeadOf, ThreadSet};
 use agent_chat_ui::chat::{ChatView, SwitchRow};
 use agent_chat_ui::closing::{ThreadClose, close_idle, closing_as_idle};
 use agent_chat_ui::project_threads::ChatScope;
@@ -146,7 +146,9 @@ impl ProjectThreads {
         let Ok(home) = self.ide.read().lead_dir(machine.as_deref()) else {
             return Vec::new();
         };
-        self.of_chat(&self.kept_lead(machine, &home), &ChatScope::Lead, self.shown_by_lead(machine, cx), set, cx)
+        let of = LeadOf::of(self.ide.read().is_known_test_machine(machine.as_deref()));
+        let threads = self.of_chat(&self.kept_lead(machine, &home), &ChatScope::Lead, self.shown_by_lead(machine, cx), set, cx);
+        threads.into_iter().map(|thread| thread.with_lead(of)).collect()
     }
 
     /// How the active threads of the Lead of `machine` stand, as the one that tells the most

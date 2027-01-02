@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use agent_chat_ui::active::LeadOf;
 use code_code_chat::closing::CLOSE_CHAT_THREAD;
 
 use super::machines::{ADDED, connect_behind, connect_through, until, until_threads_known};
@@ -276,21 +277,32 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
         assert!(top(&current) < top(&drafts[1]), "the selected thread comes first");
         assert!(top(&drafts[1]) < top(&drafts[0]), "the newer Lead thread precedes the older project thread");
     }).unwrap();
-    let golden_dots = |id: ElementId, cx: &mut TestAppContext| {
+    let dots_in = |color: fn(&agent_chat_ui::theme::Palette) -> gpui_kit::Hsla, id: ElementId, cx: &mut TestAppContext| {
         cx.update_window(fixture.window, |_, window, cx| {
             window.render_frame(cx);
-            let lead = agent_chat_ui::theme::Palette::of(cx).lead;
+            let lead = color(&agent_chat_ui::theme::Palette::of(cx));
             let part = window.find(id).bounds().scale(window.scale_factor());
-            let golden = |q: &&gpui_kit::Quad| part.contains(&q.bounds.center()) && q.border_color == lead && q.border_widths.left.0 > 0.;
+            let bordered = |q: &&gpui_kit::Quad| part.contains(&q.bounds.center()) && q.border_color == lead && q.border_widths.left.0 > 0.;
             // Each side of a border is a quad of its own, over the same bounds.
-            let mut dots: Vec<_> = window.painted_quads().iter().filter(golden).map(|q| q.bounds).collect();
+            let mut dots: Vec<_> = window.painted_quads().iter().filter(bordered).map(|q| q.bounds).collect();
             dots.dedup();
             dots.len()
         }).unwrap()
     };
+    let golden_dots = |id: ElementId, cx: &mut TestAppContext| dots_in(|p| p.lead, id, cx);
     assert_eq!(golden_dots("active-threads".into(), cx), 1, "only the Lead's thread is golden among the button's dots");
     assert_eq!(golden_dots(row(&drafts[1]), cx), 1);
     assert_eq!(golden_dots(row(&drafts[0]), cx), 0);
+    let make_test_machine = |on: bool, cx: &mut TestAppContext| {
+        let fleet = cx.update(|cx| fixture.phone.read(cx).fleet.clone());
+        cx.update(|cx| fleet.read(cx).set_test_machine(&fixture.profile.id, on, cx)).detach();
+        let expected = LeadOf::of(on);
+        until("the machine says what it is", cx, |cx| cx.update(|cx| fleet.read(cx).lead_of(&fixture.profile.id, cx)) == expected);
+    };
+    make_test_machine(true, cx);
+    assert_eq!((golden_dots(row(&drafts[1]), cx), dots_in(|p| p.test_lead, row(&drafts[1]), cx)), (0, 1), "a test machine's Lead is green");
+    make_test_machine(false, cx);
+    assert_eq!(golden_dots(row(&drafts[1]), cx), 1);
     fixture.tap("threads-project", cx);
     fixture.tap("threads-list", cx);
     cx.update_window(fixture.window, |_, window, _| {
@@ -479,6 +491,19 @@ fn a_lead_opens_on_its_active_thread_used_last_or_on_its_list(cx: &mut TestAppCo
     fixture.tap(crown.clone(), cx);
     fixture.wait(SharedString::from(format!("thread-{used}")), false, cx);
     assert_eq!(shown(cx), None);
+}
+
+/// The Lead's chat does not turn from green to gold each time the phone connects again.
+#[gpui_kit::test]
+fn a_test_machine_is_known_as_one_while_it_is_away(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let (fleet, id) = (cx.update(|cx| fixture.phone.read(cx).fleet.clone()), fixture.profile.id.clone());
+    cx.update(|cx| fleet.read(cx).set_test_machine(&id, true, cx)).detach();
+    let is_green = |cx: &mut TestAppContext| cx.update(|cx| fleet.read(cx).lead_of(&id, cx)) == LeadOf::TestMachine;
+    until("the machine says what it is", cx, is_green);
+    fixture.machine.set_off(true);
+    until("the machine is away", cx, |cx| cx.update(|cx| fleet.read(cx).online(cx).count()) == 0);
+    assert!(is_green(cx));
 }
 
 /// The crown of a machine tells how its Lead's threads stand, not its projects'.

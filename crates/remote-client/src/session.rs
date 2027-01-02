@@ -65,6 +65,8 @@ pub enum Event {
     Load(MachineLoad),
     /// Who connects to it, each time that changes (after [`calls::watch_callers`]).
     Callers(Callers),
+    /// Whether it is a test machine, each time that changes (after [`calls::watch_test_machine`]).
+    TestMachine(bool),
     /// It ended the connection for what this says; [`Event::Ended`] follows.
     Dismissed(Dismissal),
     /// The connection ended, for this reason. Nothing follows.
@@ -767,6 +769,7 @@ where
             ServerMessage::Machines(machines) => shared.publish(Event::Machines(machines)),
             ServerMessage::Load(load) => shared.publish(Event::Load(load)),
             ServerMessage::Callers(callers) => shared.publish(Event::Callers(callers)),
+            ServerMessage::TestMachine(is_one) => shared.publish(Event::TestMachine(is_one)),
             ServerMessage::Dismissed(dismissal) => {
                 shared.publish(Event::Dismissed(dismissal));
                 break TurnedAway(dismissal).to_string();
@@ -799,6 +802,7 @@ where
             | ServerMessage::CopyToClipboard(_)
             | ServerMessage::Notice { .. }
             | ServerMessage::WindowCall { .. }
+            | ServerMessage::TestsHeard { .. }
             | ServerMessage::Stopping
             | ServerMessage::Error { .. } => {}
         }

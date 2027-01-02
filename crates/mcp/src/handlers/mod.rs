@@ -147,7 +147,7 @@ async fn run_on(ide: &Model<Ide>, tool: ToolId, args: &ToolArgs, route: Route, f
 /// Whether a call of `tool` with `args` is to show the user something in its project.
 fn shows_project(tool: &ToolId, args: &ToolArgs) -> anyhow::Result<bool> {
     match tool {
-        ToolId::Server(Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer | Tool::SelectTerminal | Tool::OpenProjectMemory | Tool::OpenTest) => Ok(true),
+        ToolId::Server(Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer | Tool::SelectTerminal | Tool::OpenProjectMemory | Tool::OpenTest | Tool::OpenTestOutput) => Ok(true),
         ToolId::Server(Tool::OpenTerminal) => args.boolean("select", true),
         _ => Ok(false),
     }
@@ -167,7 +167,11 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::ListTestRuns => test_runs::list_test_runs(here()?),
         Tool::GetTestRun => test_runs::get_test_run(here()?, args).await,
         Tool::StopTestRun => test_runs::stop_test_run(here()?, args),
+        Tool::ChooseTestMachine => test_runs::choose_test_machine(ide, here()?, args),
+        Tool::ChooseTestCommand => test_runs::choose_test_command(ide, here()?, args),
+        Tool::RemoveTestCommand => test_runs::remove_test_command(ide, here()?, args),
         Tool::OpenTest => test_runs::open_test(ide, here()?, args),
+        Tool::OpenTestOutput => test_runs::open_test_output(ide, here()?, args),
         Tool::Start => run::start(here()?, args).await,
         Tool::Restart => run::restart(here()?, args).await,
         Tool::Stop => run::stop(here()?, args),
@@ -243,6 +247,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::RemoveParent => projects::change_callers(ide, args, CallerChange::Remove).await,
         Tool::BlockParent => projects::change_callers(ide, args, CallerChange::Block).await,
         Tool::UnblockParent => projects::change_callers(ide, args, CallerChange::Unblock).await,
+        Tool::SetTestMachine => projects::set_test_machine(ide, args).await,
         Tool::WaitForEvents => activity::wait_for_events(ide, here()?, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, here()?),
         Tool::GetAgentInstructions => instructions::get_agent_instructions(&Calling::external()),

@@ -193,12 +193,16 @@ pub(super) async fn close_chat_thread(ide: &Model<Ide>, target: &Target, args: &
 
 /// The chat of the project the call names: in the project's folder, where its agents
 /// work, listing that project's threads; the Lead's, in the home folder. Its threads
-/// include those it started in other folders.
+/// include those it started in other folders. Fails for a copy tests run on, which has none.
 fn chat_of(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Chat> {
     let ide = ide.read();
     match target {
         Target::Lead => Chat::of_lead(&ide),
-        Target::Owner(_) | Target::Workspace(_) => Ok(Chat::of_project(&ide, target.index(&ide)?)),
+        Target::Owner(_) | Target::Workspace(_) => {
+            let ix = target.index(&ide)?;
+            ide.projects()[ix].expect_chat()?;
+            Ok(Chat::of_project(&ide, ix))
+        }
     }
 }
 

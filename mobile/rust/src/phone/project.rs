@@ -3,7 +3,7 @@
 //! Run use the thread's workspace, as do the pages a server of data has in
 //! their place ([`data`]); opened from the list of threads, which has the same
 //! icons, they use the project's own folder, on the branch it is on. The machine's
-//! Lead has only its chat.
+//! Lead has only its chat, and a copy tests run on has none: it opens on its files.
 
 mod branches;
 mod changes;
@@ -63,6 +63,9 @@ pub enum Page {
 impl Page {
     /// The pages of a project of files, in the order of the bar.
     const OF_FILES: [Page; 4] = [Page::Explorer, Page::Changes, Page::Run, Page::Chat];
+
+    /// The pages of a copy another machine sent to run its tests on.
+    const OF_TESTS: [Page; 2] = [Page::Explorer, Page::Run];
 
     /// The pages of a project that is a server of data.
     const OF_DATA: [Page; 3] = [Page::Data, Page::Query, Page::Chat];
@@ -135,7 +138,8 @@ impl PhoneScreen for ProjectScreen {
 
     /// Explorer clears the query before going up a folder, and a server's tree
     /// its filter before going up a level. From their top, and from the other pages, Back
-    /// goes to the chat. A thread of the chat goes back to its list of threads.
+    /// goes to the page it opened on, the chat when it has one. A thread of the chat goes
+    /// back to its list of threads.
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let went_up = match self.page {
             Page::Explorer => self.tools.explorer.as_ref().is_some_and(|explorer| explorer.update(cx, |explorer, cx| explorer.go_up(window, cx))),
@@ -145,8 +149,8 @@ impl PhoneScreen for ProjectScreen {
         if went_up {
             return true;
         }
-        if self.page != Page::Chat {
-            self.show(Page::Chat, window, cx);
+        if self.page != self.first_page() {
+            self.show(self.first_page(), window, cx);
             return true;
         }
         match &self.chat {
@@ -163,19 +167,24 @@ impl ProjectScreen {
     /// The chat of `machine`'s Lead, in its home folder `home`, its threads kept in `chats`.
     pub(super) fn lead(machine: Entity<Machine>, home: String, chats: SharedChats, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let key = ChatKey::lead(machine.read(cx).id(), home);
+        cx.observe(&machine, |screen, _, cx| screen.title_chat(cx)).detach();
         let mut screen = Self::new(machine, key, None, chats);
         screen.show(Page::Chat, window, cx);
         screen
     }
 
     /// `project` of `machine`, on its chat, where its agents work in its
-    /// folder, its threads kept in `chats`; its other pages in the bar.
+    /// folder, its threads kept in `chats`; its other pages in the bar. A copy tests run on
+    /// has no chat: it opens on its files.
     pub(super) fn project(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats, draft: Option<Draft>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let key = ChatKey::project(machine.read(cx).id(), &project);
         cx.observe_in(&machine, window, |screen, _, window, cx| screen.follow_machine(window, cx)).detach();
         let session = machine.read(cx).session();
         let mut screen = Self { session, ..Self::new(machine, key, Some(project), chats) };
-        screen.open_chat(draft, window, cx);
+        match screen.first_page() {
+            Page::Chat => screen.open_chat(draft, window, cx),
+            page => screen.show(page, window, cx),
+        }
         screen
     }
 
@@ -201,12 +210,23 @@ impl ProjectScreen {
         }
     }
 
+    /// The page it opens on.
+    fn first_page(&self) -> Page {
+        match &self.project {
+            Some(project) if project.tests_of.is_some() => Page::Explorer,
+            _ => Page::Chat,
+        }
+    }
+
     /// The pages it has, as what its project's kind has on its machine asks; the Lead has
     /// only its chat.
     fn pages(&self, cx: &App) -> &'static [Page] {
         let Some(project) = &self.project else {
             return &[Page::Chat];
         };
+        if project.tests_of.is_some() {
+            return &Page::OF_TESTS;
+        }
         let has = self.machine.read(cx).capabilities(&project.kind);
         match has.tree || has.runs_text {
             true => &Page::OF_DATA,
@@ -218,7 +238,7 @@ impl ProjectScreen {
     /// known, and a page of data is read again through a new connection.
     fn follow_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.pages(cx).contains(&self.page) {
-            self.show(Page::Chat, window, cx);
+            self.show(self.first_page(), window, cx);
         }
         let session = self.machine.read(cx).session();
         let reconnected = session.is_some() && session != self.session;
@@ -252,7 +272,7 @@ impl ProjectScreen {
                 changes.update(cx, |changes, cx| changes.show(thread, cx));
             }
             (Page::Run, Some(target)) => {
-                made(&mut self.tools.run, |cx| cx.new(|_| RunView::new(machine, target)), cx);
+                made(&mut self.tools.run, |cx| cx.new(|cx| RunView::new(machine, target, cx)), cx);
             }
             (Page::Data, Some(target)) => self.tree_page(target, window, cx).update(cx, |tree, cx| tree.load(cx)),
             (Page::Query, Some(target)) => self.documents_page(target, cx).update(cx, |documents, cx| documents.load(window, cx)),

@@ -12,7 +12,7 @@ mod open;
 mod rows;
 mod tree;
 
-use agent_chat_ui::active::ThreadSet;
+use agent_chat_ui::active::{LeadOf, ThreadSet};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, v_flex};
@@ -31,6 +31,7 @@ use code_code_core::runtime::Model;
 use code_code_core::state::SharedState;
 use loft_protocol::ThreadId;
 
+use crate::theme;
 use crate::ui::{buttons, panel_header};
 use load::load_button;
 use open::open_button;
@@ -141,6 +142,7 @@ impl ProjectsPanel {
                     owner: p.reference(),
                     machine: p.machine(),
                     editable: ide.is_editable(ix),
+                    tests_of: p.tests_of().cloned(),
                 }
             })
             .collect()
@@ -149,7 +151,7 @@ impl ProjectsPanel {
     /// The machines added here, in the order they were added, then those they added.
     fn machines(&self) -> Vec<Machine> {
         let ide = self.ide.read();
-        ide.machines().iter().map(|entry| Machine { name: entry.name(), label: entry.label(), connection: entry.machine().connection(), mismatch: entry.machine().mismatch(), load: entry.machine().load(), refreshing_load: entry.machine().is_refreshing_load() }).collect()
+        ide.machines().iter().map(|entry| Machine { name: entry.name(), label: entry.label(), connection: entry.machine().connection(), mismatch: entry.machine().mismatch(), load: entry.machine().load(), refreshing_load: entry.machine().is_refreshing_load(), test_machine: entry.machine().is_test_machine(), lead: LeadOf::of(ide.is_known_test_machine(Some(&entry.name()))) }).collect()
     }
 
     /// The machine whose Lead the Lead panel shows; `None` for this one.
@@ -171,7 +173,8 @@ impl ProjectsPanel {
         Some(load_button(name, &machine.load()?, machine.is_refreshing_load(), &self.shell, cx))
     }
 
-    /// Back goes up one machine. Add opens a project on the current machine.
+    /// Back goes up one machine. Add opens a project on the current machine, which a flask
+    /// marks as a test machine.
     fn render_header(&self, root: Option<String>, machines: &[Machine], cx: &mut Context<Self>) -> Div {
         let title = match &root {
             Some(name) => machines.iter().find(|machine| machine.name == *name).map_or(name, |machine| &machine.label).clone(),
@@ -194,6 +197,7 @@ impl ProjectsPanel {
             })
         });
         let load = self.root_load(root.as_deref(), cx);
+        let flask = self.ide.read().is_known_test_machine(root.as_deref()).then(|| Icon::new(AssetIcon::FlaskConical).small().flex_none().text_color(rgb(theme::TEST_MACHINE)));
         panel_header::header(cx)
             .pl(if back.is_some() {
                 px(4.)
@@ -206,6 +210,7 @@ impl ProjectsPanel {
             .text_color(cx.theme().muted_foreground)
             .children(back)
             .children(load)
+            .children(flask)
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(open_button("add-project", root, remotes, &self.shell, cx))
     }

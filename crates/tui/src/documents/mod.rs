@@ -4,15 +4,16 @@ mod diff;
 mod editor;
 mod find;
 mod grid;
+mod output;
 
 use std::collections::HashMap;
 
 use code_code_core::document::{self, PreviewKind};
-use code_code_core::events::DocumentId;
+use code_code_core::events::{DocumentId, TestRunId};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::language_server::utf16_column;
 use code_code_core::plugin::TestOutcome;
-use code_code_core::workspace::{Command, Content, Document, FileView, TestReport, TextSource, WorkspaceState};
+use code_code_core::workspace::{Command, Content, Document, FileView, Reply, TestReport, TextSource, WorkspaceState};
 use code_code_tui_kit::markdown;
 use code_code_tui_kit::theme;
 use lsp_types::Position as LspPosition;
@@ -27,6 +28,7 @@ use diff::Diff;
 use editor::{Editor, Marks};
 use find::FindBar;
 use grid::ViewState;
+use output::Output;
 
 /// What the app keeps of a document while its tab is open.
 enum Shown {
@@ -37,6 +39,7 @@ enum Shown {
     Image,
     /// The details of a test, scrolled as a rendered text is.
     Test,
+    TestOutput(Output),
 }
 
 struct Tab {
@@ -68,6 +71,7 @@ impl Tab {
             Content::View(_) => Shown::View(ViewState::default()),
             Content::Image => Shown::Image,
             Content::Test(_) => Shown::Test,
+            Content::TestOutput(_) => Shown::TestOutput(Output::default()),
         };
         Self { shown, preview: ListState::default(), results: ViewState::default() }
     }
@@ -82,7 +86,7 @@ impl Tab {
                     (diff.list, *version) = (list, document.changes().version());
                 }
             }
-            (Shown::View(_), Content::View(_)) | (Shown::Image, Content::Image) | (Shown::Test, Content::Test(_)) => {}
+            (Shown::View(_), Content::View(_)) | (Shown::Image, Content::Image) | (Shown::Test, Content::Test(_)) | (Shown::TestOutput(_), Content::TestOutput(_)) => {}
             _ => *self = Self::of(document),
         }
     }
@@ -106,6 +110,27 @@ impl Documents {
                     self.tabs.insert(document.id(), Tab::of(document));
                 }
             }
+        }
+    }
+
+    /// What asks `workspace` for what the tab with the output of the tests lacks, if one does:
+    /// the tab, the run it is of and the command.
+    pub fn ask_for_output(&mut self, workspace: &WorkspaceHandle) -> Option<(DocumentId, TestRunId, Command)> {
+        let state = workspace.read();
+        state.docs().iter().find_map(|document| {
+            let output = document.test_output()?;
+            match &mut self.tabs.get_mut(&document.id())?.shown {
+                Shown::TestOutput(shown) => Some((document.id(), output.id, shown.ask(output)?)),
+                _ => None,
+            }
+        })
+    }
+
+    /// Show `answer`, a part of the output of `run`, in the tab `id`; whether it was one.
+    pub fn take_output(&mut self, id: DocumentId, run: TestRunId, answer: anyhow::Result<Reply>) -> bool {
+        match self.tabs.get_mut(&id).map(|tab| &mut tab.shown) {
+            Some(Shown::TestOutput(shown)) => shown.take(run, answer),
+            _ => false,
         }
     }
 
@@ -188,6 +213,7 @@ impl Documents {
             Shown::Diff(diff, _) => return diff.key(key),
             Shown::View(view) => view.key(key),
             Shown::Test => return preview_key(&mut tab.preview, key),
+            Shown::TestOutput(output) => output.key(key),
             Shown::Image => {}
         }
         None
@@ -231,6 +257,7 @@ impl Documents {
             Shown::Diff(diff, _) => diff.list.scroll(rows),
             Shown::View(view) => view.list.scroll(rows),
             Shown::Test => tab.preview.scroll(rows),
+            Shown::TestOutput(output) => output.list.scroll(rows),
             Shown::Image => {}
         }
     }
@@ -317,6 +344,11 @@ impl Documents {
             Shown::Test => {
                 if let Some(test) = document.test() {
                     draw_preview(painter, body, &test_details(test), &mut tab.preview);
+                }
+            }
+            Shown::TestOutput(shown) => {
+                if let Some(output) = document.test_output() {
+                    shown.draw(painter, body, &output.command);
                 }
             }
             Shown::Image => {

@@ -40,15 +40,6 @@ pub enum TerminalKind {
     Shell,
     Build,
     Run(String),
-    /// The output of a test run.
-    Tests,
-}
-
-impl TerminalKind {
-    /// Whether F5 starts it: a build or an app.
-    pub fn is_of_run(&self) -> bool {
-        matches!(self, TerminalKind::Build | TerminalKind::Run(_))
-    }
 }
 
 /// How a terminal's process ended.

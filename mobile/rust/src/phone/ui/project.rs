@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_touch_kit::card;
+use code_code_view_ui::colors::TEST_MACHINE;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{AnyElement, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb};
@@ -104,5 +105,15 @@ pub(in crate::phone) fn tile(kind: &str) -> Div {
         None if kind == code_code_core::plugin::make::KIND => Icon::new(IconName::SquareTerminal),
         None => Icon::new(IconName::Folder),
     };
+    square(icon, color)
+}
+
+/// The tile of a copy tests run on: the tests' mark, as the desktop's row has it.
+pub(in crate::phone) fn tests_tile() -> Div {
+    square(Icon::new(IconName::FlaskConical), rgb(TEST_MACHINE).into())
+}
+
+/// A tile's square: `icon` in `color`, on a tint of it.
+fn square(icon: Icon, color: Hsla) -> Div {
     div().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(color.opacity(0.16)).child(icon.with_size(ICON_SIZE).text_color(color))
 }

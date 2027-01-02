@@ -104,6 +104,7 @@ The workspace shares file storage, remote messages and views across clients.
 | `search.rs`, `fuzzy.rs` | Find in Files over a project's files, and the fuzzy matching of Go to File. |
 | `document.rs` | Loads and saves files, preserving BOM and line endings; maps file extensions to highlighting languages. |
 | `git.rs`, `git/revert.rs` | Everything that runs `git`: branch, status, diff, worktrees, switching; and reverting changes, a batch checked whole before anything is written. |
+| `sent_files/` | The files of a checkout on their way to a test machine: the list of them by hash (`listing.rs`), and the copies it makes of them there, each file's contents kept once (`copies.rs`) (D-52). |
 | `paths.rs`, `machine_name.rs`, `process.rs` | Path comparison and display, the folder of a project path, code-code's configuration folder, a program's name on this system and finding it on the `PATH`; the names of machines reached through others (`workpc/buildbox`); starting a program without a console window, and `ProcessTree`, which kills a process with everything it started. |
 | `install.rs` | What plugins install their tools with: a tool's folder per version in local app data, finding a tool or installing it once (`find_or_install`), filling a folder beside its place and renaming it when complete (`install_into`), downloading and unpacking a release, running an installer quietly. |
 | `update.rs` | Whether a newer code-code has been released: the repository's latest GitHub release (asked for with `curl`, like the tools' downloads), compared with this build's version. On Windows it also downloads the release's installer and checks its digest. |
@@ -136,6 +137,8 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `worktrees.rs`, `checkouts.rs` | Switching a project to another Git worktree; saving every editor of a checkout before its branch switches, and reloading them after. |
 | `close.rs` | What a project would lose before it closes (`ProjectReview`: here, on its machine, or a copy of a remote one), and closing it as the person answered, refusing an answer about documents that changed since. |
 | `close_thread.rs` | What would end with the workspace of its own that a chat thread works in (`workspace/work.rs` reads it: apps, the build, commands in its shells, unsaved files), and ending it once the thread closed. |
+| `test_machine.rs` | Whether a machine runs the tests of those that reach it, which one a project's tests run on, and reaching that one (D-52). |
+| `sent_tests.rs` | On a test machine: the tests other machines send, each on a copy of their files listed as a project (`ProjectEntry::tests_of`) until it is closed. |
 | `dependencies.rs` | Installs each plugin's missing tools while one of its projects is listed. |
 | `activity.rs` | What happens in the projects (builds, apps, the debugger, saves, branches; and the chat's threads, which `crates/chat` logs), found by comparing each workspace before and after it changes, for agents that wait for it. |
 | `window.rs`, `projects_view.rs` | What is remembered of the window: which panels show and what is in them, and how the Projects panel shows the list. |
@@ -151,6 +154,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `frontends.rs` | What each frontend has of its own (its editors, tabs and carets) over the buffers all share. |
 | `navigation.rs` | Back and forward. |
 | `run.rs` | The build/run state machine. |
+| `test_runs/` | The project's test runs (D-50): the machine's queue and carrying one out here (`mod.rs`), or on a test machine (`there.rs`), how each stands (`report.rs`), finding the tests (`search.rs`). |
 | `debug.rs`, `debug/` | The apps under the debugger: their events and stepping. `control.rs` is debugging as callers drive and read it, `view.rs` the Debug tab's call stack, locals and watch rows, `watches.rs` and `breakpoints.rs` what the user set. |
 | `code_intelligence.rs`, `code_intelligence/` | The project's language server, Go to Definition, references and their counts. `symbols.rs`: a file's outline, hover and the project's symbols; `symbol_edits.rs`: reading and changing a declaration by its name; `refactoring.rs`: renames and code actions; `live_diagnostics.rs`: the problems found in the code now, and keeping the server told of what changes on the disk. |
 | `listing.rs`, `watch.rs` | The project's files as the explorer lists them, scanned as a whole or reconciled with a small change on the disk; the file watcher. |
@@ -170,6 +174,7 @@ changes; `Ide::index_of` finds where it is in the list now.
 | `maker.rs`, `data.rs`, `view.rs`, `export.rs` | Projects made from a form rather than files (D-27): `ProjectMaker`, the plugin's side of the form; `DataModel`, the model's side of a tree in place of the files, texts that run and grids of rows; the data every frontend draws the same way (`Form`, `TreeItem`, `View`, `Grid`, `Completion`, `Effect`); a grid written out as a file. |
 | `thread_workspace.rs` | What a new chat thread of the project can work in: the choices a plugin offers and setting one up. |
 | `remote.rs` | `RemotePlugin` (its Add Machine entry and `Flow`, restoring machines and projects, MCP tools, serving other machines), `RemoteMachine` (its projects as they change, its home folder for its Lead's chat, opening, making and closing projects there), `RemoteWorkspace` (a workspace running elsewhere), `Found` and `RemotePlugins`. |
+| `test_machine.rs` | What a test machine is asked and what is heard of it: `OfferedTests`, `TestsThere`, `SentTests`, `TestsHeard`; and `TestsOf`, whose project a copy is of. |
 | `icons.rs` | The icon and color a kind of project is drawn with, also where its plugin isn't (the phone). |
 
 ### The MCP server (`crates/mcp/src`)
@@ -593,6 +598,9 @@ sequenceDiagram
   UIs. `ChangeCallers` removes, blocks or unblocks one: the core ends its sessions with
   `Dismissed`, which has a removed one take the machine out of its list and a blocked one stay
   disconnected. Those blocked are in the core's state, and refused when they say `Hello` (D-51).
+- **Tests:** `OfferTests` gives a test machine the list of a checkout's files and is answered with the
+  hashes it lacks, which `SendTestFiles` sends in pieces. `RunTests` has it run a command on them,
+  told of with `TestsHeard`; `EndTests` or the end of the connection stops it (D-52).
 - **Text:** an editor's change is sent as a delta against the document's version. When
   another frontend changed it first, the whole text is resent.
 - **Passwords:** ssh runs without `BatchMode`, with `SSH_ASKPASS` set to code-code itself. That

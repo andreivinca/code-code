@@ -9,11 +9,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{Document, DebugView, Focus, PluginWork, RunState, Running, ServerWork, TabList, TestRunSummary, TestSearchStatus, ViewTarget, Workspace};
 use crate::debugger::Breakpoints;
-use crate::events::{DocumentId, TerminalId};
+use crate::events::{DocumentId, TerminalId, TestRunId};
 use crate::explorer::{self, Node, NodeKind};
 use crate::plugin::view::{PluginTree, TextRunner, View};
 use crate::plugin::{RowAction, RunMenu};
 use crate::project::Project;
+use crate::state::AddedTestCommands;
 use crate::terminal::{Exit, Terminal, TerminalKind, TerminalScreen, TerminalSize};
 
 /// What a frontend shows of the project a workspace has open.
@@ -181,9 +182,22 @@ pub trait WorkspaceState {
     /// The commands known to run the project's tests, the usual one first.
     fn test_commands_shown(&self) -> Vec<String>;
 
+    /// The commands the user added to those, and the one that runs unless a run names another.
+    fn added_test_commands_shown(&self) -> AddedTestCommands;
+
+    /// The test machine the project's tests run on, by its name from the machine the project is
+    /// on; `None` for that one itself.
+    fn test_machine_shown(&self) -> Option<String>;
+
     /// What is known of the project's tests before they run; `None` when only running them
     /// finds them.
     fn test_search_shown(&self) -> Option<TestSearchStatus>;
+
+    /// The run or the search for the tests asked for last of those that printed something.
+    fn last_test_output(&self) -> Option<TestRunId> {
+        let runs = self.test_runs_shown().into_iter().filter(|run| run.has_output).map(|run| run.id);
+        runs.chain(self.test_search_shown().and_then(|search| search.output)).max()
+    }
 
     fn document(&self, id: DocumentId) -> Option<&Document> {
         self.docs().iter().find(|doc| doc.id() == id)
@@ -391,6 +405,14 @@ impl WorkspaceState for Workspace {
 
     fn test_commands_shown(&self) -> Vec<String> {
         self.test_commands()
+    }
+
+    fn added_test_commands_shown(&self) -> AddedTestCommands {
+        self.added_test_commands()
+    }
+
+    fn test_machine_shown(&self) -> Option<String> {
+        self.test_machine()
     }
 
     fn test_search_shown(&self) -> Option<TestSearchStatus> {

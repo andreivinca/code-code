@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use agent_chat_ui::active::{DotState, lead_crown};
+use agent_chat_ui::active::{DotState, LeadOf, lead_mark};
 use agent_chat_ui::theme::Palette;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
@@ -20,7 +20,7 @@ use super::load::load_button;
 use super::numbers::{self, Numbered};
 use super::open::open_button;
 use super::rows::{self, ProjectList, Row};
-use code_code_core::ide::ProjectsView;
+use code_code_core::ide::{ProjectsView, test_machine_label};
 use code_code_core::machine_name::{is_under, own_name, reached_through};
 use code_code_core::plugin::remote::{Connection, MachineLoad};
 use code_code_touch_kit::{BRANCH_LINE, Branch, tree, tree_part};
@@ -40,9 +40,9 @@ const MACHINE_GAP: Pixels = px(2.);
 /// The height of the line saying that a machine has no project open.
 const EMPTY_HEIGHT: Pixels = px(28.);
 
-/// The size of the crown on a machine's row: it fills more of its box than the + beside it,
+/// The size of the Lead's mark on a machine's row: it fills more of its box than the + beside it,
 /// and looks a little bigger than that one.
-const CROWN_SIZE: Pixels = px(14.);
+const LEAD_MARK_SIZE: Pixels = px(14.);
 
 /// A machine added, here or by a machine added, as the panel shows it.
 pub(super) struct Machine {
@@ -58,6 +58,10 @@ pub(super) struct Machine {
     pub(super) load: Option<MachineLoad>,
     /// Whether it measures that again, as the user asked.
     pub(super) refreshing_load: bool,
+    /// Whether it is a test machine, once it said.
+    pub(super) test_machine: Option<bool>,
+    /// Which kind of machine its Lead is of, as far as the window knows.
+    pub(super) lead: LeadOf,
 }
 
 /// What the tree of the list is drawn from.
@@ -213,7 +217,7 @@ impl<'a> Tree<'a> {
     /// again once it is offline, and the buttons that show its Lead, unless the Lead panel
     /// shows it, and open a project on it. Clicked, it expands or collapses (`expanded`
     /// says which it is). Right-clicked, it edits the machine, disconnects from it while
-    /// it is connected, or removes it.
+    /// it is connected, makes it a test machine, or removes it.
     fn machine_row(&self, machine: &Machine, expanded: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let (fg, muted, hover, border) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.border);
@@ -286,6 +290,7 @@ impl<'a> Tree<'a> {
             false => border,
         };
         let (shell, chosen, called, connected) = (self.shell.clone(), name.clone(), machine.label.clone(), machine.connection == Connection::Online);
+        let test_machine = machine.test_machine;
         // As far from the last button at its end as above and below it, so that the row's
         // corners curve around the button's.
         let around_button = (MACHINE_HEIGHT - buttons::BUTTON_SIZE) / 2.;
@@ -306,12 +311,13 @@ impl<'a> Tree<'a> {
             })
             .child(h_flex().flex_1().min_w_0().h_full().gap(rows::GAP).children(load).child(label))
             .children(reconnect)
-            .children((self.lead != Some(name.as_str())).then(|| self.lead_button(&name, cx)))
+            .children((self.lead != Some(name.as_str())).then(|| self.lead_button(machine, cx)))
             .child(open_button(SharedString::from(format!("open-on-{name}")), Some(name.clone()), &[], self.shell, cx))
             .test_support()
             .context_menu(move |menu, _, _| {
                 let (editor, edited) = (shell.clone(), chosen.clone());
                 let (leaver, left) = (shell.clone(), chosen.clone());
+                let (switcher, switched) = (shell.clone(), chosen.clone());
                 let (remover, removed) = (shell.clone(), chosen.clone());
                 menu.item(PopupMenuItem::new(format!("Edit {called}...")).on_click(move |_, window, cx| {
                     let _ = editor.update(cx, |s, cx| s.start_edit_flow(&edited, window, cx));
@@ -321,6 +327,11 @@ impl<'a> Tree<'a> {
                         let _ = leaver.update(cx, |s, cx| s.disconnect_machine(&left, window, cx));
                     }))
                 })
+                .when_some(test_machine, |menu, is_one| {
+                    menu.item(PopupMenuItem::new(test_machine_label(is_one)).on_click(move |_, _, cx| {
+                        let _ = switcher.update(cx, |s, cx| s.set_test_machine(Some(&switched), !is_one, cx));
+                    }))
+                })
                 .item(PopupMenuItem::new(format!("Remove {called}")).on_click(move |_, window, cx| {
                     let _ = remover.update(cx, |s, cx| s.remove_machine(&removed, window, cx));
                 }))
@@ -328,16 +339,16 @@ impl<'a> Tree<'a> {
             .into_any_element()
     }
 
-    /// The button that shows the Lead of `machine`: a golden crown, filled as the dot of the
-    /// Lead's thread that tells the most.
-    fn lead_button(&self, machine: &str, cx: &App) -> impl IntoElement {
-        let (id, machine, shell) = (SharedString::from(format!("lead-of-{machine}")), Some(machine.to_string()), self.shell.clone());
+    /// The button that shows the Lead of `machine`: a golden crown, or a green flask on a test
+    /// machine, filled as the dot of the Lead's thread that tells the most.
+    fn lead_button(&self, machine: &Machine, cx: &App) -> impl IntoElement {
+        let (id, mark, machine, shell) = (SharedString::from(format!("lead-of-{}", machine.name)), machine.lead, Some(machine.name.clone()), self.shell.clone());
         let state = self.threads.read(cx).lead_state(&machine, cx);
         let tooltip = match state.and_then(DotState::word) {
             Some(word) => format!("Show Lead · {word}"),
             None => "Show Lead".to_owned(),
         };
-        buttons::drawn_button(id, lead_crown(state, CROWN_SIZE, &Palette::of(cx)), tooltip, cx).on_click(move |_, window, cx| {
+        buttons::drawn_button(id, lead_mark(mark, state, LEAD_MARK_SIZE, &Palette::of(cx)), tooltip, cx).on_click(move |_, window, cx| {
             let _ = shell.update(cx, |s, cx| s.show_lead(machine.as_deref(), window, cx));
         })
     }

@@ -7,6 +7,7 @@ mod window;
 use std::path::{Path, PathBuf};
 
 use code_code_chat::bindings::ThreadRecord;
+use code_code_chat::test_runs::{PROJECT_TESTS, TestsPage, TestsQuestion};
 use code_code_core::Ide;
 use code_code_core::ide::{BindingState, ThreadBinding, ThreadCheckout, WorkspaceKey};
 use code_code_core::plugin::remote::{AgentTools as _, RemoteProject};
@@ -301,6 +302,20 @@ fn a_remote_thread_call_writes_only_in_its_bound_workspace() {
 }
 
 #[test]
+fn a_device_asks_for_the_tests_of_a_project_or_of_a_thread_s_workspace() {
+    let agent = WorktreeAgent::new();
+    let tools = RemoteCalls::new(&agent.ide, Vec::new());
+    let binding = runtime::block_on(agent.threads.of(&agent.origin)).unwrap().unwrap().binding.unwrap();
+    let args = || json!({ "project": agent.app, "question": TestsQuestion::Page });
+    let in_thread = || serde_json::from_value::<TestsPage>(runtime::block_on(tools.call_in_thread(binding.clone(), PROJECT_TESTS.into(), args())).unwrap()).unwrap();
+    assert_eq!(in_thread().tests.runs, []);
+    runtime::block_on(tools.call_in_thread(binding.clone(), Tool::RunTests.name().into(), json!({ "project": agent.app, "command": "true" }))).unwrap();
+    assert_eq!(in_thread().tests.runs.len(), 1);
+    let of_project: TestsPage = serde_json::from_value(runtime::block_on(tools.call(PROJECT_TESTS.into(), args())).unwrap()).unwrap();
+    assert_eq!(of_project.tests.runs, [], "the thread's run is of its own workspace");
+}
+
+#[test]
 fn exporting_a_view_checks_the_destination_before_reading_the_grid() {
     let agent = WorktreeAgent::new();
     let args = json!({ "project": agent.app, "path": agent.app.join("rows.csv"), "format": "csv", "view": "rows" });
@@ -485,9 +500,20 @@ fn a_caller_of_no_thread_runs_tests_and_waits_for_their_report() {
     assert_eq!((&listed["runs"][0]["run_id"], &listed["commands"]), (&asked["run_id"], &json!([])));
     assert!(call(Tool::StopTestRun, json!({})).is_err(), "it ended");
     assert!(call(Tool::OpenTest, json!({ "test": "one" })).is_err(), "no test of that name was read");
+    assert_eq!(call(Tool::OpenTestOutput, json!({})).unwrap(), json!({ "run_id": asked["run_id"] }));
     assert!(call(Tool::RunTests, json!({ "again": asked["run_id"], "failed": true })).is_err(), "no test of it failed");
     let heard = call(Tool::WaitForEvents, json!({ "events": ["test_run_ended"], "since": 0, "timeout_seconds": 10 })).unwrap();
     assert_eq!((&heard["events"][0]["run_id"], &heard["events"][0]["state"]), (&asked["run_id"], &json!("failed")));
     let again = call(Tool::RunTests, json!({ "again": asked["run_id"] })).unwrap();
     assert!(again["run_id"] != asked["run_id"] && again["command"] == "echo one; echo two; exit 2", "{again}");
+    assert!(call(Tool::ChooseTestMachine, json!({ "on": "box" })).is_err(), "no such machine is added");
+    let elsewhere = call(Tool::RunTests, json!({ "command": "true", "on": "box" })).unwrap();
+    let report = call(Tool::GetTestRun, json!({ "run_id": elsewhere["run_id"], "wait": true, "timeout_seconds": 20 })).unwrap();
+    assert_eq!((&report["state"], &report["on"]), (&json!("not_started"), &json!("box")), "it ran here in place of there");
+    assert_eq!(call(Tool::ChooseTestMachine, json!({ "on": "here" })).unwrap(), json!({ "tests_run_on": "here" }));
+    assert_eq!(call(Tool::ChooseTestCommand, json!({ "command": "echo ok" })).unwrap(), json!({ "command": "echo ok", "commands": ["echo ok"] }));
+    assert_eq!(call(Tool::ChooseTestCommand, json!({ "command": "echo fine", "replaces": "echo ok" })).unwrap()["commands"], json!(["echo fine"]));
+    assert_eq!(call(Tool::RunTests, json!({})).unwrap()["command"], json!("echo fine"), "the one chosen runs when none is named");
+    assert!(call(Tool::RemoveTestCommand, json!({ "command": "echo ok" })).is_err(), "it was replaced");
+    assert_eq!(call(Tool::RemoveTestCommand, json!({ "command": "echo fine" })).unwrap(), json!({ "command": null, "commands": [] }));
 }

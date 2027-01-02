@@ -1,11 +1,32 @@
 # Test machines: plan
 
-> **Status (2027-01-01): runs on this machine are built (steps 1 and 4), the rest is a design.** Names of its
-> types, messages and tools are proposals. What was tried is in [What was tried](#what-was-tried), what is not settled in
-> [Open questions](#open-questions).
+> **Status (2027-01-02): runs on this machine and on test machines are built (steps 1, 2 and 4), the rest is a
+> design.** What was built otherwise than planned here is in [What is built](#what-is-built), and goes before the sections it
+> is about; the names of what is not built are proposals. What was tried is in [What was tried](#what-was-tried), what is not
+> settled in [Open questions](#open-questions).
 
 Run a project's tests with one mechanism, on this machine or on a test machine, with the files
 exactly as they are here, uncommitted changes included, and see each test live.
+
+## What is built
+
+See D-52, and [the MCP tools](mcp.md#test-machines). Otherwise than planned below:
+
+- **One row for each checkout, not for each run.** The copy is a project of the test machine, with its runs in its
+  Tests tab. It is where a new project goes in the list, moves as one, and stays until it is closed, which deletes it.
+  Its row has a flask in the color of test machines, over the branch and the computer it came from.
+- **The phone has the tests on the Run page** of a project, and of a copy.
+- **The Lead of a test machine is green,** with a flask for its crown, wherever a Lead is golden.
+- **The choice of machine is at the top of the Tests tab,** and lists the test machines that are connected. Nothing connects
+  to the others to ask them. The one chosen is connected to when a run needs it, after those before it.
+- **A run ends with the connection.** It is `interrupted` in the project, and stops there.
+- **The protocol keeps its version.** `OfferTests`, `SendTestFiles`, `RunTests` and `EndTests` are requests, and
+  `TestsHeard` is what the machine says of them. The project's machine reads the tests from what the command prints.
+- **There is no `list_test_machines` or `close_test_run`:** `list_machines` and `close_project` do it. `choose_test_machine` is new.
+
+Left for later, besides steps 3 and 5 to 7: finding the tests there (**Find Tests** works on the project's own machine), runs
+at once and the disk limit, files added or left out by the project's settings, asking before the first time a project not in
+Git is sent, and editing protection for the copies.
 
 ## 1. What it is
 
@@ -155,7 +176,7 @@ Runs of a machine's own projects, tested on itself, show only in those projects.
 ### The list of tests, the same in both
 
 The project and the row of a test machine show the same view: a **Tests** tab in the right panel, and the
-output in the bottom panel.
+output in a tab of the editor area.
 
 ```text
 ┌ Tests ─ Explorer ─ Search ─ Changes ┐
@@ -324,11 +345,11 @@ Each one can be used when it is done.
 
 1. **Runs on this machine:** `run_tests`, the queue, waking the agent with the report, and the Tests tab
    with cargo's tests. Desktop and MCP. Done. It is useful alone, and all of it is used by the next steps.
-2. **Runs on a test machine:** the switch, sending the files, the rows there. Tried with code-code and
-   with a project not in Git, on a machine added here and on one below it.
+2. **Runs on a test machine:** the switch, sending the files, the rows there. Done, but for what
+   [What is built](#what-is-built) leaves for later.
 3. **The way back:** Git history, `code-code fetch`, **Send It and Run Again**, lost connections.
 4. **The other toolchains' tests:** .NET, Go, Node.js. Done for runs on this machine, with finding the tests
-   before they run (`find_tests`). On a test machine they are found there, by the same search.
+   before they run (`find_tests`). On a test machine they are to be found there, by the same search.
 5. **The phone and the terminal UI.**
 6. **Ports and secrets.**
 7. **Several machines at once** (Linux, Windows, macOS) for one version.

@@ -210,7 +210,7 @@ mod tests {
 
     fn machine(added_by: Option<usize>, projects: usize) -> Machine {
         let projects = (0..projects).map(|index| Project { key: index.to_string(), name: index.to_string() }).collect();
-        Machine { key: String::new(), label: String::new(), caller: None, connected: true, parent_of: Vec::new(), blocked_by: Vec::new(), added_by, projects }
+        Machine { key: String::new(), label: String::new(), caller: None, connected: true, test_machine: false, parent_of: Vec::new(), blocked_by: Vec::new(), added_by, projects }
     }
 
     fn graph(machines: impl IntoIterator<Item = Machine>) -> Graph {

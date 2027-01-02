@@ -62,7 +62,11 @@ pub enum Tool {
     ListTestRuns,
     GetTestRun,
     StopTestRun,
+    ChooseTestMachine,
+    ChooseTestCommand,
+    RemoveTestCommand,
     OpenTest,
+    OpenTestOutput,
     SetBreakpoints,
     ListBreakpoints,
     GetDebugState,
@@ -114,6 +118,7 @@ pub enum Tool {
     RemoveParent,
     BlockParent,
     UnblockParent,
+    SetTestMachine,
     WaitForEvents,
     GetEditorContext,
     GetAgentInstructions,
@@ -181,7 +186,7 @@ impl Tool {
     /// What the tool acts on, what it needs there and whether it is a UI tool.
     fn class(self) -> Class {
         match self {
-            Tool::ListProjects | Tool::OpenProject | Tool::ListMachines | Tool::RemoveMachine | Tool::RemoveParent | Tool::BlockParent | Tool::UnblockParent | Tool::GetAgentInstructions
+            Tool::ListProjects | Tool::OpenProject | Tool::ListMachines | Tool::RemoveMachine | Tool::RemoveParent | Tool::BlockParent | Tool::UnblockParent | Tool::SetTestMachine | Tool::GetAgentInstructions
             | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::PublishArtifact | Tool::ListArtifacts
             | Tool::GetArtifact | Tool::ReportResult | Tool::GetPhoneNotifications | Tool::SetPhoneNotifications => Class::GLOBAL,
             Tool::OpenAgentInstructions => Class::GLOBAL.ui(),
@@ -198,11 +203,12 @@ impl Tool {
             | Tool::GetSymbol | Tool::EditSymbol | Tool::RenameSymbol | Tool::GetCodeActions | Tool::ApplyCodeAction | Tool::GetDiagnostics
             | Tool::ReadFile | Tool::EditFile | Tool::WriteFile | Tool::ReloadFile | Tool::SearchFiles | Tool::ListFiles
             | Tool::RunExplorerAction | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch => Class::FILES,
-            Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer | Tool::MoveFileTab | Tool::SetFileView | Tool::OpenTest => Class::FILES.ui(),
+            Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer | Tool::MoveFileTab | Tool::SetFileView | Tool::OpenTest | Tool::OpenTestOutput => Class::FILES.ui(),
             Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart | Tool::SetRunOptions | Tool::SetBreakpoints
             | Tool::ListBreakpoints | Tool::GetDebugState | Tool::Continue | Tool::Step | Tool::Pause | Tool::Evaluate | Tool::AddWatch
             | Tool::RemoveWatch | Tool::GetWatches => Class::RUNS,
-            Tool::FindTests | Tool::RunTests | Tool::ListTestRuns | Tool::GetTestRun | Tool::StopTestRun => Class::FILES,
+            Tool::FindTests | Tool::RunTests | Tool::ListTestRuns | Tool::GetTestRun | Tool::StopTestRun | Tool::ChooseTestMachine
+            | Tool::ChooseTestCommand | Tool::RemoveTestCommand => Class::FILES,
             Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::CloseTerminal | Tool::ExecuteTerminalCommand
             | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal | Tool::GetTerminalSelection => Class::TERMINALS,
             Tool::SelectTerminal | Tool::MoveTerminal | Tool::SelectTerminalText | Tool::SetBottomPanelVisibility => Class::TERMINALS.ui(),
@@ -233,9 +239,9 @@ impl Tool {
     }
 
     /// Whether a call naming a `machine` runs there: a tool that acts on a project, or
-    /// one that acts on what a machine keeps (its artifacts).
+    /// one that acts on what a machine keeps (its artifacts, whether it is a test machine).
     pub fn runs_on_machine(self) -> bool {
-        self.scope().runs_where_its_project_does() || matches!(self, Tool::PublishArtifact | Tool::ListArtifacts | Tool::GetArtifact)
+        self.scope().runs_where_its_project_does() || matches!(self, Tool::PublishArtifact | Tool::ListArtifacts | Tool::GetArtifact | Tool::SetTestMachine)
     }
 
     /// Whether the tool's `thread`, when the call gives none, is the chat thread of the
@@ -316,13 +322,13 @@ mod tests {
             "execute_terminal_command", "send_terminal_input", "paste_terminal_image", "rename_terminal",
             "move_terminal", "select_terminal_text", "get_terminal_selection", "set_bottom_panel_visibility",
             "set_run_options", "open_project", "list_worktrees", "switch_worktree", "open_file", "navigate_back",
-            "navigate_forward", "reveal_in_explorer", "find_tests", "run_tests", "list_test_runs", "get_test_run", "stop_test_run", "open_test", "set_breakpoints", "list_breakpoints", "get_debug_state",
+            "navigate_forward", "reveal_in_explorer", "find_tests", "run_tests", "list_test_runs", "get_test_run", "stop_test_run", "choose_test_machine", "choose_test_command", "remove_test_command", "open_test", "open_test_output", "set_breakpoints", "list_breakpoints", "get_debug_state",
             "continue", "step", "pause", "evaluate", "add_watch", "remove_watch", "get_watches", "create_file",
             "create_folder", "rename", "move", "copy_file", "delete", "go_to_definition", "go_to_implementation", "find_references", "get_file_outline", "get_hover",
             "search_symbols", "get_symbol", "edit_symbol", "rename_symbol", "get_code_actions", "apply_code_action", "get_diagnostics", "read_file", "edit_file",
             "write_file", "save_file", "save_all", "close_file", "reload_file", "move_file_tab", "set_file_view", "search_files", "list_files",
             "run_explorer_action", "get_git_changes", "revert_git_changes", "list_branches", "switch_branch", "close_project",
-            "move_project", "list_machines", "remove_machine", "remove_parent", "block_parent", "unblock_parent", "wait_for_events", "get_editor_context",
+            "move_project", "list_machines", "remove_machine", "remove_parent", "block_parent", "unblock_parent", "set_test_machine", "wait_for_events", "get_editor_context",
             "get_agent_instructions", "open_agent_instructions", "get_project_memory", "save_project_memory", "delete_project_memory", "open_project_memory", "get_phone_notifications", "set_phone_notifications", "list_chat_threads", "list_thread_workspaces", "send_chat_message",
             "get_chat_thread", "report_result", "stop_chat", "stop_background_task", "close_chat_thread", "set_chat_thread", "list_chat_models", "answer_chat_request",
             "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info", "reset_chat_agent_limits", "list_project_forms", "test_project_form",

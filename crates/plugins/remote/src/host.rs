@@ -9,6 +9,7 @@
 
 mod attachments;
 mod routes;
+mod sent_tests;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -22,7 +23,7 @@ use std::time::Duration;
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{DocumentId, Event, Events, WorkspaceId};
 use code_code_core::machine_name::{HERE, label};
-use code_code_core::plugin::remote::{Caller, Callers, Connection, Dismissal, LoadRefresh, MachineLoad, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, Window};
+use code_code_core::plugin::remote::{Caller, Callers, Connection, Dismissal, LoadRefresh, MachineLoad, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, TestsHeard, Window};
 use code_code_core::runtime::{self, WeakModel};
 use code_code_remote_protocol::calls::{self, Call, Wait};
 use code_code_remote_protocol::{self as protocol, ClientMessage, Peer, Request, Response, ServerMessage, THREADS, Welcome};
@@ -86,6 +87,10 @@ pub struct Host {
     watches_callers: Cell<bool>,
     /// Who connects to the machine, as it last said.
     callers: RefCell<Option<Callers>>,
+    /// Whether the machine was asked to say whether it is a test machine.
+    watches_test_machine: Cell<bool>,
+    /// Whether the machine is a test machine, as it last said.
+    test_machine: Cell<Option<bool>>,
     /// Whether the machine was asked to say how busy it is.
     watches_load: Cell<bool>,
     /// How busy the machine is, as it last said.
@@ -98,6 +103,10 @@ pub struct Host {
     /// The chats with the agent-chat host there that are open, by their id there:
     /// where the frames the host says go.
     chats: RefCell<HashMap<u64, Sender<String>>>,
+    /// What the next tests sent there are called.
+    next_tests: Cell<u64>,
+    /// The tests that run there for this engine: where what the machine says of each goes.
+    tests: RefCell<HashMap<u64, Sender<TestsHeard>>>,
     /// This engine's window, for the code-code of this machine to ask things of.
     window: RefCell<Option<Rc<dyn Window>>>,
     /// Where this engine tells its frontends what changed.
@@ -199,11 +208,15 @@ impl Host {
             removals: Followed::new(),
             watches_callers: Cell::new(false),
             callers: RefCell::new(None),
+            watches_test_machine: Cell::new(false),
+            test_machine: Cell::new(None),
             watches_load: Cell::new(false),
             load: Cell::new(None),
             load_refresh: Cell::new(None),
             tunnels: RefCell::new(HashMap::new()),
             chats: RefCell::new(HashMap::new()),
+            next_tests: Cell::new(1),
+            tests: RefCell::new(HashMap::new()),
             window: RefCell::new(None),
             events,
             transport,
@@ -310,6 +323,11 @@ impl Host {
     /// Who connects to the machine, as it last said, while connected.
     pub(crate) fn callers(&self) -> Option<Callers> {
         self.callers.borrow().clone().filter(|_| !self.has_ended())
+    }
+
+    /// Whether the machine is a test machine, as it last said, while connected.
+    pub(crate) fn is_test_machine(&self) -> Option<bool> {
+        self.test_machine.get().filter(|_| !self.has_ended())
     }
 
     /// How busy the machine is, as it last said, while connected.
@@ -499,6 +517,11 @@ impl Host {
                 self.callers.borrow_mut().replace(callers);
                 self.events.emit(Event::CallersChanged);
             }
+            ServerMessage::TestMachine(is_one) => {
+                self.test_machine.set(Some(is_one));
+                self.events.emit(Event::TestMachinesChanged);
+            }
+            ServerMessage::TestsHeard { tests, heard } => self.on_tests_heard(tests, heard),
             ServerMessage::Dismissed(dismissal) => self.on_dismissed(dismissal),
             ServerMessage::Tunnelled { tunnel, message } => {
                 if let Some(route) = self.tunnels.borrow().get(&tunnel) {
@@ -615,6 +638,7 @@ impl Host {
             }
         }
         self.chats.borrow_mut().clear();
+        self.tests.borrow_mut().clear();
         let through_it = format!("the connection to {} ended: {reason}", label(&self.machine));
         let tunnels: Vec<_> = self.tunnels.borrow_mut().drain().map(|(_, route)| route).chain(opening).collect();
         for route in tunnels {

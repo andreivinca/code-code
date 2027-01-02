@@ -16,6 +16,8 @@ const REASON_LINES: usize = 40;
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TestRunState {
+    /// The project's files go to the test machine it runs on.
+    Sending,
     /// It waits for its turn on the machine it runs on.
     Queued,
     Running,
@@ -25,21 +27,25 @@ pub enum TestRunState {
     Stopped,
     /// Its command could not start.
     NotStarted,
+    /// The test machine it ran on was lost before it ended.
+    Interrupted,
 }
 
 impl TestRunState {
     pub fn has_ended(self) -> bool {
-        !matches!(self, TestRunState::Queued | TestRunState::Running)
+        !matches!(self, TestRunState::Sending | TestRunState::Queued | TestRunState::Running)
     }
 
     fn said(self) -> &'static str {
         match self {
+            TestRunState::Sending => "Sending the files",
             TestRunState::Queued => "Queued",
             TestRunState::Running => "Running",
             TestRunState::Passed => "Passed",
             TestRunState::Failed => "Failed",
             TestRunState::Stopped => "Stopped",
             TestRunState::NotStarted => "Could not start",
+            TestRunState::Interrupted => "Interrupted",
         }
     }
 }
@@ -65,6 +71,12 @@ pub struct TestRun {
     pub progress: TestProgress,
     /// The command line it runs.
     pub command: String,
+    /// The test machine it runs on, by its host from the project's; left out on the project's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// How much of the files that machine lacked is there, of a hundred, while they are sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_percent: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,7 +84,7 @@ pub struct TestRun {
     /// The tests that failed; not all of them when many did (`TestProgress::failed` counts them).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<FailedTest>,
-    /// Why it did not pass when no test says so: why it could not start, or the end of
+    /// Why it did not pass when no test says so: why it could not start or go on, or the end of
     /// what the command printed (a build that failed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -104,7 +116,7 @@ pub fn described(run: &EngineRun) -> TestRun {
     let ended = run.end().is_some();
     let failures = run.failed().take(if ended { FAILURES_KEPT } else { 0 });
     let reason = match run.end() {
-        Some(TestRunEnd::NotStarted(reason)) => Some(reason.clone()),
+        Some(TestRunEnd::NotStarted(reason) | TestRunEnd::Interrupted(reason)) => Some(reason.clone()),
         Some(TestRunEnd::Failed(_)) if run.counts().failed == 0 => Some(last_lines(run.output(), REASON_LINES)),
         _ => None,
     };
@@ -118,9 +130,14 @@ pub fn described(run: &EngineRun) -> TestRun {
 /// `run` as agents are told of it, without the tests that failed and why.
 pub fn summarized(run: &TestRunSummary) -> TestRun {
     let (state, exit_code) = match &run.state {
+        EngineState::Sending { .. } => (TestRunState::Sending, None),
         EngineState::Queued => (TestRunState::Queued, None),
         EngineState::Running => (TestRunState::Running, None),
         EngineState::Ended(end) => (state_of(end), exit_code(end)),
+    };
+    let sent_percent = match run.state {
+        EngineState::Sending { sent, total } => (sent * 100).checked_div(total),
+        _ => None,
     };
     TestRun {
         progress: TestProgress {
@@ -132,6 +149,8 @@ pub fn summarized(run: &TestRunSummary) -> TestRun {
             expected: run.expected,
         },
         command: run.command.clone(),
+        on: run.on.clone(),
+        sent_percent,
         exit_code,
         took_ms: run.took_ms,
         failures: Vec::new(),
@@ -143,7 +162,7 @@ fn exit_code(end: &TestRunEnd) -> Option<i32> {
     match end {
         TestRunEnd::Passed => Some(0),
         TestRunEnd::Failed(code) => *code,
-        TestRunEnd::Stopped | TestRunEnd::NotStarted(_) => None,
+        TestRunEnd::Stopped | TestRunEnd::NotStarted(_) | TestRunEnd::Interrupted(_) => None,
     }
 }
 
@@ -154,6 +173,7 @@ pub fn state_of(end: &TestRunEnd) -> TestRunState {
         TestRunEnd::Failed(_) => TestRunState::Failed,
         TestRunEnd::Stopped => TestRunState::Stopped,
         TestRunEnd::NotStarted(_) => TestRunState::NotStarted,
+        TestRunEnd::Interrupted(_) => TestRunState::Interrupted,
     }
 }
 
@@ -169,6 +189,7 @@ pub fn headline(run: &TestRun) -> String {
     let TestProgress { state, passed, failed, ignored, expected, .. } = run.progress;
     let ended = passed + failed + ignored;
     let count = match state {
+        TestRunState::Sending => run.sent_percent.map(|percent| format!("{percent}%")),
         TestRunState::Running if expected > ended => Some(format!("{ended} of {expected}")),
         TestRunState::Running if ended > 0 => Some(ended.to_string()),
         TestRunState::Passed if ended > 0 => Some(format!("{ended} tests")),
@@ -196,12 +217,15 @@ mod tests {
         let run = |state, passed, failed, exit_code, took_ms| TestRun {
             progress: TestProgress { run_id: "1".into(), state, passed, failed, ignored: 0, expected: 40 },
             command: "cargo test".into(),
+            on: None,
+            sent_percent: None,
             exit_code,
             took_ms,
             failures: Vec::new(),
             reason: None,
         };
         assert_eq!(headline(&run(TestRunState::Queued, 0, 0, None, None)), "Queued");
+        assert_eq!(headline(&TestRun { sent_percent: Some(45), ..run(TestRunState::Sending, 0, 0, None, None) }), "Sending the files · 45%");
         assert_eq!(headline(&run(TestRunState::Running, 11, 1, None, Some(5000))), "Running · 12 of 40");
         assert_eq!(headline(&run(TestRunState::Running, 39, 1, None, None)), "Running · 40");
         assert_eq!(headline(&run(TestRunState::Passed, 40, 0, Some(0), None)), "Passed · 40 tests");

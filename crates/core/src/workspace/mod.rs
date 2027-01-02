@@ -58,7 +58,7 @@ pub use state::{ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
 pub use tab_list::TabList;
 pub use terminals::TerminalAction;
 pub use test_runs::{
-    CommandProgress, FoundSummary, TestCase, TestCounts, TestEnding, TestReport, TestRow, TestRun, TestRunEnd, TestRunState, TestRunSummary, TestSearchStage, TestSearchStatus, TestsAgain,
+    CommandProgress, FoundSummary, TestCase, TestCounts, TestEnding, TestMachine, TestOutput, TestOutputChange, TestOutputPart, TestOutputRead, TestReport, TestRow, TestRun, TestRunEnd, TestRunState, TestRunSummary, TestSearchStage, TestSearchStatus, TestsAgain,
     TestsAsked,
 };
 
@@ -78,6 +78,7 @@ use debug::view::DebugViewSource;
 use listing::Listing;
 use navigation::NavigationHistory;
 use run::RunSession;
+pub(crate) use test_runs::ForAnother;
 use test_runs::TestRuns;
 use watch::{FsChange, PendingFsChanges};
 
@@ -99,8 +100,10 @@ pub enum Focus {
 pub enum Session {
     /// A project of the list: its path's session. Opening it counts as opening it recently.
     Project,
-    /// A chat thread's checkout of a project: the session of its path in the checkout.
-    Checkout,
+    /// A chat thread's checkout of the project at `of`: the session of its path in the checkout.
+    Checkout { of: PathBuf },
+    /// A copy of another machine's project, sent to have its tests run: its path's session.
+    TestCopy,
     /// A chat thread's own instance of a project, at the original's path: the thread's
     /// session, apart from the original's.
     Instance { thread: String },
@@ -314,7 +317,7 @@ impl Workspace {
             let state = self.state.borrow();
             let saved = match &self.session {
                 Session::Instance { thread } => state.thread_project(&path, thread),
-                Session::Project | Session::Checkout => state.project(&path),
+                Session::Project | Session::Checkout { .. } | Session::TestCopy => state.project(&path),
             };
             saved.cloned().unwrap_or_default()
         };
@@ -355,7 +358,7 @@ impl Workspace {
         let mut state = self.state.borrow_mut();
         let entry = match &self.session {
             Session::Instance { thread } => state.thread_project_mut(project.path(), thread),
-            Session::Project | Session::Checkout => state.project_mut(project.path()),
+            Session::Project | Session::Checkout { .. } | Session::TestCopy => state.project_mut(project.path()),
         };
         project.save(&mut entry.settings);
         entry.open_files = open_files;

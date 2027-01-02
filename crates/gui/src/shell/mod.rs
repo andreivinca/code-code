@@ -173,6 +173,7 @@ impl Shell {
             }
             Event::MachineLoadChanged => self.projects.update(cx, |_, cx| cx.notify()),
             Event::CallersChanged => cx.notify(),
+            Event::TestMachinesChanged => self.test_machines_changed(cx),
             Event::ClientDismissed { .. } => {}
             Event::DiskChanged { workspace, structure } => {
                 if let Some(view) = self.views.get(&workspace).cloned() {
@@ -304,6 +305,7 @@ impl Shell {
             }
             WorkspaceEvent::OpenPhoneNotifications => self.open_phone_notifications(view.clone(), window, cx),
             WorkspaceEvent::StartRemoteFlow(kind) => self.start_remote_flow(kind, window, cx),
+            WorkspaceEvent::SetTestMachine(on) => self.set_test_machine(None, *on, cx),
             WorkspaceEvent::SetChangesLayout(layout) => {
                 self.ide.update(|ide| ide.change_window(|window| window.set_changes_layout(*layout)));
             }

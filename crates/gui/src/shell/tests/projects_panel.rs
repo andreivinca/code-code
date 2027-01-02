@@ -1,5 +1,10 @@
 //! The threads under a project's row in the Projects panel.
 
+use code_code_core::plugin::FOLDER_KIND;
+use code_code_core::plugin::remote::{Caller, SentTests};
+use code_code_core::runtime::block_on;
+use code_code_core::sent_files::FileList;
+
 use super::*;
 use gpui_kit::test::TestEventExt as _;
 
@@ -57,6 +62,43 @@ fn a_click_on_a_project_shows_its_files_in_place_of_the_chat(cx: &mut TestAppCon
         fixture.click("toggle-chat", cx);
         fixture.until_both_show(&first, &worktree, cx);
     }
+}
+
+/// A copy another machine sent to run its tests on is listed as a project, which no agent
+/// works in.
+#[gpui_kit::test]
+fn a_copy_tests_run_on_has_a_row_and_no_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let copies = tempfile::tempdir().unwrap();
+    fixture.ide.update(|ide| {
+        ide.keep_test_copies_in(copies.path().to_path_buf());
+        drop(ide.set_test_machine(None, true));
+    });
+    let tests = SentTests { root: "/src/shop".into(), project: String::new(), kind: FOLDER_KIND.into(), branch: "fix-login".into(), command: "echo ok".into() };
+    let _heard = block_on(async {
+        let (offer, _) = Ide::take_test_files(&fixture.ide, FileList::default()).await?;
+        Ide::run_sent_tests(&fixture.ide, Arc::new(offer), &Caller::named("me@laptop"), tests).await
+    })
+    .unwrap();
+    let ix = fixture.ide.read().projects().len() - 1;
+    let says = |id: (&'static str, usize), cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(id).label().map(str::to_owned)
+        })
+        .unwrap()
+    };
+    assert_eq!(says(("project-branch", ix), cx).as_deref(), Some("fix-login · me@laptop"));
+    assert!(!fixture.shows(("project-new-thread", ix), cx), "the copy starts a thread");
+    assert!(fixture.shows(("project-new-thread", 0usize), cx));
+
+    assert!(fixture.shows("chat-panel", cx));
+    fixture.ide.update(|ide| ide.activate(ix)).unwrap();
+    fixture.until("the copy shows without a chat", cx, |this, _| this.ide.read().active() == Some(ix) && this.ide.read().chat_shown().is_none());
+    assert!(!fixture.shows("chat-panel", cx));
+    assert!(fixture.ide.update(|ide| ide.show_chat(Some(ix), None)).is_err());
+    fixture.ide.update(|ide| ide.activate(0)).unwrap();
+    assert!(fixture.shows("chat-panel", cx), "the other projects lost their chat");
 }
 
 #[gpui_kit::test]

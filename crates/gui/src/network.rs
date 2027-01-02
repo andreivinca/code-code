@@ -93,6 +93,7 @@ fn of_machine(ide: &Ide) -> Network {
         name: HERE.to_string(),
         label: this_computer(),
         connected: true,
+        test_machine: ide.is_test_machine(None) == Some(true),
         caller: callers.as_ref().map(|callers| callers.own.clone()),
         callers,
         projects: projects_on(ide, HERE),
@@ -101,7 +102,7 @@ fn of_machine(ide: &Ide) -> Network {
         let (name, machine) = (entry.name(), entry.machine());
         let callers = machine.callers();
         let caller = callers.as_ref().map(|callers| callers.own.clone()).or_else(|| machine.computer().map(|computer| Caller::named(&computer)));
-        Listed { label: entry.label(), connected: machine.connection() == Connection::Online, callers, caller, projects: projects_on(ide, &name), name }
+        Listed { label: entry.label(), connected: machine.connection() == Connection::Online, test_machine: machine.is_test_machine() == Some(true), callers, caller, projects: projects_on(ide, &name), name }
     });
     Network { here, machines: machines.collect() }
 }

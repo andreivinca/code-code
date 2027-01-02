@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-pub use agent_chat_model::active::{ActiveDot, ActiveThread, ActiveThreads, DotState, KeptInMemory, ThreadSet, is_working, shown_dots};
+pub use agent_chat_model::active::{ActiveDot, ActiveThread, ActiveThreads, DotState, KeptInMemory, LeadOf, ThreadSet, is_working, shown_dots};
 use agent_chat_model::active::{dots_of, history_of, is_closed, is_worked_in, now_ms, opened, shared_threads, still_active, touched, with_records, without_idle};
 use agent_chat_model::threads::{closing_as_idle, started_by};
 use gpui_kit::assets::IconName;
@@ -14,7 +14,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{AnyElement, Context, Hsla, IntoElement as _, ParentElement as _, Pixels, Styled as _, div, px};
 use loft_protocol::{Project, Thread, ThreadActivity, ThreadId, ThreadStatus};
 
-use crate::assets::CROWN_FILLING;
+use crate::assets::{CROWN_FILLING, FLASK_FILLING};
 use crate::project_threads::ChatScope;
 use crate::spinner::WaitingRing;
 use crate::store::AppStore;
@@ -60,20 +60,20 @@ impl AppStore {
     }
 }
 
-/// The dot shows status, within a golden border for a Lead's thread; a ring of dots, turning,
+/// The dot shows status, within a border in the Lead's color for a Lead's thread; a ring of dots, turning,
 /// while the thread waits. The switch puts the selected thread first.
 pub fn dot(state: DotState, p: &Palette) -> AnyElement {
     let bordered = |color| div().flex_none().size(px(DOT_SIZE)).rounded_full().border(px(DOT_BORDER)).border_color(color);
     if state.waits {
         let color = match (state.lead, state.unread()) {
-            (true, _) => p.lead,
-            (false, true) => p.info,
-            (false, false) => p.muted_foreground,
+            (Some(of), _) => p.lead_color(of),
+            (None, true) => p.info,
+            (None, false) => p.muted_foreground,
         };
         return div().flex_none().size(px(DOT_SIZE)).child(WaitingRing::new(DOT_SIZE, color)).into_any_element();
     }
-    if state.lead {
-        return bordered(p.lead).children(filled_dot(state, DOT_SIZE - 2. * DOT_BORDER, p)).into_any_element();
+    if let Some(of) = state.lead {
+        return bordered(p.lead_color(of)).children(filled_dot(state, DOT_SIZE - 2. * DOT_BORDER, p)).into_any_element();
     }
     filled_dot(state, DOT_SIZE, p).unwrap_or_else(|| bordered(p.muted_foreground).into_any_element())
 }
@@ -99,12 +99,24 @@ fn in_status_color(state: DotState, p: &Palette, draw: impl FnOnce(Hsla) -> AnyE
     })
 }
 
-/// The crown of a Lead, of `size`: golden, and filled as the dot of `state`, the one of its
-/// threads that tells the most.
-pub fn lead_crown(state: Option<DotState>, size: Pixels, p: &Palette) -> AnyElement {
+/// What marks the Lead `of` such a machine: a crown, or a flask for a test machine's.
+pub(crate) fn lead_icon(of: LeadOf) -> IconName {
+    match of {
+        LeadOf::Machine => IconName::Crown,
+        LeadOf::TestMachine => IconName::FlaskConical,
+    }
+}
+
+/// The mark of the Lead `of` such a machine, of `size`: a golden crown or a green flask,
+/// filled as the dot of `state`, the one of its threads that tells the most.
+pub fn lead_mark(of: LeadOf, state: Option<DotState>, size: Pixels, p: &Palette) -> AnyElement {
+    let drawing = match of {
+        LeadOf::Machine => CROWN_FILLING,
+        LeadOf::TestMachine => FLASK_FILLING,
+    };
     let layer = move |icon: Icon, color| icon.absolute().top_0().left_0().with_size(size).text_color(color);
-    let filling = state.and_then(|state| in_status_color(state, p, move |color| layer(Icon::empty().path(CROWN_FILLING), color).into_any_element()));
-    div().relative().flex_none().size(size).children(filling).child(layer(Icon::new(IconName::Crown), p.lead)).into_any_element()
+    let filling = state.and_then(|state| in_status_color(state, p, move |color| layer(Icon::empty().path(drawing), color).into_any_element()));
+    div().relative().flex_none().size(size).children(filling).child(layer(Icon::new(lead_icon(of)), p.lead_color(of))).into_any_element()
 }
 
 impl AppStore {

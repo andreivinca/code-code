@@ -1,5 +1,7 @@
 //! Opening a folder of a machine as a project, however its answer comes.
 
+use code_code_core::plugin::remote::TestsOf;
+
 use super::*;
 
 /// Back while a dialog is open closes the dialog, and only it.
@@ -54,6 +56,25 @@ fn opening_a_folder_adds_a_project_and_shows_its_pages(cx: &mut TestAppContext) 
     };
     assert_eq!(project.name, "web");
     fixture.tap("chat-back", cx);
+    fixture.wait(fixture.of_machine("{id}-project-1"), false, cx);
+}
+
+/// A copy the machine runs another one's tests on is no chat's: it opens on its files.
+#[gpui_kit::test]
+fn a_copy_tests_run_on_opens_on_its_files_without_a_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let of = TestsOf { computer: "me@laptop".into(), root: "/src/web".into(), branch: "main".into() };
+    fixture.machine.run_tests_of(&fixture.machine.home().join("web"), of);
+    fixture.tap(fixture.of_machine("{id}-project-1"), cx);
+    fixture.wait(destination("explorer"), false, cx);
+    assert!(fixture.shows(&destination("run"), cx));
+    for page in ["chat", "changes"] {
+        assert!(!fixture.shows(&destination(page), cx), "{page} shows on a copy");
+    }
+    fixture.tap(destination("run"), cx);
+    assert!(fixture.back(cx));
+    fixture.wait("explorer-package.json", false, cx);
+    assert!(fixture.back(cx));
     fixture.wait(fixture.of_machine("{id}-project-1"), false, cx);
 }
 

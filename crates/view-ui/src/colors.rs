@@ -18,3 +18,5 @@ pub const ADDED: u32 = 0x73c991;
 pub const DELETED: u32 = 0xc74e39;
 /// Files git sees as renamed.
 pub const RENAMED: u32 = 0x6fa8dc;
+/// Machines that run the tests of others, and the copies they run them on.
+pub const TEST_MACHINE: u32 = 0x5fb56a;

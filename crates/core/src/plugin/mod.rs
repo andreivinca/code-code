@@ -25,6 +25,7 @@ mod maker;
 mod registry;
 pub mod remote;
 mod run;
+mod test_machine;
 mod test_output;
 mod test_search;
 pub mod thread_workspace;
@@ -344,6 +345,12 @@ pub trait ProjectModel {
     fn command_for_group(&self, command: &str, group: &TestGroup) -> Option<String> {
         let tests: Vec<TestName> = group.tests.iter().map(|test| TestName { group: group.name.clone(), name: test.clone() }).collect();
         (!tests.is_empty()).then(|| self.command_for_tests(command, &tests))?
+    }
+
+    /// `command`, one of its test commands, as it runs in a copy of the project that a test
+    /// machine has: what a copy lacks (installed dependencies) comes first.
+    fn test_command_on_a_copy(&self, command: &str) -> String {
+        command.to_string()
     }
 
     /// The folders of its tools that may be missing from the `PATH`, where test commands

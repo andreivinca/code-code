@@ -8,10 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::events::TestRunId;
 use crate::plugin::{TestName, TestOutcome, TestPlace, TestReading};
 use crate::terminal::Exit;
+use super::output::{CommandOutput, TestOutput};
 use super::search::CommandProgress;
-
-/// How much of a run's output is kept: its end, where tools say what failed.
-const OUTPUT_KEPT: usize = 4 * 1024 * 1024;
 
 /// How a run ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,11 +22,15 @@ pub enum TestRunEnd {
     Stopped,
     /// It could not start, for this reason.
     NotStarted(String),
+    /// The test machine it ran on was lost before it ended, for this reason.
+    Interrupted(String),
 }
 
 /// Where a run is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TestRunState {
+    /// The project's files go to the test machine it runs on: so many bytes of so many.
+    Sending { sent: u64, total: u64 },
     /// It waits for its turn in the machine's queue.
     Queued,
     Running,
@@ -72,6 +74,8 @@ pub struct TestRunSummary {
     pub id: TestRunId,
     /// The command line it runs.
     pub command: String,
+    /// The test machine it runs on, by its name from the project's; `None` for the project's own.
+    pub on: Option<String>,
     pub state: TestRunState,
     /// How many runs of the machine go before it, while it waits.
     pub before: usize,
@@ -85,6 +89,8 @@ pub struct TestRunSummary {
     pub starting: Option<CommandProgress>,
     /// Whether some of its tests can be run again without the others.
     pub runs_single_tests: bool,
+    /// Whether its command printed something.
+    pub has_output: bool,
 }
 
 /// A test as the list of a run's tests shows it.
@@ -121,13 +127,12 @@ pub struct TestRun {
     id: TestRunId,
     command: String,
     dir: PathBuf,
+    on: Option<String>,
     state: TestRunState,
     cases: Vec<TestCase>,
     /// How many tests the command said it runs, as far as it did.
     expected: usize,
-    output: String,
-    /// Whether the start of the output was let go.
-    output_cut: bool,
+    output: CommandOutput,
     started: Option<Instant>,
     took: Option<Duration>,
     /// How many runs of the machine go before it.
@@ -141,16 +146,21 @@ impl TestRun {
             id: TestRunId::next(),
             command,
             dir,
+            on: None,
             state: TestRunState::Queued,
             cases: Vec::new(),
             expected: 0,
-            output: String::new(),
-            output_cut: false,
+            output: CommandOutput::default(),
             started: None,
             took: None,
             before: 0,
             ended_at_ms: None,
         }
+    }
+
+    /// It, on the test machine `machine`, where its files are still to go.
+    pub(super) fn on(self, machine: &str) -> Self {
+        Self { on: Some(machine.to_string()), state: TestRunState::Sending { sent: 0, total: 0 }, ..self }
     }
 
     pub fn id(&self) -> TestRunId {
@@ -167,6 +177,11 @@ impl TestRun {
         &self.dir
     }
 
+    /// The test machine it runs on, by its name from the project's; `None` for the project's own.
+    pub fn machine(&self) -> Option<&str> {
+        self.on.as_deref()
+    }
+
     pub fn state(&self) -> &TestRunState {
         &self.state
     }
@@ -175,7 +190,7 @@ impl TestRun {
     pub fn end(&self) -> Option<&TestRunEnd> {
         match &self.state {
             TestRunState::Ended(end) => Some(end),
-            TestRunState::Queued | TestRunState::Running => None,
+            TestRunState::Sending { .. } | TestRunState::Queued | TestRunState::Running => None,
         }
     }
 
@@ -204,12 +219,21 @@ impl TestRun {
 
     /// What the command printed: its end, when it is long ([`Self::is_output_cut`]).
     pub fn output(&self) -> &str {
-        &self.output
+        self.output.text()
     }
 
     /// Whether [`Self::output`] lacks its start.
     pub fn is_output_cut(&self) -> bool {
-        self.output_cut
+        self.output.is_cut()
+    }
+
+    /// Its output as a tab shows it.
+    pub(super) fn shown_output(&self) -> TestOutput {
+        TestOutput { id: self.id, command: self.command.clone(), printed: self.output.printed() }
+    }
+
+    pub(super) fn printed(&self) -> &CommandOutput {
+        &self.output
     }
 
     /// How long it runs or ran; `None` when it has not started.
@@ -217,8 +241,14 @@ impl TestRun {
         self.took.or_else(|| self.started.map(|started| started.elapsed()))
     }
 
+    /// `sent` bytes of the `total` of its files are on the test machine.
+    pub(super) fn sends(&mut self, sent: u64, total: u64) {
+        self.state = TestRunState::Sending { sent, total };
+    }
+
     /// It waits for `before` others.
     pub(super) fn wait_for(&mut self, before: usize) {
+        self.state = TestRunState::Queued;
         self.before = before;
     }
 
@@ -232,6 +262,7 @@ impl TestRun {
         TestRunSummary {
             id: self.id,
             command: self.command.clone(),
+            on: self.on.clone(),
             state: self.state.clone(),
             before: self.before,
             counts: self.counts(),
@@ -240,14 +271,14 @@ impl TestRun {
             took_ms: self.took.map(|took| took.as_millis() as u64),
             starting: self.starting(),
             runs_single_tests,
+            has_output: self.output.printed() > 0,
         }
     }
 
     /// How far the command is, while it runs and no test ended yet.
     fn starting(&self) -> Option<CommandProgress> {
         let started = self.started.filter(|_| self.state == TestRunState::Running && self.cases.is_empty())?;
-        let last_line = self.output.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or_default().to_string();
-        Some(CommandProgress { ran_ms: started.elapsed().as_millis() as u64, last_line })
+        Some(CommandProgress { ran_ms: started.elapsed().as_millis() as u64, last_line: self.output.last_line().to_string() })
     }
 
     /// How `test` ended, when it is one of its tests.
@@ -265,10 +296,7 @@ impl TestRun {
 
     /// The command printed `text`, which told `readings`.
     pub(super) fn heard(&mut self, text: &str, readings: Vec<TestReading>) {
-        self.output.push_str(text);
-        if self.output.len() > OUTPUT_KEPT {
-            self.cut_output();
-        }
+        self.output.push(text);
         for reading in readings {
             match reading {
                 TestReading::Expected(more) => self.expected += more,
@@ -281,15 +309,6 @@ impl TestRun {
                 }
             }
         }
-    }
-
-    /// Let the older half of the output go, up to the end of a line: cutting a little at
-    /// each line would move all of it each time.
-    fn cut_output(&mut self) {
-        let half = self.output.len() / 2;
-        let line_end = self.output.as_bytes()[half..].iter().position(|byte| *byte == b'\n').map_or(self.output.len(), |at| half + at + 1);
-        self.output.drain(..line_end);
-        self.output_cut = true;
     }
 
     /// The command ended by itself.
@@ -311,24 +330,12 @@ impl TestRun {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{OUTPUT_KEPT, TestRun, TestRunEnd};
+    use super::{TestRun, TestRunEnd};
     use crate::plugin::{TestName, TestOutcome, TestReading};
     use crate::terminal::Exit;
 
     fn run() -> TestRun {
         TestRun::new("check".into(), PathBuf::from("/p"))
-    }
-
-    #[test]
-    fn a_long_output_keeps_its_end_in_whole_lines() {
-        let mut run = run();
-        let line = format!("{}\n", "é".repeat(500));
-        for _ in 0..=OUTPUT_KEPT / line.len() {
-            run.heard(&line, Vec::new());
-        }
-        run.heard("last\n", Vec::new());
-        assert!(run.is_output_cut() && run.output().len() <= OUTPUT_KEPT);
-        assert!(run.output().starts_with('é') && run.output().ends_with("é\nlast\n"));
     }
 
     #[test]

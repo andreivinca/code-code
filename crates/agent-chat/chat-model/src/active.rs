@@ -54,14 +54,32 @@ impl ShownBefore {
 /// The most dots shown for the active threads; the others are counted after them.
 const MOST_DOTS: usize = 6;
 
+/// The machine a Lead leads the work on, which tells how the Lead looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeadOf {
+    Machine,
+    /// One that runs the tests of those that reach it.
+    TestMachine,
+}
+
+impl LeadOf {
+    /// The Lead of a machine, a `test_machine` or not.
+    pub fn of(test_machine: bool) -> Self {
+        match test_machine {
+            true => LeadOf::TestMachine,
+            false => LeadOf::Machine,
+        }
+    }
+}
+
 /// Selection is independent of the agent's status. The title bar marks the
 /// current thread after collecting dots from all projects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DotState {
     pub shown: bool,
     pub status: ThreadStatus,
-    /// Listed by a machine's Lead among the threads of other chats.
-    pub lead: bool,
+    /// The Lead that lists it among the threads of other chats, if one does.
+    pub lead: Option<LeadOf>,
     /// Its agent rests, and goes on by itself once what it waits for ends.
     pub waits: bool,
     unread: bool,
@@ -70,7 +88,7 @@ pub struct DotState {
 impl DotState {
     /// How `thread` stands, when it does not show and nothing in it is unread.
     pub fn of(thread: &Thread) -> Self {
-        Self { shown: false, status: thread.status, lead: false, waits: waited_by(thread).is_some(), unread: false }
+        Self { shown: false, status: thread.status, lead: None, waits: waited_by(thread).is_some(), unread: false }
     }
 
     pub fn can_close_as_idle(self) -> bool {
@@ -160,7 +178,7 @@ impl ActiveDot {
             workspace_revision: thread.workspace_revision,
             harness: thread.harness.as_str().to_string(),
             title: row_title(thread).to_owned(),
-            state: DotState { shown: false, status: ThreadStatus::Idle, lead: false, waits: false, unread: false },
+            state: DotState { shown: false, status: ThreadStatus::Idle, lead: None, waits: false, unread: false },
             waits_for: None,
             started_by: started_by(thread).cloned(),
         }
@@ -168,7 +186,13 @@ impl ActiveDot {
 
     /// It, as the chat `scope` lists it.
     fn listed_by(mut self, scope: &ChatScope) -> Self {
-        self.state.lead = *scope == ChatScope::Lead;
+        self.state.lead = (*scope == ChatScope::Lead).then_some(LeadOf::Machine);
+        self
+    }
+
+    /// It, when the Lead that lists it, if one does, is `of` such a machine.
+    pub fn with_lead(mut self, of: LeadOf) -> Self {
+        self.state.lead = self.state.lead.map(|_| of);
         self
     }
 }
@@ -507,7 +531,7 @@ mod tests {
 
     #[test]
     fn a_question_tells_more_than_work_an_error_and_what_is_unread() {
-        let idle = DotState { shown: false, status: ThreadStatus::Idle, lead: true, waits: false, unread: false };
+        let idle = DotState { shown: false, status: ThreadStatus::Idle, lead: Some(LeadOf::Machine), waits: false, unread: false };
         let unread = DotState { unread: true, ..idle };
         let goes_on = DotState { waits: true, ..idle };
         let [error, working, waiting] = [ThreadStatus::Error, ThreadStatus::Running, ThreadStatus::WaitingApproval].map(|status| DotState { status, ..idle });
@@ -522,7 +546,7 @@ mod tests {
 
     #[test]
     fn the_idle_dots_are_left_out_first() {
-        let idle = DotState { shown: false, status: ThreadStatus::Idle, lead: false, waits: false, unread: false };
+        let idle = DotState { shown: false, status: ThreadStatus::Idle, lead: None, waits: false, unread: false };
         let shown = DotState { shown: true, ..idle };
         let working = DotState { status: ThreadStatus::Running, ..idle };
         let waiting = DotState { status: ThreadStatus::WaitingApproval, ..idle };

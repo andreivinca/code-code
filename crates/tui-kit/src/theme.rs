@@ -43,6 +43,8 @@ pub const RUNNING: Color = rgb(0x4ec94e);
 pub const TAKEN: Color = rgb(0x4aa3ff);
 /// The Lead's crown.
 pub const GOLD: Color = rgb(0xe3b341);
+/// The flask of a test machine's Lead, and its threads.
+pub const TEST_MACHINE: Color = rgb(0x5fb56a);
 
 /// The color `hex` names as `0xRRGGBB`.
 pub const fn rgb(hex: u32) -> Color {

@@ -95,14 +95,14 @@ impl Shell {
     }
 
     /// The chat of the project shown, whose switch the title bar shows, and whether the
-    /// Chat panel shows it; every project listed, whose chats the panel keeps.
+    /// Chat panel shows it; every project listed, whose chats the panel keeps. A copy tests
+    /// run on has none.
     pub(super) fn chats(&self) -> (Option<ShownChat>, bool, Vec<ProjectRef>) {
         let ide = self.ide.read();
-        let active = ide.active().map(|ix| {
-            let project = &ide.projects()[ix];
-            ShownChat { project: project.reference(), dir: project.dir().to_string_lossy().into_owned(), index: ix }
-        });
-        (active, ide.chat_shown().is_some(), ide.projects().iter().map(ProjectEntry::reference).collect())
+        let active = ide.active().map(|ix| (ix, &ide.projects()[ix])).filter(|(_, project)| project.tests_of().is_none());
+        let active = active.map(|(index, project)| ShownChat { project: project.reference(), dir: project.dir().to_string_lossy().into_owned(), index });
+        let listed = ide.projects().iter().filter(|project| project.tests_of().is_none());
+        (active, ide.chat_shown().is_some(), listed.map(ProjectEntry::reference).collect())
     }
 
     /// Show the Chat panel with the chat of `project`, unless it shows it already.

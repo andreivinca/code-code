@@ -1,11 +1,11 @@
 //! Finding the project's tests before they run, the way its plugin does. A search that builds
-//! or installs takes its turn among the machine's test runs, and shows its output as they do.
+//! or installs takes its turn among the machine's test runs, and keeps its output as they do.
 
-use std::collections::VecDeque;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::output::{CommandOutput, TestOutput};
 use super::plain::plain_text;
 use super::process::{Heard, TestProcess};
 use super::{Workspace, wait_for_turn};
@@ -15,7 +15,7 @@ use crate::runtime::{self, Task, WeakModel};
 use crate::terminal::Exit;
 use crate::test_queue::Turn;
 
-/// How many of the last lines a search printed say why it failed.
+/// How many of the last lines a search printed that are not empty say why it failed.
 const REASON_LINES: usize = 40;
 
 /// What a search that was stopped says in place of a reason.
@@ -28,6 +28,15 @@ pub(super) struct TestFinder {
     /// Why the last search did not find them all.
     failure: Option<String>,
     under_way: Option<Search>,
+    /// What the command of the last search printed.
+    output: Option<SearchOutput>,
+}
+
+/// What the command of a search printed.
+struct SearchOutput {
+    id: TestRunId,
+    command: String,
+    printed: CommandOutput,
 }
 
 /// What a search found.
@@ -38,14 +47,12 @@ struct FoundTests {
 
 /// A search that waits or goes on. Dropping it ends its process and its turn.
 struct Search {
-    /// What its output's tab knows it by, as it does a run.
+    /// What its output is known by, as a run's is.
     id: TestRunId,
     /// How many runs of the machine go before it.
     before: usize,
     /// When its command started.
     started: Option<Instant>,
-    /// The last lines it printed that are not empty.
-    last_lines: VecDeque<String>,
     process: Option<TestProcess>,
     _turn: Option<Turn>,
     _task: Task<()>,
@@ -76,7 +83,7 @@ pub struct FoundSummary {
     /// How many tests have a name, and how many groups they and the others are in.
     pub tests: usize,
     pub groups: usize,
-    /// Whether the project's usual command can run one of the tests, or one of the groups, alone.
+    /// Whether the project's command can run one of the tests, or one of the groups, alone.
     pub runs_single_tests: bool,
     pub runs_groups: bool,
 }
@@ -90,6 +97,8 @@ pub struct TestSearchStatus {
     /// Why the last search did not find them all.
     pub failure: Option<String>,
     pub found: Option<FoundSummary>,
+    /// What the output of the last search is known by, when it has one.
+    pub output: Option<TestRunId>,
 }
 
 impl TestFinder {
@@ -105,31 +114,41 @@ impl TestFinder {
         self.under_way.as_mut().filter(|search| search.id == id)
     }
 
+    /// Where the search is that goes on, if any.
+    fn stage(&self) -> Option<TestSearchStage> {
+        let search = self.under_way.as_ref()?;
+        Some(match search.started {
+            None => TestSearchStage::Waiting(search.before),
+            Some(started) => TestSearchStage::Searching(CommandProgress {
+                ran_ms: started.elapsed().as_millis() as u64,
+                last_line: self.output.as_ref().map(|output| output.printed.last_line().to_string()).unwrap_or_default(),
+            }),
+        })
+    }
+
+    /// The output of search `id`, while it is kept.
+    fn output_mut(&mut self, id: TestRunId) -> Option<&mut SearchOutput> {
+        self.output.as_mut().filter(|output| output.id == id)
+    }
+
+    /// The output of search `id` as a tab shows it, while it is kept, and the text of it.
+    pub(super) fn output_of(&self, id: TestRunId) -> Option<(TestOutput, &CommandOutput)> {
+        let output = self.output.as_ref().filter(|output| output.id == id)?;
+        Some((TestOutput { id, command: output.command.clone(), printed: output.printed.printed() }, &output.printed))
+    }
+
     /// Whether the search `id` goes on.
-    pub(super) fn goes_on(&self, id: TestRunId) -> bool {
+    fn goes_on(&self, id: TestRunId) -> bool {
         self.under_way.as_ref().is_some_and(|search| search.id == id)
     }
 }
 
-impl Search {
-    fn stage(&self) -> TestSearchStage {
-        match self.started {
-            None => TestSearchStage::Waiting(self.before),
-            Some(started) => TestSearchStage::Searching(CommandProgress {
-                ran_ms: started.elapsed().as_millis() as u64,
-                last_line: self.last_lines.back().cloned().unwrap_or_default(),
-            }),
-        }
-    }
-
-    fn heard(&mut self, line: &str) {
-        if line.trim().is_empty() {
-            return;
-        }
-        if self.last_lines.len() == REASON_LINES {
-            self.last_lines.pop_front();
-        }
-        self.last_lines.push_back(line.trim_end().to_string());
+impl SearchOutput {
+    /// Why the command failed, as its last lines say.
+    fn reason(&self) -> String {
+        let mut last: Vec<&str> = self.printed.text().lines().rev().filter(|line| !line.trim().is_empty()).take(REASON_LINES).map(str::trim_end).collect();
+        last.reverse();
+        last.join("\n")
     }
 }
 
@@ -146,16 +165,16 @@ impl Workspace {
         let finder = &self.test_runs.finder;
         Some(TestSearchStatus {
             needs,
-            stage: finder.under_way.as_ref().map(Search::stage),
+            stage: finder.stage(),
             failure: finder.failure.clone(),
             found: finder.found.as_ref().map(|found| self.summary_of(found)),
+            output: finder.output.as_ref().filter(|output| output.printed.printed() > 0).map(|output| output.id),
         })
     }
 
     fn summary_of(&self, found: &FoundTests) -> FoundSummary {
-        let command = self.test_commands().into_iter().next();
         let named = found.groups.iter().find_map(|group| Some((group.name.as_str(), group.tests.first()?.as_str())));
-        let runs = |group: Option<&str>, test: Option<&str>| command.as_deref().is_some_and(|command| self.command_to_test(Some(command), group, test).is_ok());
+        let runs = |group: Option<&str>, test: Option<&str>| self.command_to_test(None, group, test).is_ok();
         FoundSummary {
             at_ms: found.at_ms,
             tests: found.groups.iter().map(|group| group.tests.len()).sum(),
@@ -165,10 +184,10 @@ impl Workspace {
         }
     }
 
-    /// The command that runs, of the tests `command` does (the project's usual one when
+    /// The command that runs, of the tests `command` does (the one chosen for the project when
     /// `None`), only those of `group`, or only `test`: in `group`, or wherever it was found.
     pub fn command_to_test(&self, command: Option<&str>, group: Option<&str>, test: Option<&str>) -> anyhow::Result<String> {
-        let command = self.test_command_or_usual(command)?;
+        let command = self.test_command_or_chosen(command)?;
         let model = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("There is no project to test here"))?.model();
         let found = self.found_tests();
         let only = match (group, test) {
@@ -214,23 +233,22 @@ impl Workspace {
                     let groups = runtime::background(look).await;
                     let _ = this.update(|workspace| workspace.test_search_ended(id, groups, None));
                 }
-                TestSearchBy::Command { line, reader } => run_search(this, id, line, reader, takes_turns).await,
+                TestSearchBy::Command { line, reader } => run_search(this, id, line, reader).await,
             }
         });
-        let search = Search { id, before: 0, started: None, last_lines: VecDeque::new(), process: None, _turn: turn, _task: task };
+        let search = Search { id, before: 0, started: None, process: None, _turn: turn, _task: task };
         self.test_runs.finder.under_way = Some(search);
+        self.test_runs.finder.output = None;
         self.changed();
         Ok(())
     }
 
     /// Stop the search for the project's tests, if one goes on.
     pub fn stop_finding_tests(&mut self) {
-        let Some(id) = self.test_runs.finder.under_way.as_ref().map(|search| search.id) else {
-            return;
-        };
-        self.test_runs.finder.stop();
-        self.finish_test_output(id, Exit::Killed);
-        self.changed();
+        if self.test_runs.finder.under_way.is_some() {
+            self.test_runs.finder.stop();
+            self.changed();
+        }
     }
 
     /// `before` runs go before search `id`.
@@ -248,16 +266,13 @@ impl Workspace {
         }
     }
 
-    /// Start the command `line` of search `id`, its output in the tests' tab when
-    /// `shows_output` is set.
-    fn start_search_command(&mut self, id: TestRunId, line: &str, shows_output: bool) -> anyhow::Result<smol::channel::Receiver<Heard>> {
+    /// Start the command `line` of search `id`.
+    fn start_search_command(&mut self, id: TestRunId, line: &str) -> anyhow::Result<smol::channel::Receiver<Heard>> {
+        self.test_runs.finder.output = Some(SearchOutput { id, command: line.to_string(), printed: CommandOutput::default() });
         let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("The project was closed"))?;
         let (process, heard) = TestProcess::start(line, project.dir(), &project.model().tool_dirs(), project.model().test_env())?;
         if let Some(search) = self.test_runs.finder.search(id) {
             search.process = Some(process);
-        }
-        if shows_output {
-            self.show_test_output(id);
         }
         self.start_looking(id);
         Ok(heard)
@@ -274,56 +289,48 @@ impl Workspace {
             let at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_millis() as i64);
             finder.found = Some(FoundTests { groups, at_ms });
         }
-        // A search whose output did not show says there what it failed with, unless that is
-        // the place of a run that goes on.
         if let Some(failure) = &failure
-            && self.test_output_tab(id).is_none()
-            && self.test_runs.active.is_empty()
+            && let Some(output) = finder.output_mut(id)
+            && output.printed.printed() == 0
         {
-            self.show_test_output(id);
-            self.feed_test_output(id, &format!("{failure}\n"));
+            output.printed.push(&format!("{failure}\n"));
         }
-        self.test_runs.finder.failure = failure;
+        finder.failure = failure;
+        self.show_printed(id);
+        self.changed();
+    }
+
+    /// The command of search `id` printed `lines`.
+    fn test_search_printed(&mut self, id: TestRunId, lines: &[String]) {
+        if let Some(output) = self.test_runs.finder.output_mut(id) {
+            lines.iter().for_each(|line| output.printed.push(&format!("{line}\n")));
+        }
+        self.show_printed(id);
         self.changed();
     }
 }
 
 /// Run the command `line` of search `id` of `workspace` to its end, for `reader`.
-async fn run_search(workspace: WeakModel<Workspace>, id: TestRunId, line: String, mut reader: Box<dyn TestListReader>, shows_output: bool) {
-    let heard = match workspace.update(|workspace| workspace.start_search_command(id, &line, shows_output)) {
+async fn run_search(workspace: WeakModel<Workspace>, id: TestRunId, line: String, mut reader: Box<dyn TestListReader>) {
+    let heard = match workspace.update(|workspace| workspace.start_search_command(id, &line)) {
         Ok(Ok(heard)) => heard,
         Ok(Err(error)) => {
-            let _ = workspace.update(|workspace| {
-                workspace.test_search_ended(id, Vec::new(), Some(format!("{error:#}")));
-                workspace.finish_test_output(id, Exit::Killed);
-            });
+            let _ = workspace.update(|workspace| workspace.test_search_ended(id, Vec::new(), Some(format!("{error:#}"))));
             return;
         }
         Err(_) => return,
     };
     let mut exit = None;
     while let Ok(first) = heard.recv().await {
-        let mut output = String::new();
         let mut lines = Vec::new();
         for heard in std::iter::once(first).chain(std::iter::from_fn(|| heard.try_recv().ok())) {
             match heard {
-                Heard::Line(line) => {
-                    output.push_str(&line);
-                    output.push('\n');
-                    lines.push(plain_text(&line).into_owned());
-                }
+                Heard::Line(line) => lines.push(plain_text(&line).into_owned()),
                 Heard::Ended(end) => exit = Some(end),
             }
         }
         lines.iter().for_each(|line| reader.read(line));
-        let taken = workspace.update(|workspace| {
-            workspace.feed_test_output(id, &output);
-            if let Some(search) = workspace.test_runs.finder.search(id) {
-                lines.iter().for_each(|line| search.heard(line));
-            }
-            workspace.changed();
-        });
-        if taken.is_err() {
+        if workspace.update(|workspace| workspace.test_search_printed(id, &lines)).is_err() {
             return;
         }
     }
@@ -335,10 +342,9 @@ async fn run_search(workspace: WeakModel<Workspace>, id: TestRunId, line: String
         if let Some(process) = search.process.take() {
             process.ended();
         }
-        let printed = search.last_lines.iter().cloned().collect::<Vec<_>>().join("\n");
+        let printed = workspace.test_runs.finder.output_mut(id).map(|output| output.reason()).unwrap_or_default();
         let failure = (exit != Exit::Code(0)).then(|| format!("`{line}` failed.\n\n{printed}").trim_end().to_string());
         workspace.test_search_ended(id, reader.found(), failure);
-        workspace.finish_test_output(id, exit);
     });
 }
 
@@ -350,7 +356,6 @@ mod tests {
     use crate::plugin::{TestGroup, TestSearchNeeds};
     use crate::project::Project;
     use crate::runtime::{self, Model};
-    use crate::terminal::TerminalKind;
     use crate::workspace::Workspace;
     use crate::workspace::test_support::{SampleProject, scratch_dir, workspace};
 
@@ -390,7 +395,6 @@ mod tests {
         assert_eq!(workspace.read().found_tests(), found);
         let status = workspace.read().test_search_status().unwrap();
         assert_eq!((status.failure, status.found.map(|found| (found.tests, found.groups))), (None, Some((3, 2))));
-        assert!(workspace.read().terminals().iter().any(|tab| tab.kind == TerminalKind::Tests), "a build's output shows");
 
         let dir = workspace.read().base_dir();
         std::fs::write(dir.join("broken"), "").unwrap();
@@ -398,6 +402,8 @@ mod tests {
         until(&workspace, is_over);
         let failure = workspace.read().test_search_status().unwrap().failure.unwrap();
         assert!(failure.ends_with("failed.\n\nunbuildable"), "{failure}");
+        let output = workspace.read().test_search_status().unwrap().output.expect("what it printed is kept");
+        assert_eq!(workspace.read().test_output_part(output, 0).unwrap().text, "unbuildable\n");
         assert_eq!(workspace.read().found_tests(), found);
     }
 

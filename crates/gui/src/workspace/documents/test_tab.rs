@@ -3,14 +3,14 @@
 
 use agent_chat_ui::theme::Palette;
 use code_code_core::paths;
-use code_code_core::plugin::{TestName, TestOutcome, TestPlace};
+use code_code_core::plugin::{TestName, TestPlace};
 use code_code_core::workspace::{Command, TestReport, TestsAgain, TestsAsked};
+use code_code_view_ui::test_runs::{about_test, test_mark, without_details};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Size, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::panels::tests::test_mark;
 use crate::theme;
 use crate::ui::buttons;
 use crate::workspace::WorkspaceView;
@@ -20,18 +20,9 @@ impl WorkspaceView {
     pub(in crate::workspace) fn render_test(&self, report: &TestReport, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let ending = report.ending.as_ref();
-        let (said, without_details) = match ending.map(|ending| ending.outcome) {
-            None => ("not run yet", "How it ends shows here once it runs."),
-            Some(TestOutcome::Passed) => ("passed", "What a test that passes prints is not shown by the command."),
-            Some(TestOutcome::Failed) => ("failed", "The command did not say what it printed."),
-            Some(TestOutcome::Ignored) => ("ignored", "The run left it out."),
-        };
-        let about = match report.test.group.is_empty() {
-            true => said.to_string(),
-            false => format!("{} · {said}", report.test.group),
-        };
+        let outcome = ending.map(|ending| ending.outcome);
         let printed = match ending.map(|ending| &ending.details).filter(|details| !details.is_empty()) {
-            None => div().text_sm().text_color(muted).child(without_details),
+            None => div().text_sm().text_color(muted).child(without_details(outcome)),
             Some(details) => div().font_family(cx.theme().mono_font_family.clone()).text_size(theme::MONO_FONT_SIZE).child(details.clone()),
         };
         v_flex()
@@ -44,7 +35,7 @@ impl WorkspaceView {
             .child(
                 h_flex()
                     .gap_3()
-                    .child(test_mark(ending.map(|ending| ending.outcome), &Palette::of(cx)))
+                    .child(test_mark(outcome, Size::XSmall, cx))
                     .child(
                         v_flex()
                             .flex_1()
@@ -55,7 +46,7 @@ impl WorkspaceView {
                                     .gap_2()
                                     .text_sm()
                                     .text_color(muted)
-                                    .child(div().flex_none().child(about))
+                                    .child(div().flex_none().child(about_test(report)))
                                     .children(ending.and_then(|ending| ending.place.clone()).map(|place| self.render_place(place, cx))),
                             ),
                     )

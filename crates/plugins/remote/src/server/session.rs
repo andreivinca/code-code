@@ -2,6 +2,7 @@
 //! what changes in the engine is sent to it.
 
 mod projects;
+mod sent_tests;
 #[cfg(test)]
 pub(super) mod tests;
 mod threads;
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 use code_code_core::Ide;
 use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
 use code_code_core::ide::{CloseReview, switch_checkout_branch};
-use code_code_core::plugin::remote::{AgentTools, Callers, Dismissal, RemoteProjectInfo, this_computer};
+use code_code_core::plugin::remote::{AgentTools, Caller, Callers, Dismissal, RemoteProjectInfo, this_computer};
 use code_code_core::runtime::{self, LocalFuture, Model, Task, WeakModel};
 use code_code_core::workspace::{Command, Navigate, Pending, Reply, Workspace};
 use code_code_remote_protocol::text::TextDelta;
@@ -30,6 +31,7 @@ use super::load;
 use super::tunnel::Tunnel;
 use super::window::ClientWindow;
 use crate::hosts::{Hosts, Reach};
+use sent_tests::ClientTests;
 use watches::WatchedTerminal;
 
 /// The least time between two sends: changes that come sooner after a send gather
@@ -62,6 +64,8 @@ pub(super) struct Session {
     ide: WeakModel<Ide>,
     /// Who the client is to this engine.
     frontend: FrontendId,
+    /// The client, as it said it is.
+    caller: Caller,
     /// Whether the client edits in tabs of its own.
     private_editors: bool,
     /// Whether the client asks its user what `ssh` asks here to reach a machine for it.
@@ -84,6 +88,8 @@ pub(super) struct Session {
     watched_machines: Watched<Vec<String>>,
     /// Who connects to this machine as the client last had it, while it watches that.
     watched_callers: Watched<Callers>,
+    /// Whether this machine is a test machine as the client last had it, while it watches that.
+    watched_test_machine: Watched<bool>,
     /// What says to the client how busy this machine is, while it watches that.
     load: Option<Task<()>>,
     /// The tunnels the client opened, by id.
@@ -94,6 +100,8 @@ pub(super) struct Session {
     chats: HashMap<u64, Chat>,
     /// The id of the next chat.
     next_chat: u64,
+    /// The tests the client sends here, by what it calls them.
+    tests: HashMap<u64, ClientTests>,
     /// The client's window, once it attached it.
     window: Option<Rc<ClientWindow>>,
     /// Whether changes are waiting to be sent.
@@ -122,6 +130,7 @@ impl Session {
         Self {
             ide,
             frontend,
+            caller: Caller::default(),
             private_editors: false,
             answers_ssh: false,
             navigation: None,
@@ -134,11 +143,13 @@ impl Session {
             watched_projects: Watched(None),
             watched_machines: Watched(None),
             watched_callers: Watched(None),
+            watched_test_machine: Watched(None),
             load: None,
             tunnels: HashMap::new(),
             next_tunnel: 1,
             chats: HashMap::new(),
             next_chat: 1,
+            tests: HashMap::new(),
             window: None,
             batching: false,
             last_flush: None,
@@ -186,6 +197,7 @@ impl Session {
     /// The client is gone, however it went.
     fn leave(&mut self) {
         self.detach_window();
+        self.tests.clear();
         let _ = self.ide.update(|ide| ide.client_gone(self.frontend));
     }
 
@@ -277,6 +289,7 @@ impl Session {
     fn welcome(&mut self, hello: Hello) -> bool {
         self.private_editors = hello.peer.speaks(PRIVATE_EDITORS);
         self.answers_ssh = hello.peer.speaks(TUNNEL_QUESTIONS);
+        self.caller = hello.caller.clone();
         let admitted = self.ide.update(|ide| ide.client_connected(self.frontend, hello.caller, hello.through));
         if matches!(admitted, Ok(false)) {
             self.send(ServerMessage::Dismissed(Dismissal::Blocked));
@@ -389,6 +402,29 @@ impl Session {
                 let changing = this.borrow().change_callers(change);
                 Self::answer_later(this, id, changing);
             }
+            Request::WatchTestMachine => Self::answer(this, id, |session| {
+                let is_one = session.is_test_machine()?;
+                let is_one = session.watched_test_machine.watch(is_one);
+                session.send(ServerMessage::TestMachine(is_one));
+                Ok(Response::Reply(Reply::Done))
+            }),
+            Request::SetTestMachine { on } => {
+                let changing = this.borrow().set_test_machine(on);
+                Self::answer_later(this, id, changing);
+            }
+            Request::OfferTests { tests, files } => Self::offer_tests(this, id, tests, files),
+            Request::SendTestFiles { tests, pieces } => {
+                let keeping = this.borrow().keep_test_files(tests, pieces);
+                Self::answer_later(this, id, keeping);
+            }
+            Request::RunTests { tests, sent } => {
+                let running = Self::run_tests(this, tests, sent);
+                this.borrow().respond(id, running);
+            }
+            Request::EndTests { tests } => Self::answer(this, id, |session| {
+                session.tests.remove(&tests);
+                Ok(Response::Reply(Reply::Done))
+            }),
             Request::OpenTunnel { machine, hello } => Self::answer(this, id, |session| session.open_tunnel(machine, hello)),
             Request::OpenChat => Self::answer(this, id, Self::open_chat),
             Request::Stop { discard } => Self::answer(this, id, |session| {
@@ -589,6 +625,7 @@ impl Session {
                 session.send_machines();
             }
             Event::CallersChanged => session.send_callers(),
+            Event::TestMachinesChanged => session.send_test_machine(),
             Event::OpenUrl(url) => {
                 if !session.attached.is_empty() {
                     session.send(ServerMessage::OpenUrl(url));

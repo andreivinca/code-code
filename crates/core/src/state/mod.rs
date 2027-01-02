@@ -4,6 +4,7 @@
 mod chats;
 mod panel;
 mod sessions;
+mod test_commands;
 mod window;
 
 use std::cell::RefCell;
@@ -18,12 +19,13 @@ use serde_json::Value;
 pub use chats::{ActiveChatThread, AwaitedTests, ChatAgentChoice, ChatThread, ChatThreadElsewhere, FollowedThread, ThreadSelection};
 pub use panel::{Panel, Side};
 pub use sessions::{ProjectState, legacy_path_key, path_key};
+pub use test_commands::{AddedTestCommands, TestCommandChange};
 pub use window::{ChangesLayout, RightPanelTab, WindowState};
 
 use crate::events::{Event, Events};
 use crate::kept_chats::KeptChats;
 use crate::paths;
-use crate::plugin::remote::Blocked;
+use crate::plugin::remote::{Blocked, TestsOf};
 
 /// The port the MCP server listens on when the state names none.
 pub const DEFAULT_MCP_PORT: u16 = 47811;
@@ -50,6 +52,9 @@ pub struct AppState {
     /// The code-codes kept out, in the order they were blocked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked: Vec<Blocked>,
+    /// Whether this machine runs the tests of the machines that reach it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test_machine: bool,
     /// How the window shows the engine.
     #[serde(flatten)]
     pub window: WindowState,
@@ -98,6 +103,9 @@ pub struct SavedProject {
     /// What brings a remote project back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<SavedRemote>,
+    /// Whose project it is a copy of, when a machine sent it to have its tests run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_of: Option<TestsOf>,
 }
 
 /// A remote machine or project as its plugin saved it.
@@ -119,6 +127,8 @@ enum SavedProjectForm {
         kind: String,
         #[serde(default)]
         remote: Option<SavedRemote>,
+        #[serde(default)]
+        tests_of: Option<TestsOf>,
     },
     Solution(PathBuf),
 }
@@ -126,8 +136,8 @@ enum SavedProjectForm {
 impl From<SavedProjectForm> for SavedProject {
     fn from(form: SavedProjectForm) -> Self {
         match form {
-            SavedProjectForm::Typed { path, kind, remote } => SavedProject { path, kind, remote },
-            SavedProjectForm::Solution(path) => SavedProject { path, kind: "dotnet".into(), remote: None },
+            SavedProjectForm::Typed { path, kind, remote, tests_of } => SavedProject { path, kind, remote, tests_of },
+            SavedProjectForm::Solution(path) => SavedProject { path, kind: "dotnet".into(), remote: None, tests_of: None },
         }
     }
 }
@@ -395,8 +405,8 @@ mod tests {
         let json = r#"{ "projects": ["/src/App.slnx", { "path": "/src/docs", "kind": "folder" }] }"#;
         let state: AppState = serde_json::from_str(json).unwrap();
         assert_eq!(state.projects, vec![
-            SavedProject { path: PathBuf::from("/src/App.slnx"), kind: "dotnet".into(), remote: None },
-            SavedProject { path: PathBuf::from("/src/docs"), kind: "folder".into(), remote: None },
+            SavedProject { path: PathBuf::from("/src/App.slnx"), kind: "dotnet".into(), remote: None, tests_of: None },
+            SavedProject { path: PathBuf::from("/src/docs"), kind: "folder".into(), remote: None, tests_of: None },
         ]);
         let saved: AppState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
         assert_eq!(saved.projects, state.projects);

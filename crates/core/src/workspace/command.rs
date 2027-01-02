@@ -10,7 +10,7 @@ use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
 use super::documents::describe_failures;
-use super::{CodePlace, DebugSection, FileView, GridEdit, RepoBranches, RepoChanges, RunState, SaveError, SearchResults, Step, SymbolReferences, TerminalAction, TestRow, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
+use super::{CodePlace, DebugSection, FileView, GridEdit, RepoBranches, RepoChanges, RunState, SaveError, SearchResults, Step, SymbolReferences, TerminalAction, TestOutputPart, TestRow, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
 use crate::document;
 use crate::events::{DocumentId, FrontendId, TerminalId, TestRunId};
@@ -161,6 +161,11 @@ pub enum Command {
     Tests { id: TestRunId, from: usize },
     /// Show the details of `test` in a tab: as it ended in run `id`, or last when `None`.
     OpenTest { id: Option<TestRunId>, test: TestName },
+    /// Show what the command of run or search `id` printed in the tab for that.
+    OpenTestOutput { id: TestRunId },
+    /// Answers [`Reply::TestOutput`]: the output of run or search `id`, from the byte numbered
+    /// `from` on, as much as goes at once.
+    TestOutput { id: TestRunId, from: usize },
     StopTestRun { id: TestRunId },
     /// Find the project's tests, without running them.
     FindTests,
@@ -217,6 +222,7 @@ pub enum Reply {
     Words(Vec<String>),
     Completions(Vec<Completion>),
     Tests(Vec<TestRow>),
+    TestOutput(TestOutputPart),
     FoundTests(Vec<TestGroup>),
 }
 
@@ -368,6 +374,8 @@ impl Workspace {
             Command::RefreshView { target } => return unit(self.refresh_view(target)),
             Command::Tests { id, from } => return done(self.tests_since(id, from).map(Reply::Tests)),
             Command::OpenTest { id, test } => return unit(self.open_test(id, &test)),
+            Command::OpenTestOutput { id } => return unit(self.open_test_output(id)),
+            Command::TestOutput { id, from } => return done(self.test_output_part(id, from).map(Reply::TestOutput)),
             Command::StopTestRun { id } => return unit(self.stop_test_run(id)),
             Command::FindTests => return unit(self.find_tests()),
             Command::StopFindingTests => self.stop_finding_tests(),

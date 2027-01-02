@@ -131,7 +131,7 @@ impl ThreadList {
             .child(dot(state, p))
             .children(agent_logo(&row.thread.harness, LOGO_SIZE, p))
             .child(v_flex().min_w_0().flex_1().gap(px(2.))
-                .child(div().id(part(row, "drawer-title")).test_support().truncate().text_size(px(14.)).when(row.thread.state.lead, |title| title.text_color(p.lead)).child(title.clone()))
+                .child(div().id(part(row, "drawer-title")).test_support().truncate().text_size(px(14.)).when_some(row.thread.state.lead, |title, of| title.text_color(p.lead_color(of))).child(title.clone()))
                 .child(h_flex().gap(px(8.)).text_size(px(12.)).text_color(p.muted_foreground)
                     .child(div().id(part(row, "drawer-branch")).test_support().min_w_0().flex_1().truncate().child(branch))
                     .child(h_flex().id(part(row, "drawer-changes")).test_support().flex_none().items_center().gap(px(4.))
@@ -160,7 +160,7 @@ impl ThreadList {
             .child(Icon::new(IconName::Clock).small().text_color(p.muted_foreground))
             .children(agent_logo(&row.thread.harness, LOGO_SIZE, p))
             .child(v_flex().min_w_0().flex_1().gap(px(2.))
-                .child(div().truncate().text_size(px(14.)).when(row.thread.state.lead, |title| title.text_color(p.lead)).child(title))
+                .child(div().truncate().text_size(px(14.)).when_some(row.thread.state.lead, |title, of| title.text_color(p.lead_color(of))).child(title))
                 .child(div().truncate().text_size(px(12.)).text_color(p.muted_foreground).child(chat)))
             .on_click(self.on_click(move |phone, window, cx| phone.select_thread(&key, window, cx)));
         self.with_menu(row, content)

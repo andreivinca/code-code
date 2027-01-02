@@ -268,6 +268,47 @@ pub(crate) fn ignored_under(dir: &Path, paths: &[PathBuf]) -> (Vec<PathBuf>, std
     (folders, files)
 }
 
+/// A file of a checkout, as Git lists it.
+pub(crate) struct CheckoutFile {
+    pub path: PathBuf,
+    pub executable: bool,
+    /// Whether it is the folder of a submodule.
+    pub is_submodule: bool,
+}
+
+/// The files below `dir`, in a checkout, that Git knows or would add, those deleted since too.
+pub(crate) fn files(dir: &Path) -> Result<Vec<CheckoutFile>, String> {
+    let known = git_bytes(dir, &["ls-files", "--stage", "-z"])?;
+    let added = git_bytes(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let entries = |out: &[u8]| -> Vec<Vec<u8>> { out.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()).map(<[u8]>::to_vec).collect() };
+    let mut files: Vec<CheckoutFile> = Vec::new();
+    for entry in entries(&known) {
+        // `<mode> <object> <stage>`, a tab, then the path.
+        let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
+            continue;
+        };
+        let path = dir.join(raw_path(&entry[tab + 1..]));
+        // A file in conflict is listed once for each version.
+        if files.last().is_none_or(|last| last.path != path) {
+            files.push(CheckoutFile { path, executable: entry.starts_with(b"100755"), is_submodule: entry.starts_with(b"160000") });
+        }
+    }
+    files.extend(entries(&added).iter().map(|name| CheckoutFile { path: dir.join(raw_path(name)), executable: false, is_submodule: false }));
+    Ok(files)
+}
+
+/// The path Git wrote as `name`, which on Unix may be no text.
+#[cfg(unix)]
+fn raw_path(name: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt as _;
+    PathBuf::from(std::ffi::OsStr::from_bytes(name))
+}
+
+#[cfg(not(unix))]
+fn raw_path(name: &[u8]) -> PathBuf {
+    native(&String::from_utf8_lossy(name))
+}
+
 /// Git prints `/` even on Windows; use the platform's separator so paths compare
 /// equal to the ones the explorer and the editor tabs hold.
 fn native(path: &str) -> PathBuf {

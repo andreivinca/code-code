@@ -16,6 +16,7 @@ pub mod machines;
 mod messages;
 pub mod screen;
 pub mod shell;
+pub mod test_files;
 pub mod text;
 mod version;
 mod wire;

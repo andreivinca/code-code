@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use agent_chat_ui::workspace::ShowActiveThreads;
 use code_code_core::agent_instructions;
+use code_code_core::ide::test_machine_label;
 use code_code_core::plugin::BuildScope;
 use code_code_core::plugin::remote::Opening;
 use code_code_core::state::{RightPanelTab, Side};
@@ -277,8 +278,9 @@ impl WorkspaceView {
         if self.refocus_palette::<CommandPalette>(window, cx) {
             return;
         }
-        let remotes = self.remote_commands.clone();
-        let others = remotes.iter().map(|remote| format!("Projects: {}", remote.label).into()).collect();
+        let adding = self.remote_commands.iter().map(|remote| (format!("Projects: {}", remote.label).into(), WorkspaceEvent::StartRemoteFlow(remote.kind)));
+        let switching = self.ide.read().is_test_machine(None).map(|is_one| (format!("Tests: {}", test_machine_label(is_one)).into(), WorkspaceEvent::SetTestMachine(!is_one)));
+        let (others, asked): (Vec<SharedString>, Vec<WorkspaceEvent>) = adding.chain(switching).unzip();
         let commands = CommandPalette::new(palette_commands(), others, window);
         self.show_palette(
             commands,
@@ -286,7 +288,7 @@ impl WorkspaceView {
                 this.focus_default(window, cx);
                 match choice {
                     CommandChoice::Action(action) => window.dispatch_action(action.boxed_clone(), cx),
-                    CommandChoice::Other(ix) => cx.emit(WorkspaceEvent::StartRemoteFlow(remotes[*ix].kind)),
+                    CommandChoice::Other(ix) => cx.emit(asked[*ix].clone()),
                 }
             },
             window,

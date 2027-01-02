@@ -206,6 +206,7 @@ impl Ide {
             }
             let mut state = self.state.borrow_mut();
             state.window.lead_machine = state.window.lead_machine.take().map(|lead| renamed(&lead, was, &name));
+            state.window.test_machines = std::mem::take(&mut state.window.test_machines).iter().map(|machine| renamed(machine, was, &name)).collect();
         }
         machine.connect();
         self.persist();
@@ -260,6 +261,7 @@ impl Ide {
     fn take_out_machine(&mut self, name: &str) {
         self.drop_machine(name);
         self.leave_machine(name);
+        self.state.borrow_mut().window.test_machines.retain(|machine| !is_within(machine, name));
         self.persist();
         self.changed();
     }

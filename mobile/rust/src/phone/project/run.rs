@@ -1,9 +1,11 @@
 //! A project's Run tab: the desktop's run toolbar (what runs and how, Run and
 //! Debug, or Restart and Stop), and the last lines its program wrote, read again
 //! every few seconds while the tab is shown. A project with nothing to run (a
-//! plain folder) says so, and has no toolbar.
+//! plain folder) says so, and has no toolbar. Beside it, for a project that has
+//! some, its tests ([`tests`]), on which one with nothing to run opens.
 
 mod menu;
+mod tests;
 
 use std::time::Duration;
 
@@ -16,9 +18,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window, div, px, rgb,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window, div, px, rgb,
 };
+use gpui_kit_material::icons::Icon as MaterialIcon;
 
+use self::tests::TestsView;
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
@@ -53,6 +57,16 @@ pub(super) struct RunView {
     terminals: Vec<Terminal>,
     /// The shell being opened.
     opening: Option<Task<()>>,
+    tests: Entity<TestsView>,
+    /// What the user chose to see; `None` for what the project has.
+    chosen: Option<Part>,
+}
+
+/// What the page shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Run,
+    Tests,
 }
 
 #[derive(Clone)]
@@ -68,7 +82,10 @@ enum Action {
 impl EventEmitter<Ask> for RunView {}
 
 impl RunView {
-    pub(super) fn new(machine: Entity<Machine>, target: Target) -> Self {
+    pub(super) fn new(machine: Entity<Machine>, target: Target, cx: &mut Context<Self>) -> Self {
+        let tests = cx.new(|_| TestsView::new(machine.clone(), target.clone()));
+        cx.subscribe(&tests, |_, _, ask: &Ask, cx| cx.emit(ask.clone())).detach();
+        cx.observe(&tests, |this, _, cx| this.tests_changed(cx)).detach();
         Self {
             machine,
             target,
@@ -83,12 +100,41 @@ impl RunView {
             changing: None,
             terminals: Vec::new(),
             opening: None,
+            tests,
+            chosen: None,
         }
+    }
+
+    /// What shows: what the user chose, else the tests of a project with nothing to run but
+    /// them, else the run.
+    fn part(&self, cx: &App) -> Part {
+        let has_nothing_to_run = self.status.as_ref().is_some_and(|status| status.run.is_none());
+        match self.chosen {
+            _ if !self.tests.read(cx).are_any() => Part::Run,
+            Some(chosen) => chosen,
+            None if has_nothing_to_run => Part::Tests,
+            None => Part::Run,
+        }
+    }
+
+    fn choose(&mut self, part: Part, cx: &mut Context<Self>) {
+        self.chosen = Some(part);
+        self.tests_changed(cx);
+    }
+
+    /// The tests changed, or what shows did: have them found when they show and that takes
+    /// only a moment.
+    fn tests_changed(&mut self, cx: &mut Context<Self>) {
+        if self.shown && self.part(cx) == Part::Tests {
+            self.tests.update(cx, |tests, cx| tests.find_unasked(cx));
+        }
+        cx.notify();
     }
 
     /// The user sees the tab, or no longer: read the run while they do.
     pub(super) fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
+        self.tests.update(cx, |tests, cx| tests.set_shown(shown, cx));
         match shown {
             true if self.polling.is_none() => self.poll(cx),
             true => {}
@@ -300,27 +346,58 @@ struct Read {
     session: Session,
 }
 
-impl Render for RunView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::of(cx);
+impl RunView {
+    /// The run, its output and the project's terminals.
+    fn program(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let state = match self.status.as_ref().map(|status| status.run.clone()) {
-            None => ui::note("Loading…", p.muted_foreground, &p).into_any_element(),
+            None => ui::note("Loading…", p.muted_foreground, p).into_any_element(),
             Some(None) => {
-                ui::note(format!("{} has nothing to run.", self.target.project.name), p.muted_foreground, &p).id("nothing-to-run").test_support().into_any_element()
+                ui::note(format!("{} has nothing to run.", self.target.project.name), p.muted_foreground, p).id("nothing-to-run").test_support().into_any_element()
             }
-            Some(Some(run)) => self.run(&run, &p, cx),
+            Some(Some(run)) => self.run(&run, p, cx),
         };
         let shown_lines = self.output.text.lines().count();
         let more = self.output.total_lines.saturating_sub(shown_lines);
         let output = v_flex()
-            .when(!self.output.title.is_empty(), |d| d.child(ui::section(self.output.title.to_uppercase(), &p)))
-            .when(more > 0, |d| d.child(ui::note(format!("The last {shown_lines} lines of {}.", self.output.total_lines), p.muted_foreground, &p)))
-            .when(!self.output.text.is_empty(), |d| d.child(ui::code(self.output.text.clone(), &p)));
-        let errors = [self.action_error.clone(), self.read_error.clone()].into_iter().flatten().map(|error| ui::note(error, p.danger, &p).id("run-error").test_support());
-        let terminals = self.seen.is_some().then(|| self.terminals(&p, cx));
-        let body = ui::page().child(state).children(errors).child(output).children(terminals);
-        let refresh = ui::header_button("refresh-run", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
-        let header = ui::header(Some(ui::back(cx)), format!("{} · Run", self.target.project.name), Some(refresh.into_any_element()), &p);
-        ui::screen("run", header, body)
+            .when(!self.output.title.is_empty(), |d| d.child(ui::section(self.output.title.to_uppercase(), p)))
+            .when(more > 0, |d| d.child(ui::note(format!("The last {shown_lines} lines of {}.", self.output.total_lines), p.muted_foreground, p)))
+            .when(!self.output.text.is_empty(), |d| d.child(ui::code(self.output.text.clone(), p)));
+        let errors = [self.action_error.clone(), self.read_error.clone()].into_iter().flatten().map(|error| ui::note(error, p.danger, p).id("run-error").test_support());
+        let terminals = self.seen.is_some().then(|| self.terminals(p, cx));
+        ui::page().child(state).children(errors).child(output).children(terminals)
+    }
+
+    /// The switch between the run and the tests, for a project that has some.
+    fn parts(&self, part: Part, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let parts = [(Part::Run, "show-run", icon(IconName::Play), "Run"), (Part::Tests, "show-tests", icon(IconName::FlaskConical), "Tests")];
+        let switch = ui::icon_segments("run-parts", "What to show", part, parts, cx.listener(|this, part: &Part, _, cx| this.choose(*part, cx)));
+        self.tests.read(cx).are_any().then(|| switch.into_any_element())
+    }
+}
+
+/// `icon` as Material's buttons take it.
+fn icon(icon: IconName) -> MaterialIcon {
+    MaterialIcon::new(icon.path())
+}
+
+impl Render for RunView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::of(cx);
+        let part = self.part(cx);
+        let name = match part {
+            Part::Run => "Run",
+            Part::Tests => "Tests",
+        };
+        // The tests need no Refresh: they are read again each second or two.
+        let refresh = (part == Part::Run).then(|| {
+            let refresh = ui::header_button("refresh-run", IconName::RefreshCw, "Refresh", &p);
+            refresh.on_click(cx.listener(|this, _, _, cx| this.refresh(cx))).into_any_element()
+        });
+        let end = refresh.into_iter().chain(self.parts(part, cx));
+        let header = ui::header(Some(ui::back(cx)), format!("{} · {name}", self.target.project.name), end, &p);
+        match part {
+            Part::Run => ui::screen("run", header, self.program(&p, cx)),
+            Part::Tests => v_flex().size_full().child(header).child(div().flex_1().min_h_0().child(self.tests.clone())),
+        }
     }
 }

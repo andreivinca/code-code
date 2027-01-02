@@ -13,6 +13,7 @@ pub use threads::{Family, families, in_family_order, started_by};
 pub use active::{ActiveList, SwitchRow, ThreadSearch, ThreadSwitch, drawer_button, thread_buttons};
 
 use self::threads::Screen;
+use crate::active::{LeadOf, lead_icon};
 use crate::items::render_row;
 use crate::model_picker::SheetPage;
 use crate::press::ClaimsPress as _;
@@ -186,8 +187,9 @@ const CHAT_TITLE_SIZE: gpui_kit::Pixels = px(18.);
 #[derive(Clone)]
 struct ChatTitle {
     text: SharedString,
-    /// Whether the chat is a Lead's: its title and crown are golden, and the chat gilded.
-    lead: bool,
+    /// The Lead whose chat it is, if it is one's: its mark is beside the title, and its color
+    /// on both and over the chat.
+    lead: Option<LeadOf>,
 }
 
 impl ChatTitle {
@@ -199,7 +201,7 @@ impl ChatTitle {
             .min_w_0()
             .gap_3()
             .items_center()
-            .when(self.lead, |title| title.text_color(p.lead).child(Icon::new(IconName::Crown).size(CHAT_TITLE_SIZE).flex_none()))
+            .when_some(self.lead, |title, of| title.text_color(p.lead_color(of)).child(Icon::new(lead_icon(of)).size(CHAT_TITLE_SIZE).flex_none()))
             .child(text.role(gpui_kit::Role::Heading).aria_label(self.text).test_support())
     }
 }
@@ -318,17 +320,17 @@ impl ChatView {
 
     /// Title the chat `text` from now on, above the list of threads and in a thread's
     /// header: a phone's names the project whose chat it is, or the computer whose
-    /// `lead` it is.
-    pub fn set_title(&mut self, text: impl Into<SharedString>, lead: bool) {
+    /// `lead` it is, drawn as such a machine's.
+    pub fn set_title(&mut self, text: impl Into<SharedString>, lead: Option<LeadOf>) {
         self.title = Some(ChatTitle { text: text.into(), lead });
     }
 
-    /// The colors of the chat: gilded when its title says it is a Lead's.
+    /// The colors of the chat: with a touch of the Lead's when its title says it is a Lead's.
     fn palette(&self, cx: &gpui_kit::App) -> Palette {
         let p = Palette::of(cx);
-        match self.title.as_ref().is_some_and(|title| title.lead) {
-            true => p.gilded(),
-            false => p,
+        match self.title.as_ref().and_then(|title| title.lead) {
+            Some(of) => p.tinted(of),
+            None => p,
         }
     }
 

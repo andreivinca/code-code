@@ -40,8 +40,8 @@ pub struct DocumentId(u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TerminalId(u64);
 
-/// Identifies a test run, also once it ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Identifies a test run, also once it ended; one asked for later is greater.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TestRunId(u64);
 
 /// Identifies a frontend of the engine: a window, or a window of another machine
@@ -82,7 +82,7 @@ impl TerminalId {
 }
 
 impl TestRunId {
-    pub(crate) fn next() -> Self {
+    pub fn next() -> Self {
         Self(next_id())
     }
 }
@@ -103,6 +103,9 @@ pub enum Event {
     /// Who connects to this machine, or to another one that says it, changed
     /// ([`Ide::callers`](crate::Ide::callers), [`RemoteMachine::callers`](crate::plugin::remote::RemoteMachine::callers)).
     CallersChanged,
+    /// This machine, or another one that says it, became a test machine, or no longer is one
+    /// ([`Ide::is_test_machine`](crate::Ide::is_test_machine)).
+    TestMachinesChanged,
     /// The connection of client `frontend` is to end, for what `dismissal` says.
     ClientDismissed { frontend: FrontendId, dismissal: Dismissal },
     /// Something a workspace holds changed; its frontends read it again.

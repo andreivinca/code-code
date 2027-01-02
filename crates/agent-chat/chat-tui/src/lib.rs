@@ -17,7 +17,7 @@ mod work;
 
 pub use action::{Action, PopupOf};
 pub use chat::Chat;
-pub use popup::{NO_THREADS, RING_TURNS, dot, dot_of};
+pub use popup::{NO_THREADS, RING_TURNS, dot, dot_of, lead_mark};
 pub use agent_chat_connect::Where;
 pub use store::{ChatDefaults, ConnState, Conversation, Delivery, Kept, News, Outgoing, ShownGit, Store, StoreEvent};
 

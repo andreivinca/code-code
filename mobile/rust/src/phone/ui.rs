@@ -18,7 +18,7 @@ pub(super) use code_code_touch_kit::icon_segments;
 pub(super) use self::data::item_icon;
 pub(super) use self::forms::{action, actions, card, choice, code, field, group_label, main_button, switch_field};
 pub(super) use self::navigation::{back, colored_button, count_badge, header, header_button, header_row, drawn_action, icon_action, round_button};
-pub(super) use self::project::{disclosure, folder_icon, tile, tree, tree_row, widest_tree_row};
+pub(super) use self::project::{disclosure, folder_icon, tests_tile, tile, tree, tree_row, widest_tree_row};
 
 /// Sabra2's spacing scale (its `SabraSpacing`): every padding and gap of the
 /// phone's screens is one of these steps.

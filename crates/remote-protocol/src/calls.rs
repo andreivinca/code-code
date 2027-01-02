@@ -6,9 +6,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use code_code_core::plugin::remote::{CallerChange, MachineChange, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
+use code_code_core::plugin::remote::{CallerChange, MachineChange, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, SentTests};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
+use code_code_core::sent_files::{FileList, Piece};
 use serde_json::Value;
 
 use crate::messages::{Listing, Request, Response};
@@ -126,6 +127,32 @@ pub fn watch_callers() -> Call<()> {
 /// Do what `change` says about one that connects to the machine.
 pub fn change_callers(change: CallerChange) -> Call<()> {
     Call::new(Request::ChangeCallers { change }, Wait::Quick, done)
+}
+
+/// Have the machine say whether it is a test machine, now and each time that changes.
+pub fn watch_test_machine() -> Call<()> {
+    Call::new(Request::WatchTestMachine, Wait::Quick, done)
+}
+
+/// Make the machine a test machine, or no longer one.
+pub fn set_test_machine(on: bool) -> Call<()> {
+    Call::new(Request::SetTestMachine { on }, Wait::Quick, done)
+}
+
+/// Offer a test machine the files `files` lists, for the tests called `tests`: the hashes of
+/// those it lacks.
+pub fn offer_tests(tests: u64, files: FileList) -> Call<Vec<String>> {
+    Call::new(Request::OfferTests { tests, files }, Wait::Slow, holding!(Response::MissingFiles))
+}
+
+/// Send `pieces` of the files offered for `tests`.
+pub fn send_test_files(tests: u64, pieces: Vec<Piece>) -> Call<()> {
+    Call::new(Request::SendTestFiles { tests, pieces: pieces.into_iter().map(Into::into).collect() }, Wait::Slow, done)
+}
+
+/// Run `sent` on the files offered for `tests`.
+pub fn run_tests(tests: u64, sent: SentTests) -> Call<()> {
+    Call::new(Request::RunTests { tests, sent }, Wait::Quick, done)
 }
 
 /// What is in the folder at `path` there, else in the home folder.

@@ -1,132 +1,140 @@
-//! The top of the Tests panel: where the tests run and with which command, what runs them and
-//! finds them, and how the search for them stands.
-
-use std::time::Duration;
+//! The top of the Tests panel: where the tests run, what finds them, and how the search for them
+//! stands.
 
 use agent_chat_model::items::human_duration;
 use agent_chat_model::reports::local_time_ms;
 use agent_chat_ui::theme::Palette;
 use code_code_chat::test_runs::TestRunState as Standing;
-use code_code_core::plugin::TestSearchNeeds;
-use code_code_core::workspace::{CommandProgress, FoundSummary, TestRunState, TestSearchStage, TestSearchStatus};
+use code_code_core::workspace::{CommandProgress, FoundSummary, TestSearchStage, TestSearchStatus};
+use code_code_view_ui::test_runs::{counted, find_label, finding, mark, nothing_known, place, search_failed};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{TestsEvent, TestsPanel, mark, note};
-use crate::ui::buttons;
+use super::{TestsEvent, TestsPanel, note};
+use crate::ui::{buttons, panel_header};
 
 /// What the machine the tests run on is called when it is the one of the window.
 const THIS_MACHINE: &str = "This machine";
 
 impl TestsPanel {
-    /// Where the tests run, with which command, and the buttons that run them and find them.
+    /// Where the tests run and what runs them, in the panel's header, with what finds them again
+    /// once they were found.
     pub(super) fn render_controls(&self, cx: &mut Context<Self>) -> Div {
-        let place = self.workspace.upgrade().and_then(|workspace| workspace.location()).unwrap_or_else(|| THIS_MACHINE.to_string());
-        let mono = cx.theme().mono_font_family.clone();
-        v_flex()
-            .flex_none()
-            .px_3()
-            .py_2()
-            .gap_2()
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .text_sm()
-                    .child(Icon::new(AssetIcon::Monitor).small().flex_none().text_color(cx.theme().muted_foreground))
-                    .child(div().min_w_0().truncate().child(place)),
-            )
-            .child(div().font_family(mono).child(Input::new(&self.command).small()))
-            .child(h_flex().gap_2().child(self.render_run(cx)).children(self.render_find(cx)))
+        let find = self.list.known().found().is_some().then(|| self.render_find(cx)).flatten();
+        panel_header::header(cx)
+            .px_1()
+            .gap_1()
+            .text_sm()
+            .child(div().min_w_0().overflow_hidden().child(self.render_machine(cx)))
+            .child(div().flex_1())
+            .children(find)
+            .child(self.render_run(cx))
     }
 
-    /// The button that runs all the tests of the command.
-    fn render_run(&self, cx: &mut Context<Self>) -> Button {
-        let count = self.found_summary().map(|found| found.tests).filter(|count| *count > 0 && self.typed_command(cx).is_none());
-        let label = match count {
-            Some(1) => "Run 1 Test".to_string(),
-            Some(count) => format!("Run {count} Tests"),
-            None => "Run Tests".to_string(),
-        };
-        buttons::accent_button(Button::new("run-tests"), cx).icon(AssetIcon::FlaskConical).label(label).on_click(cx.listener(|this, _, _, cx| this.run_all(cx)))
+    /// What finds the tests, under the header until they were found.
+    pub(super) fn render_first_find(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let find = self.list.known().found().is_none().then(|| self.render_find(cx)).flatten()?;
+        Some(h_flex().px_3().py_2().child(find))
     }
 
-    /// The button that finds the tests, finds them again, or stops that.
-    fn render_find(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let search = self.search.as_ref()?;
+    /// What `machine`, a test machine by its name from the project's (the project's own for
+    /// `None`), is called, and its icon.
+    pub(super) fn place(&self, machine: Option<&str>) -> (AssetIcon, String) {
+        let location = self.workspace.upgrade().and_then(|workspace| workspace.location());
+        let machines = self.ide.read().test_machines_of(location.as_deref());
+        place(machine, location.as_deref().unwrap_or(THIS_MACHINE), &machines)
+    }
+
+    /// The machine the tests run on, and the menu of those they can.
+    fn render_machine(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let location = self.workspace.upgrade().and_then(|workspace| workspace.location());
+        let machines = self.ide.read().test_machines_of(location.as_deref());
+        let (icon, place) = self.place(self.list.known().machine.as_deref());
+        let (own_icon, own) = self.place(None);
+        let choices: Vec<(Option<String>, AssetIcon, String)> = std::iter::once((None, own_icon, own))
+            .chain(machines.iter().map(|(name, label)| (Some(name.clone()), AssetIcon::FlaskConical, label.clone())))
+            .collect();
+        let (panel, chosen) = (cx.weak_entity(), self.list.known().machine.clone());
+        buttons::ghost_button(Button::new("tests-machine"), cx).small().h(buttons::BUTTON_SIZE).icon(icon).label(place).tooltip("Where the Tests Run").dropdown_caret(true).dropdown_menu(move |menu, _, _| {
+            let menu = choices.iter().fold(menu, |menu, (machine, icon, label)| {
+                let (panel, picked) = (panel.clone(), machine.clone());
+                let item = PopupMenuItem::new(label.clone()).icon(Icon::new(*icon)).checked(*machine == chosen);
+                menu.item(item.on_click(move |_, _, cx| {
+                    let _ = panel.update(cx, |_, cx| cx.emit(TestsEvent::ChooseMachine(picked.clone())));
+                }))
+            });
+            match choices.len() {
+                1 => menu.separator().item(PopupMenuItem::new("No test machine is connected").disabled(true)),
+                _ => menu,
+            }
+        })
+    }
+
+    /// The button that finds the tests, or stops that; only an icon once they were found.
+    fn render_find(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let search = self.list.known().search.as_ref()?;
         if search.stage.is_some() {
-            let stop = buttons::filled_button(Button::new("stop-finding-tests"), cx).icon(Icon::new(AssetIcon::Square).text_color(Palette::of(cx).danger)).label("Stop");
-            return Some(stop.on_click(cx.listener(|_, _, _, cx| cx.emit(TestsEvent::StopFinding))).into_any_element());
+            let icon = Icon::new(AssetIcon::Square).text_color(Palette::of(cx).danger);
+            let stop = match search.found {
+                Some(_) => buttons::icon_button("stop-finding-tests", icon, "Stop", cx),
+                None => buttons::filled_button(Button::new("stop-finding-tests"), cx).icon(icon).label("Stop"),
+            };
+            return Some(stop.on_click(cx.listener(|_, _, _, cx| cx.emit(TestsEvent::StopFinding))));
         }
-        let label = match search.needs {
-            TestSearchNeeds::Nothing => "Find Tests",
-            TestSearchNeeds::Build => "Build and Find Tests",
-            TestSearchNeeds::Install => "Install and Find Tests",
-        };
-        let find = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TestsEvent::Find));
-        Some(match &search.found {
+        let label = find_label(search.needs);
+        let find = match &search.found {
             Some(found) => {
                 let found_at = local_time_ms(found.at_ms).map(|time| format!("{label} Again, Found at {time}"));
-                let button = buttons::icon_button("find-tests", AssetIcon::RotateCw, found_at.unwrap_or_else(|| label.to_string()), cx);
-                div().ml_auto().child(button.on_click(find)).into_any_element()
+                buttons::icon_button("find-tests", AssetIcon::RotateCw, found_at.unwrap_or_else(|| label.to_string()), cx)
             }
-            None => buttons::filled_button(Button::new("find-tests"), cx).icon(AssetIcon::Search).label(label).on_click(find).into_any_element(),
-        })
+            None => buttons::filled_button(Button::new("find-tests"), cx).icon(AssetIcon::Search).label(label),
+        };
+        Some(find.on_click(cx.listener(|_, _, _, cx| cx.emit(TestsEvent::Find))))
     }
 
     /// How the search for the tests stands while it goes on, or why it did not find them all.
     pub(super) fn render_search(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let search = self.search.as_ref()?;
-        let border = cx.theme().border;
-        let told = match (&search.stage, &search.failure) {
+        let search = self.list.known().search.as_ref()?;
+        Some(match (&search.stage, &search.failure) {
             (Some(TestSearchStage::Waiting(before)), _) => {
                 let waits = format!("Waiting for its turn · {before} before it");
-                h_flex().px_3().py_2().gap_2().text_sm().child(mark(Standing::Queued, &Palette::of(cx))).child(waits)
+                h_flex().px_3().py_2().gap_2().text_sm().child(mark(Standing::Queued, cx)).child(waits)
             }
             (Some(TestSearchStage::Searching(progress)), _) => {
-                let doing = match search.needs {
-                    TestSearchNeeds::Nothing => "Finding the tests…",
-                    TestSearchNeeds::Build => "Building to find the tests…",
-                    TestSearchNeeds::Install => "Installing to find the tests…",
-                };
-                self.render_command_progress(doing, progress, cx)
+                self.render_command_progress(finding(search.needs), progress, cx)
             }
             (None, Some(failure)) => self.render_failure(search, failure, cx),
             (None, None) => return None,
-        };
-        Some(told.flex_none().border_t_1().border_color(border))
+        })
     }
 
     /// That the last search did not find all the tests, with what shows why.
     fn render_failure(&self, search: &TestSearchStatus, failure: &str, cx: &mut Context<Self>) -> Div {
-        let title = match search.found {
-            Some(_) => "Not all tests were found",
-            None => "The tests were not found",
-        };
         let reason = failure.lines().next().unwrap_or_default().to_string();
         h_flex()
             .px_3()
             .py_2()
             .gap_2()
             .text_sm()
-            .child(mark(Standing::Stopped, &Palette::of(cx)))
+            .child(mark(Standing::Stopped, cx))
             .child(
                 v_flex()
                     .id("find-tests-failure")
                     .test_support()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().child(title))
+                    .child(div().truncate().child(search_failed(search)))
                     .child(div().truncate().text_xs().text_color(cx.theme().muted_foreground).child(reason)),
             )
-            .children(self.render_show_output(cx))
+            .children(search.output.map(|output| self.render_show_output(output, cx)))
     }
 
     /// What a command does before it tells of a test: `doing`, for how long, over its last line.
     pub(super) fn render_command_progress(&self, doing: &str, progress: &CommandProgress, cx: &App) -> Div {
-        let ran = Duration::from_millis(progress.ran_ms) + self.synced_at.elapsed();
+        let ran = self.list.ran(progress);
         v_flex()
             .px_3()
             .py_2()
@@ -135,7 +143,7 @@ impl TestsPanel {
                 h_flex()
                     .gap_2()
                     .text_sm()
-                    .child(mark(Standing::Running, &Palette::of(cx)))
+                    .child(mark(Standing::Running, cx))
                     .child(format!("{doing} {}", human_duration(ran.as_secs() as i64 * 1000))),
             )
             .child(
@@ -144,47 +152,13 @@ impl TestsPanel {
     }
 
     /// What heads the tests found while no run shows.
-    pub(super) fn render_found(&self, found: &FoundSummary, cx: &App) -> AnyElement {
-        let counted = match (found.tests, found.groups) {
-            (0, 0) => "No tests were found".to_string(),
-            (0, 1) => "1 test file, whose tests show as they run".to_string(),
-            (0, files) => format!("{files} test files, whose tests show as they run"),
-            (1, _) => "1 test".to_string(),
-            (tests, _) => format!("{tests} tests"),
-        };
-        let time = local_time_ms(found.at_ms).map(|time| format!(" · found at {time}"));
-        div()
-            .id("tests-found")
-            .test_support()
-            .flex_none()
-            .px_3()
-            .py_1p5()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .text_xs()
-            .text_color(cx.theme().muted_foreground)
-            .child(format!("{counted}{}", time.unwrap_or_default()))
-            .into_any_element()
+    pub(super) fn render_found(&self, found: &FoundSummary, cx: &App) -> Div {
+        let told = div().id("tests-found").test_support().child(counted(found));
+        div().px_3().py_1p5().text_xs().text_color(cx.theme().muted_foreground).child(told)
     }
 
     /// What stands in place of the tests before any is known.
-    pub(super) fn render_nothing_known(&self, cx: &App) -> Div {
-        let text = match self.search.as_ref().map(|search| (search.needs, search.stage.is_some() || search.failure.is_some())) {
-            Some((_, true)) => return div(),
-            Some((TestSearchNeeds::Nothing, _)) => "The tests are not known yet.",
-            Some((TestSearchNeeds::Build, _)) => "The tests are not known yet. Finding them builds the project, without running any.",
-            Some((TestSearchNeeds::Install, _)) => "The tests are not known yet. Finding them installs the project's dependencies first, without running any.",
-            None => "The tests show here as they run.",
-        };
-        note(text, cx)
-    }
-
-    /// How far the command is that tells of no test yet: the run shown, or the search.
-    pub(super) fn command_progress(&self) -> Option<&CommandProgress> {
-        let searching = self.search.as_ref().and_then(|search| match &search.stage {
-            Some(TestSearchStage::Searching(progress)) => Some(progress),
-            _ => None,
-        });
-        searching.or_else(|| self.run_shown().filter(|run| run.state == TestRunState::Running)?.starting.as_ref())
+    pub(super) fn render_nothing_known(&self, cx: &App) -> Option<Div> {
+        nothing_known(self.list.known().search.as_ref()).map(|text| note(text, cx))
     }
 }

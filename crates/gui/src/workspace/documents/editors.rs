@@ -27,19 +27,21 @@ use lsp_types::{CompletionContext, CompletionItem, CompletionItemKind, Completio
 use crate::workspace::WorkspaceView;
 use super::code_lens::CodeLens;
 use super::image_tab::{self, Picture};
+use super::output_tab::OutputView;
 use crate::panels::find_bar::FindBar;
 use crate::theme;
 use crate::ui::icons;
 
 /// What a document's tab shows: a file to edit, a file's git changes (read-only), a
 /// plugin's view (a table's rows) or the details of a test, which are drawn from the workspace's state,
-/// or an image.
+/// an image, or the output of the tests.
 pub(in crate::workspace) enum DocView {
     Editor(Entity<EditorState>),
     Diff(Entity<DiffState>),
     View(ViewTarget),
     Image(Picture),
     Test,
+    TestOutput(OutputView),
 }
 
 /// The view of one document.
@@ -90,7 +92,7 @@ impl DocEditor {
     pub(in crate::workspace) fn editor(&self) -> Option<&Entity<EditorState>> {
         match &self.view {
             DocView::Editor(editor) => Some(editor),
-            DocView::Diff(_) | DocView::View(_) | DocView::Image(_) | DocView::Test => None,
+            DocView::Diff(_) | DocView::View(_) | DocView::Image(_) | DocView::Test | DocView::TestOutput(_) => None,
         }
     }
 
@@ -148,6 +150,7 @@ impl Editors {
         match &doc.view {
             DocView::Editor(editor) => editor.update(cx, |e, cx| e.focus(window, cx)),
             DocView::Diff(state) => state.read(cx).focus_handle(cx).focus(window, cx),
+            DocView::TestOutput(output) => output.editor().update(cx, |editor, cx| editor.focus(window, cx)),
             DocView::View(_) | DocView::Image(_) | DocView::Test => {}
         }
     }
@@ -163,6 +166,14 @@ impl Editors {
         };
         *shown = picture;
         true
+    }
+
+    /// The output document `id`'s tab shows, when it shows one.
+    pub(super) fn output_mut(&mut self, id: DocumentId) -> Option<&mut OutputView> {
+        match &mut self.0.get_mut(&id)?.view {
+            DocView::TestOutput(output) => Some(output),
+            _ => None,
+        }
     }
 
     /// Make the editors draw the marks again after they changed.
@@ -196,7 +207,7 @@ impl Editors {
     }
 
     /// Apply what others changed in document `id`: its text (the engine, or another
-    /// window), its caret, whether its language server goes to definitions (it
+    /// window), or how much an output has, its caret, whether its language server goes to definitions (it
     /// may have been renamed), and how it shows a file that can be shown rendered.
     fn take_changes(&mut self, model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) {
         let Some(view) = self.0.get_mut(&id) else {
@@ -217,6 +228,10 @@ impl Editors {
             (doc.path.clone(), text, cursor, workspace.goes_to_definitions(id))
         };
         view.path.clone_from(&path);
+        let printed = model.read().document(id).and_then(|doc| doc.test_output().cloned());
+        if let (DocView::TestOutput(output), Some(printed)) = (&mut view.view, printed) {
+            output.read_more(model, id, &printed, window, cx);
+        }
         if let Some((revision, theirs, shown)) = text {
             view.text_revision = revision;
             match (&view.view, shown) {
@@ -250,13 +265,14 @@ impl Editors {
     }
 }
 
-/// What a document shows, copied out of the engine; a view and a test are read where they are drawn.
+/// What a document shows, copied out of the engine; a view and a test are read where they are drawn, and an output in parts.
 enum Shown {
     Text(String),
     Diff(Option<String>),
     View,
     Image,
     Test,
+    TestOutput,
 }
 
 impl Shown {
@@ -267,6 +283,7 @@ impl Shown {
             Content::View(_) => Shown::View,
             Content::Image => Shown::Image,
             Content::Test(_) => Shown::Test,
+            Content::TestOutput(_) => Shown::TestOutput,
         }
     }
 }
@@ -325,6 +342,11 @@ fn open(
         }
         Shown::View => DocEditor::new(path, DocView::View(ViewTarget::Document(id)), None, text_revision, None, Vec::new()),
         Shown::Test => DocEditor::new(path, DocView::Test, None, text_revision, None, Vec::new()),
+        Shown::TestOutput => {
+            let output = OutputView::new(window, cx);
+            let find_bar = cx.new(|cx| FindBar::for_editor(output.editor().clone(), window, cx));
+            DocEditor::new(path, DocView::TestOutput(output), Some(find_bar), text_revision, None, Vec::new())
+        }
         Shown::Image => {
             image_tab::load(model, id, &path, text_revision, cx);
             DocEditor::new(path, DocView::Image(Picture::Loading), None, text_revision, None, Vec::new())

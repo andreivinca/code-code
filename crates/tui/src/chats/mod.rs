@@ -11,7 +11,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use agent_chat_model::active::{ActiveDot, DotState, ThreadSet};
+use agent_chat_model::active::{ActiveDot, DotState, LeadOf, ThreadSet};
 use agent_chat_model::closing::ClosingThreads;
 use agent_chat_model::outbox::Outbox;
 use agent_chat_model::scope::{ChatScope, CreationState};
@@ -181,7 +181,8 @@ impl Chats {
     fn follow_project(&mut self, selection: Option<ChatSelection>) {
         let (active, visible) = {
             let ide = self.ide.read();
-            (ide.active().map(|ix| (ix, self.opening_of_project(&ide.projects()[ix]))), ide.chat_shown().is_some())
+            let active = ide.active().filter(|&ix| ide.projects()[ix].tests_of().is_none());
+            (active.map(|ix| (ix, self.opening_of_project(&ide.projects()[ix]))), ide.chat_shown().is_some())
         };
         let project = active.as_ref().map(|(ix, _)| self.ide.read().projects()[*ix].reference());
         let before = std::mem::replace(&mut self.shown, project.clone().filter(|_| visible));
@@ -304,8 +305,13 @@ impl Chats {
             _ => ("Chat", "Open a project first: its chat's agents work in its folder."),
         };
         let pointer = painter.pointer;
+        let lead = {
+            let ide = self.ide.read();
+            LeadOf::of(ide.is_known_test_machine(ide.lead_machine().map(|machine| machine.name()).as_deref()))
+        };
         match self.chat_in(panel) {
             Some(chat) => {
+                chat.set_lead(lead);
                 if let Some(caret) = chat.draw(painter.buffer, area, pointer, has_keyboard) {
                     painter.caret = Some(caret);
                 }
@@ -346,7 +352,9 @@ impl Chats {
 
     fn of_lead(&self, machine: &Option<String>, set: ThreadSet) -> Vec<ActiveDot> {
         let home = self.ide.read().lead_dir(machine.as_deref());
-        home.map(|home| self.of_chat(&self.opening_of_lead(machine.clone(), home.to_string_lossy().into_owned()), set)).unwrap_or_default()
+        let threads = home.map(|home| self.of_chat(&self.opening_of_lead(machine.clone(), home.to_string_lossy().into_owned()), set)).unwrap_or_default();
+        let of = LeadOf::of(self.ide.read().is_known_test_machine(machine.as_deref()));
+        threads.into_iter().map(|thread| thread.with_lead(of)).collect()
     }
 
     /// The threads of `set` of the chat `opening` opens.

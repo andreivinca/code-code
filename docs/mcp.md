@@ -125,15 +125,18 @@ work on workpc. Every tool that acts on a project takes it.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `list_projects` | none | Each project's name, path, kind (`dotnet`, `nodejs`, `go`, `rust` or `folder`), branch, `host` (the machine a remote project runs on, else `null`), active/loaded flags and state (`idle`, `building`, `running`, `not loaded`). |
+| `list_projects` | none | Each project's name, path, kind (`dotnet`, `nodejs`, `go`, `rust` or `folder`), branch, `host` (the machine a remote project runs on, else `null`), `tests_of` (`computer`, `root` and `branch`, when it is a copy another machine sent to run its tests on; such a copy has no chat), active/loaded flags and state (`idle`, `building`, `running`, `not loaded`). |
 | `get_status` | `project` | Project path and kind, status text, `language_server` while the project's language server starts, loads or indexes (`language`, `work`, `message`, `percentage`), open files, terminal tabs (including stable IDs and input capabilities), `bottom_panel` (all tabs and Debug sections), `navigation` (current location and available history directions), and `run`: its `state`, what it `starts`, `how`, the run menu's `options` (each section with its choices, `id`, `label`, `selected`), the plugin's `details` (for .NET: solution, startup projects, `project_details`, `launch_profile_details`; for Node.js: `package`, `package_manager`, `script`, `scripts`, `dependencies_installed`; for Go: `module`, `main_packages`, `startup`, `configuration`, `go`; for Rust: `workspace_root`, `target_dir`, `packages` with their `programs` (binaries and examples, each with its `choice` id), `startup`, `configuration`, `cargo`) and the last build's counts. |
 | `build` | `project`, `target` (`all` or `startup`), `rebuild`, `severity` (`all`, `error` or `warning`; default all), `max_diagnostics` (default 200), `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project`, `severity`, `max_diagnostics` | Build report of the last build. |
 | `find_tests` | `project`, `group` and `match` (only the tests of that group, or whose names have that text), `refresh` (default false: those found before), `wait` (default true), `timeout_seconds` (default 600) | The project's tests without running them: `state` (`found`, `queued`, `searching`, `failed`), `count`, `groups` (each a package, class or file, with its `count` and `tests`), `found_at_ms` and `failure`, why not all were found. A file whose tests are not known has the `count` null. More than 200 tests are only counted, unless a `group` or a `match` is given. See [Testing](#testing) for what finding them takes. |
-| `run_tests` | `project`, `command` (default the usual one of the project's kind, see [Testing](#testing)), `group` and `test` for only those of the tests `find_tests` found; or `again` (a `run_id`) with `failed` or `test` for only some of its tests | Saves the documents and runs the command in the project's folder, once the runs asked for before it on the machine ended. Returns at once: `run_id`, `state` and `wakes_you`. Only some of a run's tests run again when its command is a plain one of those. |
-| `list_test_runs` | `project` | `runs`, those that wait or run and the last 20 that ended, each with `run_id`, `state` (`queued`, `running`, `passed`, `failed`, `stopped`, `not_started`), `command`, `passed`, `failed`, `ignored` and `expected`; and `commands`, those known to test the project. |
+| `run_tests` | `project`, `command` (default the one chosen for the project, else the usual one of its kind, see [Testing](#testing)), `group` and `test` for only those of the tests `find_tests` found; or `again` (a `run_id`) with `failed` or `test` for only some of its tests; `on` (`here`, or a [test machine](#test-machines); default the one chosen for the project) | Saves the documents and runs the command in the project's folder, or on a test machine on a copy of its files as they are, once the runs asked for before it on that machine ended. Returns at once: `run_id`, `state` and `wakes_you`. Only some of a run's tests run again when its command is a plain one of those. |
+| `list_test_runs` | `project` | `runs`, those that wait or run and the last 20 that ended, each with `run_id`, `state` (`sending`, `queued`, `running`, `passed`, `failed`, `stopped`, `not_started`, `interrupted`), `on` (the test machine; null on the project's own), `command`, `passed`, `failed`, `ignored` and `expected`; `commands`, those known to test the project; `command`, the one that runs unless a run names another; and `tests_run_on`, the machine chosen for it. |
 | `get_test_run` | `project`, `run_id` (default the last asked for), `lines` (default 0), `wait` (default false), `timeout_seconds` (default 600) | As `list_test_runs`, with `exit_code`, `took_ms`, `failures` (at most 50: `group`, `name`, `details`, each cut to its start) and `reason`, the end of the output when it failed and no test did. `lines` adds `output`, the last lines printed. |
 | `stop_test_run` | `project`, `run_id` (default the last asked for) | Ends the run with all it started, or takes it out of the queue. |
+| `choose_test_machine` | `project`, `on` (required: `here`, or a [test machine](#test-machines)) | The project's tests run there from now on, whoever runs them. Remembered. Returns `tests_run_on`. |
+| `choose_test_command` | `project`, `command` (required), `replaces` (the added command it takes the place of) | The project's tests run with this command from now on, unless a run names another. A new one is added to the project's commands. Remembered. Returns `command` and `commands`. |
+| `remove_test_command` | `project`, `command` (required) | Takes an added command out. When it was the one chosen, the usual one of the project's kind runs again; that one cannot be removed. Returns `command` and `commands`. |
 | `start` | `project`, `options`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. Optionally choose run options in the same call (as `set_run_options`); choices are remembered. With `wait`, returns after the build: either the apps are running or the errors. |
 | `restart` | `project`, `options`, `debug`, `wait`, `timeout_seconds` | Validate optional run options, then stop and start. |
 | `stop` | `project` | Ends the build and all started apps; returns the build report. |
@@ -159,6 +162,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `navigate_back` / `navigate_forward` | `project` | Alt+Left / Alt+Right within that project's editor history. Defaults to the selected project; specifying a project selects it first. Returns `moved`, `location` (`path`, 1-based `line` and character `column`, or null), `can_go_back`, and `can_go_forward`. Empty history returns `moved: false`. Histories are separate for every project. |
 | `reveal_in_explorer` | `path` (default: the active file), `project` | Selects the file in the explorer, its folders opened and its row scrolled into view, as Sync with Active Document (Ctrl+[) does, and switches the UI to its project. Returns `revealed` (the file) and `project`. |
 | `open_test` | `test` (required, a test's name), `run_id` (default the last asked for), `project` | Shows the details of that test in an editor tab, as clicking it in the Tests panel does: how it ended in the run, where it failed and what it printed, and then how it ends in the runs to come. One that is not in the last run but was found shows too. Returns `run_id`, `group` and `test`. |
+| `open_test_output` | `run_id` (default what was asked for last and printed something, a run or a search for the tests), `project` | Shows what the command of that run printed, and goes on printing, in an editor tab, as **Show Output** in the Tests panel does. The tab then shows the output of the runs to come. Returns `run_id`. Read it yourself with `get_test_run` and `lines`. |
 | `set_breakpoints` | `project`, `path` (required), `lines` (required, 1-based; empty removes) | Replaces the file's breakpoints; running debuggers get them at once. Returns all breakpoints. |
 | `list_breakpoints` | `project` | Each file with breakpoints and its lines. |
 | `get_debug_state` | `project`, `frame` (default 0), `depth` (default 1), `wait` (default false), `timeout_seconds` (default 30) | Debug state (below). With `wait`, returns once an app pauses or debugging ends, or at the timeout. |
@@ -267,7 +271,7 @@ agents to use them only to show the user something.
 What a project shows is the engine's, so every window of the project follows it, on any machine:
 `open_file`, `navigate_back` / `navigate_forward`, `reveal_in_explorer`, `select_terminal`,
 `move_terminal`, `select_terminal_text`, `set_bottom_panel_visibility`, `move_file_tab`, `set_file_view`,
-`open_test`, `move_project`, `open_agent_instructions`, `open_project_memory` and `select_view`.
+`open_test`, `open_test_output`, `move_project`, `open_agent_instructions`, `open_project_memory` and `select_view`.
 
 How a window lays itself out is the window's own. These tools act on the window of this machine,
 the desktop or the terminal UI, that the user used last, whatever project a call names, and fail
@@ -327,6 +331,22 @@ ended and what it printed.
 `find_tests` asks the project's kind for its tests, whatever command runs them. For Rust, .NET and Go it builds
 them, so it waits for its turn among the runs. For Node.js it only installs the dependencies, when they are
 missing. Jest and `node --test` name only the test files, and Go no subtests: those are known once they run.
+
+##### Test machines
+
+A test machine is a code-code that runs the tests of the machines that reach it. `set_test_machine` (`on`,
+required) makes this machine one, or the one given as `machine`; `list_machines` says which are
+(`test_machine`). `run_tests` with `on`, or `choose_test_machine` for every run from then on, has a
+project's tests run there. `on` names the machine as the project's own machine reaches it: for a project on
+`workpc`, its `buildbox` is `buildbox`, not `workpc/buildbox`.
+
+- The machine gets the files as they are when the run is asked for, what is not committed too, without what Git
+  ignores. Only what it lacks is sent (`state` `sending`, with `sent_percent`).
+- It runs the command in its own queue, in a copy it keeps for the next run. It lists the copy among
+  its projects, with `tests_of`. Closing that project deletes the copy.
+- One that cannot be reached, or is no test machine, ends the run as `not_started`. It does not run elsewhere.
+- When the connection is lost meanwhile the run ends as `interrupted`, and stops there.
+- `find_tests` looks for the tests on the project's own machine.
 
 #### Working together
 
@@ -449,7 +469,8 @@ argument like them, and are rejected for a project of another kind. The .NET plu
 `total_bytes` of its `memory` and of the `disk` its home folder is on, measured in the last 30 seconds; null while it is not online, or
 when its code-code is too old to say), whether it is expanded in the Projects panel (`expanded`), whether
 the Lead panel shows its Lead (`lead_shown`), how many of its projects are listed, and the
-project files its plugins open (`opens`: `kind` and menu `label`, once it said). It gives
+project files its plugins open (`opens`: `kind` and menu `label`, once it said), and whether it is a
+[test machine](#test-machines) (`test_machine`; null while it is not online, or when its code-code is too old to say; `test_machine_here` for this one). It gives
 this machine's name too (`this_computer`), how busy it is (`load_here`, as `load`, measured for
 the call; null when it can't be measured), and whether its Lead shows (`lead_shown_here`). `clients`
 are the connections to this machine's code-code now, from other machines, phones and its own

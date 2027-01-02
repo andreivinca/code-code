@@ -29,6 +29,8 @@ mod project_picker;
 mod requests;
 mod subagent;
 mod terminal;
+mod test;
+mod test_output;
 mod thread_form;
 mod ui;
 
@@ -239,7 +241,7 @@ impl Render for Phone {
         let p = Palette::of(cx);
         // What the system covers continues the page of the screen shown.
         let page = match self.place() {
-            Some(Place::Lead { .. }) => agent_chat_ui::theme::Palette::of(cx).gilded().page,
+            Some(Place::Lead { machine, .. }) => agent_chat_ui::theme::Palette::of(cx).tinted(self.fleet.read(cx).lead_of(&machine, cx)).page,
             _ => p.background,
         };
         let covered = window.insets().effective();

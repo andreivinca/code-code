@@ -253,12 +253,12 @@ mod tests {
 
     /// The chat of the solution of `/api` on `machine`.
     fn api(machine: &str) -> ChatKey {
-        ChatKey::project(machine, &RemoteProjectInfo { name: "Api".into(), path: "/api/Api.slnx".into(), dir: "/api".into(), kind: "dotnet".into(), detail: "main".into() })
+        ChatKey::project(machine, &RemoteProjectInfo { name: "Api".into(), path: "/api/Api.slnx".into(), dir: "/api".into(), kind: "dotnet".into(), detail: "main".into(), tests_of: None })
     }
 
     /// The chat of the folder `/web` on `machine`.
     fn web(machine: &str) -> ChatKey {
-        ChatKey::project(machine, &RemoteProjectInfo { name: "web".into(), path: "/web".into(), dir: "/web".into(), kind: "folder".into(), detail: String::new() })
+        ChatKey::project(machine, &RemoteProjectInfo { name: "web".into(), path: "/web".into(), dir: "/web".into(), kind: "folder".into(), detail: String::new(), tests_of: None })
     }
 
     fn thread(id: &str, unread: bool) -> ActiveThread {
@@ -299,7 +299,7 @@ mod tests {
     /// have, which the project's own folder is without.
     #[test]
     fn a_chat_knows_its_folder_however_the_host_spells_it() {
-        let project = RemoteProjectInfo { name: "api".into(), path: r"C:\work\api\api.sln".into(), dir: r"C:\work\api".into(), kind: "dotnet".into(), detail: "main".into() };
+        let project = RemoteProjectInfo { name: "api".into(), path: r"C:\work\api\api.sln".into(), dir: r"C:\work\api".into(), kind: "dotnet".into(), detail: "main".into(), tests_of: None };
         let chat = ChatKey::project("pc", &project);
         let folder = |root: &str| Project { id: loft_protocol::ProjectId("1".into()), name: "api".into(), root_path: root.into(), created_at_ms: 0, defaults: Default::default(), icon: None };
         assert!(chat.in_folder(&folder(r"\\?\C:\work\api")));

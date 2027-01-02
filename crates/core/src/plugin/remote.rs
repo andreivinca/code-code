@@ -24,9 +24,11 @@ use crate::events::{Events, FrontendId, WorkspaceId};
 use crate::ide::{ProjectRef, ThreadBinding};
 pub use crate::plugin::callers::{Blocked, Caller, CallerChange, Callers, Connected, Dismissal};
 pub use crate::plugin::machine_load::{LoadBar, LoadRefresh, MachineLoad, Usage};
+pub use crate::plugin::test_machine::{OfferedTests, SentTests, TestsHeard, TestsOf, TestsThere};
 use crate::plugin::view::{Form, FormValues};
 use crate::plugin::{PreparedThread, ThreadChoices};
 use crate::runtime::{LocalFuture, Model};
+use crate::sent_files::FileList;
 use crate::workspace::{Command, Pending, WorkspaceState};
 
 /// A kind of remote machine: how to find one, reach it, and bring it back after a restart.
@@ -185,6 +187,17 @@ pub trait RemoteMachine {
     /// Have it do what `change` says about one that connects to it.
     fn change_callers(&self, change: CallerChange) -> LocalFuture<anyhow::Result<()>>;
 
+    /// Whether it runs the tests of the machines that reach it, as it last said
+    /// ([`Event::TestMachinesChanged`](crate::events::Event::TestMachinesChanged)); `None` while
+    /// not connected, until it has said, or when its code-code is too old to.
+    fn is_test_machine(&self) -> Option<bool>;
+
+    /// Have it run the tests of the machines that reach it from now on, or no longer.
+    fn set_test_machine(&self, on: bool) -> LocalFuture<anyhow::Result<()>>;
+
+    /// Offer it the files `list` lists, to run tests on: refused unless it is a test machine.
+    fn offer_tests(&self, list: FileList) -> LocalFuture<anyhow::Result<OfferedTests>>;
+
     /// Says each time it removed this machine from those that connect to it: this one is to
     /// take it out of those it added. Asked once, when the engine takes the machine.
     fn removals(&self) -> Receiver<()>;
@@ -338,6 +351,9 @@ pub struct RemoteProjectInfo {
     pub kind: String,
     /// Its git branch.
     pub detail: String,
+    /// Whose project it is a copy of, when a machine sent it to have its tests run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_of: Option<TestsOf>,
 }
 
 /// The thread a copy of a thread's workspace of a remote project is attached as, and the

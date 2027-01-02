@@ -1,13 +1,16 @@
 [package]
 name = "code-code-view-ui"
-description = "The grids and texts plugins show, and the tabs of a run's results, shared by desktop and mobile"
+description = "The grids and texts plugins show, the tabs of a run's results and the lists of tests, shared by desktop and mobile"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+agent-chat-model.workspace = true
+agent-chat-ui.workspace = true
 anyhow.workspace = true
+code-code-chat.workspace = true
 code-code-core.workspace = true
 code-code-touch-kit.workspace = true
 gpui-kit.workspace = true

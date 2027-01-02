@@ -1009,7 +1009,8 @@ Short records of choices that are not obvious from the code. Newest last.
   its turn and is woken once, in its own thread, with the report. The engine saves who waits for
   which run, so after a restart it can tell them that it was interrupted. Windows get a run's
   state and counts with the workspace, and ask for its tests from where they left off, and for the details of one
-  when it opens, so a run of thousands of tests stays light to follow.
+  when it opens, so a run of thousands of tests stays light to follow. What the command prints is asked for the same way, in parts, by the tab
+  of the editor area that shows it. It is no terminal tab: a run would open one by itself under the files, and its text would be kept twice.
 - **Finding them:** each plugin says how its tests are found before they run and what that needs (`ProjectModel::test_search`):
   nothing, a build or an install. Only a search that needs nothing starts unasked. One that builds waits for
   its turn among the runs, since two builds of one project would block each other.
@@ -1034,3 +1035,20 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Consequences:** it keeps a code-code out, not a person: who has ssh access still has it, and could
   delete the identity. A code-code from before this is known by its name only: it can be blocked, not removed. Its
   connections to others are not in the graph.
+
+## D-52 A test machine runs the tests of others on copies it lists as projects
+
+- **Context:** tests load the machine people work on, and cannot tell how the code does on another system. A
+  project may not be in Git, and its changes are seldom committed when they are tested.
+- **Decision:** any code-code becomes a test machine with a switch kept there. A project's tests run on
+  one its own machine reaches, at any depth, as its people or an agent choose. That machine is offered the list of
+  the files with their hashes and sent what it lacks (`sent_files`); it makes a copy for each
+  checkout, lists it as a project with `tests_of`, and runs the command in its own queue. For the project that asked, the run is one of its own whose
+  lines come from elsewhere, so the Tests tab, the report and waking the agent are the same.
+- **Alternatives:** Git or rsync leave out projects not in Git or machines without them
+  ([others](test-machines.md#other-ways-considered)). A list of runs beside the projects would need its own
+  views of files, tests and output, which a project has.
+- **Consequences:** machines are still seen downward only: a test machine cannot call back, so a run that
+  lacks a file or Git's history fails there. A run ends with the connection, and nothing runs elsewhere when the machine cannot be
+  reached. Copies stay until they are closed, with no limit on their disk space yet. The messages are additions: an older code-code
+  refuses them, and never says it is a test machine.

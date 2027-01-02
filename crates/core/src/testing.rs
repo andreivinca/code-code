@@ -63,7 +63,7 @@ impl RemoteStub {
 
     /// The folder project at `path` of `machine`.
     pub fn project(machine: &str, path: &str) -> RemoteProject {
-        let info = RemoteProjectInfo { name: "project".into(), path: path.into(), dir: path.into(), kind: FOLDER_KIND.into(), detail: String::new() };
+        let info = RemoteProjectInfo { name: "project".into(), path: path.into(), dir: path.into(), kind: FOLDER_KIND.into(), detail: String::new(), tests_of: None };
         RemoteProject { info, workspace: Self::new(machine) }
     }
 

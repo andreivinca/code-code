@@ -110,7 +110,7 @@ impl Ide {
         }
         self.selection.active = Some(ix);
         self.tell_core_shown(ix);
-        if local.is_some() && self.plugins.works_in_files(&self.projects[ix].kind) {
+        if local.is_some() && self.projects[ix].tests_of.is_none() && self.plugins.works_in_files(&self.projects[ix].kind) {
             let project = &mut self.projects[ix];
             project.detail = describe(&project.path);
         }
@@ -148,14 +148,19 @@ impl Ide {
     }
 
     /// The project whose chat the window's Chat panel shows: the project shown, while
-    /// the panel shows; `None` while it is hidden.
+    /// the panel shows; `None` while it is hidden, and for a copy tests run on, which has
+    /// no chat.
     pub fn chat_shown(&self) -> Option<usize> {
-        self.selection.active.filter(|_| self.window().chat_shown)
+        self.selection.active.filter(|&ix| self.window().chat_shown && self.projects[ix].tests_of.is_none())
     }
 
     /// Show the project at `ix` with its chat in the window's Chat panel, open at
-    /// `thread` when one is given, or hide the panel for `None`; remembered.
+    /// `thread` when one is given, or hide the panel for `None`; remembered. Fails for a
+    /// copy tests run on, which has no chat.
     pub fn show_chat(&mut self, ix: Option<usize>, thread: Option<String>) -> anyhow::Result<()> {
+        if let Some(project) = ix.and_then(|ix| self.projects.get(ix)) {
+            project.expect_chat()?;
+        }
         if let Some(ix) = ix
             && self.selection.active != Some(ix)
         {

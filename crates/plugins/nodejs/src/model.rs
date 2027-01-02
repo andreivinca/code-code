@@ -220,6 +220,15 @@ impl ProjectModel for NodeProject {
         }]
     }
 
+    /// Without the install the sender's project needed, with the one the copy does.
+    fn test_command_on_a_copy(&self, command: &str) -> String {
+        let command = command.strip_prefix(&self.install_first()).unwrap_or(command);
+        match self.needs_install() {
+            true => format!("{}{command}", self.install_first()),
+            false => command.to_string(),
+        }
+    }
+
     fn test_reader(&self, command: &str) -> Option<Box<dyn TestReader>> {
         Some(self.test_runner(command)?.reader(command, self.tests_root()))
     }
@@ -288,5 +297,26 @@ impl ProjectModel for NodeProject {
             "scripts": scripts,
             "dependencies_installed": !self.needs_install(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use code_code_core::testing::Scratch;
+
+    use super::*;
+
+    #[test]
+    fn a_copy_installs_what_it_lacks_whatever_the_project_had() {
+        let scratch = Scratch::new("tests-on-a-copy");
+        fs::write(scratch.0.join("package.json"), r#"{ "scripts": { "test": "jest" }, "devDependencies": { "jest": "^30" } }"#).unwrap();
+        let copy = NodeProject::open(&scratch.0).unwrap();
+        for sent in ["npm test", "npm install && npm test"] {
+            assert_eq!(copy.test_command_on_a_copy(sent), "npm install && npm test");
+        }
+        fs::create_dir(scratch.0.join(NODE_MODULES)).unwrap();
+        assert_eq!(copy.test_command_on_a_copy("npm install && npm test"), "npm test");
     }
 }

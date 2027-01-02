@@ -305,10 +305,19 @@ impl ScriptedMachine {
                 state.change_callers(change);
                 Ok(Response::Reply(Reply::Done))
             }
+            Request::WatchTestMachine => {
+                say(out, &ServerMessage::TestMachine(state.test_machine));
+                Ok(Response::Reply(Reply::Done))
+            }
+            Request::SetTestMachine { on } => {
+                state.test_machine = on;
+                say(out, &ServerMessage::TestMachine(on));
+                Ok(Response::Reply(Reply::Done))
+            }
             Request::TestForm { kind, values } if kind == SQL_KIND => Ok(Response::Tested(format!("Reached {} from {COMPUTER}", values.get("engine").map_or("", String::as_str)))),
             Request::CreateProject { kind, values } if kind == SQL_KIND => {
                 let name = values.get("name").cloned().unwrap_or_default();
-                let added = RemoteProjectInfo { path: self.inner.home.join(format!("{name}.sqlserver")), dir: self.inner.home.clone(), name, kind: SQL_KIND.into(), detail: String::new() };
+                let added = RemoteProjectInfo { path: self.inner.home.join(format!("{name}.sqlserver")), dir: self.inner.home.clone(), name, kind: SQL_KIND.into(), detail: String::new(), tests_of: None };
                 std::fs::write(&added.path, "{}")?;
                 state.projects.push(added.clone());
                 state.tell_watchers();

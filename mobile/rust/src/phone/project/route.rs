@@ -102,7 +102,7 @@ mod tests {
             panic!("a bound thread acts where it works");
         };
         assert_eq!((working.id.as_str(), working.revision), ("t1", 3));
-        let project = RemoteProjectInfo { name: "api".into(), path: "/src/api".into(), dir: "/src/api".into(), kind: "folder".into(), detail: String::new() };
+        let project = RemoteProjectInfo { name: "api".into(), path: "/src/api".into(), dir: "/src/api".into(), kind: "folder".into(), detail: String::new(), tests_of: None };
         assert!(Route::Loading("t1".into()).target(project.clone()).is_none());
         assert_eq!(Route::Bound(working.clone()).target(project).and_then(|target| target.thread), Some(working));
 

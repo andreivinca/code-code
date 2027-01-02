@@ -1,6 +1,7 @@
 // Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/theme.rs, and changed: the program the chat is in may give it a background of its own, and its ghost buttons fill plainer with the accent while hovered, their text the foreground over it (`Palette::ghost`).
 //! Read the embedding application's theme once per render.
 
+use agent_chat_model::active::LeadOf;
 use gpui_kit::component::button::ButtonCustomVariant;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, Pixels, SharedString, px, rgb};
@@ -20,7 +21,11 @@ const DESKTOP_PRESSED_OPACITY: f32 = 2. * DESKTOP_FILL_OPACITY;
 const LEAD_ON_DARK: u32 = 0xD1B464;
 const LEAD_ON_LIGHT: u32 = 0x8F6400;
 
-/// How much of that gold a Lead's chat has over its page, over the surfaces lifted from
+/// The green of the threads of a test machine's Lead, in place of that gold.
+const TEST_LEAD_ON_DARK: u32 = 0x5FB56A;
+const TEST_LEAD_ON_LIGHT: u32 = 0x2E7D3A;
+
+/// How much of its color a Lead's chat has over its page, over the surfaces lifted from
 /// the page, and over its lines.
 const LEAD_PAGE_OPACITY: f32 = 0.05;
 const LEAD_SURFACE_OPACITY: f32 = 0.12;
@@ -71,6 +76,8 @@ pub struct Palette {
     pub danger_soft: Hsla,
     /// The gold that tells a Lead's threads from the projects'.
     pub lead: Hsla,
+    /// The green that tells those of a test machine's Lead.
+    pub test_lead: Hsla,
     pub mono: SharedString,
     pub mono_size: Pixels,
     pub content_width: Pixels,
@@ -147,6 +154,10 @@ impl Palette {
                 true => rgb(LEAD_ON_DARK).into(),
                 false => rgb(LEAD_ON_LIGHT).into(),
             },
+            test_lead: match theme.mode.is_dark() {
+                true => rgb(TEST_LEAD_ON_DARK).into(),
+                false => rgb(TEST_LEAD_ON_LIGHT).into(),
+            },
             mono: theme.mono_font_family.clone(),
             mono_size: theme.mono_font_size,
             content_width: px(780.),
@@ -170,9 +181,18 @@ impl Palette {
         self.foreground.opacity(DESKTOP_PRESSED_OPACITY)
     }
 
-    /// The palette with a touch of the Lead's gold, for the chat of a Lead.
-    pub fn gilded(self) -> Self {
-        let lead = self.lead;
+    /// The color of the Lead `of` such a machine.
+    pub fn lead_color(&self, of: LeadOf) -> Hsla {
+        match of {
+            LeadOf::Machine => self.lead,
+            LeadOf::TestMachine => self.test_lead,
+        }
+    }
+
+    /// The palette with a touch of the Lead's color, for the chat of the Lead `of` such a
+    /// machine.
+    pub fn tinted(self, of: LeadOf) -> Self {
+        let lead = self.lead_color(of);
         let surface = |color: Hsla| color.blend(lead.opacity(LEAD_SURFACE_OPACITY));
         Self {
             background: surface(self.background),

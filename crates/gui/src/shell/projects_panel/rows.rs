@@ -24,6 +24,7 @@ use super::keys::Choice;
 use super::tree::Tree;
 use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::FOLDER_KIND;
+use code_code_core::plugin::remote::TestsOf;
 use code_code_core::workspace::RunState;
 use code_code_touch_kit::{BRANCH_LINE, Branch, tree as branches_of};
 use loft_protocol::{Request, Response, ThreadId};
@@ -95,6 +96,8 @@ pub(super) struct Row {
     pub(super) owner: ProjectRef,
     /// Whether it was made from a form, which edits it.
     pub(super) editable: bool,
+    /// Whose tests run on it, when it is a copy another machine sent: it has no chat.
+    pub(super) tests_of: Option<TestsOf>,
 }
 
 /// The rounded square a project's row starts with: `icon` in the color of the project's
@@ -172,17 +175,27 @@ impl Render for ThreadTip {
     }
 }
 
-/// The git `branch` of the project at `ix`, under its name.
-fn branch_label(ix: usize, branch: SharedString, cx: &App) -> impl IntoElement {
+/// Under the name of the project at `ix`: the git branch of its folder, or where a copy
+/// tests run on was sent from; `None` outside a repository.
+fn origin_label(ix: usize, row: &Row, cx: &App) -> Option<impl IntoElement> {
+    match &row.tests_of {
+        Some(of) if of.branch.is_empty() => Some(label(ix, AssetIcon::Monitor, of.origin().into(), cx)),
+        Some(of) => Some(label(ix, AssetIcon::GitBranch, of.origin().into(), cx)),
+        None => (!row.branch.is_empty()).then(|| label(ix, AssetIcon::GitBranch, row.branch.clone(), cx)),
+    }
+}
+
+/// The line under the name of the project at `ix`: `icon`, then `text`.
+fn label(ix: usize, icon: AssetIcon, text: SharedString, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .id(("project-branch", ix))
-        .aria_label(branch.clone())
+        .aria_label(text.clone())
         .min_w_0()
         .gap_1()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
-        .child(Icon::new(AssetIcon::GitBranch).xsmall().flex_none())
-        .child(div().min_w_0().truncate().child(branch))
+        .child(Icon::new(icon).xsmall().flex_none())
+        .child(div().min_w_0().truncate().child(text))
         .test_support()
 }
 
@@ -286,7 +299,8 @@ fn activity(row: &Row) -> Option<Div> {
 /// The row of a project at `position` of `list`, whose rows show the projects at `order`
 /// of the engine's list: the tile of its kind, its name over its branch, what it is doing,
 /// and a dot while it has unsaved files. A right click edits one made from a form, and
-/// removes it. Dragged, it slides up and down its list.
+/// removes it. Dragged, it slides up and down its list. A copy tests run on has the tests'
+/// mark for its kind's, and starts no thread.
 /// Its tile shows `number` instead of its kind while Alt picks a project by its number.
 pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, list: &ProjectList, order: &Rc<[usize]>, tree: &Tree<'_>, cx: &App) -> AnyElement {
     let shell = tree.shell;
@@ -303,6 +317,7 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
     let unsaved = row.dirty.then(|| div().size(px(16.)).flex_none().flex().items_center().justify_center().child(div().size(px(6.)).rounded_full().bg(muted)));
     let (path, remote, editable) = (row.path.clone(), row.machine.is_some(), row.editable);
     let (icon, color): (Icon, Hsla) = match row.kind.as_str() {
+        _ if row.tests_of.is_some() => (Icon::new(AssetIcon::FlaskConical), rgb(theme::TEST_MACHINE).into()),
         FOLDER_KIND => (Icon::new(IconName::Folder), rgb(theme::FOLDER).into()),
         kind => (icons::project_icon(kind, cx), rgb(icons::project_color(kind, cx)).into()),
     };
@@ -313,8 +328,8 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         false => fg,
     };
     let threads = std::mem::take(&mut row.threads);
-    let new_thread = new_thread_button(ix, &row.owner, shell, cx);
-    let branch = (!row.branch.is_empty()).then(|| branch_label(ix, row.branch.clone(), cx));
+    let new_thread = row.tests_of.is_none().then(|| new_thread_button(ix, &row.owner, shell, cx));
+    let origin = origin_label(ix, &row, cx);
     // Only one row reads as selected: the thread's shown, else its project's.
     let filled = row.active && !threads.iter().any(|thread| row.selected.as_ref() == Some(&thread.id));
     let held_bg = match filled {
@@ -348,11 +363,11 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
                 .min_w_0()
                 .line_height(relative(NAME_LINES_HEIGHT))
                 .child(div().font_weight(FontWeight::MEDIUM).truncate().text_color(name_color).child(row.name.clone()))
-                .children(branch),
+                .children(origin),
         )
         .children(activity(&row))
         .children(unsaved)
-        .child(new_thread)
+        .children(new_thread)
         .on_click(move |_, window, cx| {
             let _ = s_click.update(cx, |s, cx| s.show_project_files(ix, window, cx));
         });

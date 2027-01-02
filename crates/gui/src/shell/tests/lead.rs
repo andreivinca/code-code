@@ -4,8 +4,9 @@ use std::cell::{Cell, RefCell};
 
 use code_code_core::events::Event;
 use code_code_core::ide::ProjectsView;
-use code_code_core::plugin::remote::{CallerChange, Callers, Connection, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, ReviewedClose, Usage};
+use code_code_core::plugin::remote::{CallerChange, Callers, Connection, MachineChange, MachineLoad, OfferedTests, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, ReviewedClose, Usage};
 use code_code_core::plugin::view::{Form, FormValues};
+use code_code_core::sent_files::FileList;
 use gpui_kit::SharedString;
 use serde_json::Value;
 use smol::channel::{Receiver, bounded};
@@ -21,12 +22,14 @@ pub(super) struct Stub {
     load: Cell<Option<MachineLoad>>,
     /// How often it was asked to measure itself again.
     refreshes: Cell<usize>,
+    /// Whether it says it is a test machine, once it does.
+    pub(super) test_machine: Cell<Option<bool>>,
     changes: RefCell<Vec<MachineChange>>,
 }
 
 impl Stub {
     pub(super) fn new(name: &'static str, connection: Connection) -> Rc<Self> {
-        Rc::new(Self { name, connection: RefCell::new(connection), connects: Cell::default(), load: Cell::default(), refreshes: Cell::default(), changes: RefCell::default() })
+        Rc::new(Self { name, connection: RefCell::new(connection), connects: Cell::default(), load: Cell::default(), refreshes: Cell::default(), test_machine: Cell::default(), changes: RefCell::default() })
     }
 
     fn refused<T>() -> LocalFuture<anyhow::Result<T>> {
@@ -68,6 +71,19 @@ impl RemoteMachine for Stub {
     }
 
     fn change_callers(&self, _: CallerChange) -> LocalFuture<anyhow::Result<()>> {
+        Self::refused()
+    }
+
+    fn is_test_machine(&self) -> Option<bool> {
+        self.test_machine.get()
+    }
+
+    fn set_test_machine(&self, on: bool) -> LocalFuture<anyhow::Result<()>> {
+        self.test_machine.set(Some(on));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn offer_tests(&self, _: FileList) -> LocalFuture<anyhow::Result<OfferedTests>> {
         Self::refused()
     }
 
@@ -216,13 +232,38 @@ fn the_bars_of_a_machine_say_how_busy_it_is_in_full(cx: &mut TestAppContext) {
 }
 
 /// Right click the row of the machine added as `name` and choose the item `ix` of its menu.
-fn choose_on_row(fixture: &Fixture, name: &str, ix: usize, cx: &mut TestAppContext) {
+pub(super) fn choose_on_row(fixture: &Fixture, name: &str, ix: usize, cx: &mut TestAppContext) {
     let row = format!("machine-{name}");
     fixture.wait(row.clone(), false, cx);
     cx.update_window(fixture.window, |_, window, cx| window.right_click(row, cx)).unwrap();
     fixture.wait("popup-menu", false, cx);
     cx.update_window(fixture.window, |_, window, cx| window.within("popup-menu").click(ix, cx)).unwrap();
     cx.run_until_parked();
+}
+
+/// The row of a test machine is marked as one before it is reached, until it says otherwise
+/// or is removed.
+#[gpui_kit::test]
+fn a_test_machine_is_known_as_one_while_it_is_not_reached(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let nested = Stub::new("workpc/buildbox", Connection::Online);
+    fixture.ide.update(|ide| {
+        ide.add_machine("ssh", Stub::new("workpc", Connection::Online));
+        ide.add_machine("ssh", nested.clone());
+    });
+    let says = |is_one: Option<bool>, cx: &mut TestAppContext| {
+        nested.test_machine.set(is_one);
+        fixture.ide.read().events().emit(Event::TestMachinesChanged);
+        cx.run_until_parked();
+        fixture.ide.read().is_known_test_machine(Some("workpc/buildbox"))
+    };
+    assert!(!says(None, cx));
+    assert!(says(Some(true), cx));
+    assert!(says(None, cx), "forgotten while it is not reached");
+    assert!(!says(Some(false), cx) && !says(None, cx));
+    says(Some(true), cx);
+    smol::block_on(fixture.ide.update(|ide| ide.remove_machine("workpc"))).unwrap();
+    assert!(fixture.ide.read().window().test_machines.is_empty());
 }
 
 /// A machine another one added has the menu of one added here: Edit, Disconnect while it is

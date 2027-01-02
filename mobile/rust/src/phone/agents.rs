@@ -44,10 +44,11 @@ pub(super) struct MachineChat {
 }
 
 impl MachineChat {
-    /// The chats of `machine`: its projects', in its order, then its Lead's.
+    /// The chats of `machine`: its projects', in its order, then its Lead's. A copy tests
+    /// run on has none.
     pub fn all(machine: &Machine) -> Vec<Self> {
         let (id, name) = (machine.id(), machine.name());
-        let projects = machine.connection().projects().iter().map(|project| Self {
+        let projects = machine.connection().projects().iter().filter(|project| project.tests_of.is_none()).map(|project| Self {
             title: format!("{} · {}", project.name, name),
             machine: name.to_owned(),
             place: Place::Project { machine: id.to_owned(), project: project.clone() },
@@ -190,14 +191,21 @@ impl AgentWatch {
         let chats = self.fleet.read(cx).chats().borrow();
         let shown = chats.shown(chat);
         let active = store.live_active_threads(chats.active(chat), shown.as_ref());
-        store.dots_of(&chat.scope, |folder| chat.in_folder(folder), &active, &[], shown.as_ref().filter(|_| mark_shown))
+        let dots = store.dots_of(&chat.scope, |folder| chat.in_folder(folder), &active, &[], shown.as_ref().filter(|_| mark_shown));
+        self.with_lead(dots, chat, cx)
     }
 
     /// The threads of `chat` that are active no longer.
     pub fn history(&self, chat: &ChatKey, cx: &App) -> Vec<ActiveDot> {
         match self.store(&chat.machine) {
-            Some(store) => store.read(cx).history_of(&chat.scope, |folder| chat.in_folder(folder), &[]),
+            Some(store) => self.with_lead(store.read(cx).history_of(&chat.scope, |folder| chat.in_folder(folder), &[]), chat, cx),
             None => Vec::new(),
         }
+    }
+
+    /// `dots`, the threads of `chat`, as its machine's Lead looks when it is that one's.
+    fn with_lead(&self, dots: Vec<ActiveDot>, chat: &ChatKey, cx: &App) -> Vec<ActiveDot> {
+        let of = self.fleet.read(cx).lead_of(&chat.machine, cx);
+        dots.into_iter().map(|dot| dot.with_lead(of)).collect()
     }
 }

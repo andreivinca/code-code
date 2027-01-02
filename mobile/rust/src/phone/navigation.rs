@@ -3,7 +3,9 @@
 
 use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::panel::agent::AgentView;
+use code_code_core::events::TestRunId;
 use code_code_core::git::DiffRange;
+use code_code_core::plugin::TestName;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::{AnyElement, AnyView, App, AppContext as _, Context, Entity, EventEmitter, IntoElement as _, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div};
 use gpui_kit_material::motion::page_enter;
@@ -13,7 +15,7 @@ use super::home::HomeScreen;
 use super::inbox::InboxScreen;
 use super::network::NetworkScreen;
 use super::project::ProjectScreen;
-use super::{Phone, added_machine_form, browse, create, file, machine, machine_form, subagent, terminal, thread_form};
+use super::{Phone, added_machine_form, browse, create, file, machine, machine_form, subagent, terminal, test, test_output, thread_form};
 use crate::machine::Machine;
 use crate::profiles::Place;
 use crate::tools::{Target, Terminal};
@@ -50,6 +52,10 @@ pub enum Ask {
     /// A shell of `target`, a project or the workspace of a thread of its chat, on
     /// the whole screen.
     Terminal { machine: String, target: Target, terminal: Terminal },
+    /// A test of `target`, on the whole screen: as it ended in `run`, or last when `None`.
+    Test { machine: String, target: Target, run: Option<TestRunId>, test: TestName },
+    /// What the `command` of run or search `id` of `target` printed, on the whole screen.
+    TestOutput { machine: String, target: Target, id: TestRunId, command: String },
     /// A subagent of a chat's thread, on the whole screen.
     Subagent(Entity<AgentView>),
     /// Where a person's new thread of a project works, asked of them as the
@@ -234,6 +240,14 @@ impl Phone {
             Ask::Terminal { machine: id, target, terminal } => {
                 let machine = self.machine(&id, cx)?;
                 self.push_here(cx.new(|cx| terminal::TerminalScreen::new(machine, target, terminal, window, cx)), window, cx);
+            }
+            Ask::Test { machine: id, target, run, test } => {
+                let machine = self.machine(&id, cx)?;
+                self.push_here(cx.new(|_| test::TestScreen::new(machine, target, run, test)), window, cx);
+            }
+            Ask::TestOutput { machine: id, target, id: output, command } => {
+                let machine = self.machine(&id, cx)?;
+                self.push_here(cx.new(|cx| test_output::TestOutputScreen::new(machine, target, output, command, window, cx)), window, cx);
             }
             Ask::Subagent(subagent) => self.push_here(cx.new(|cx| subagent::SubagentScreen::new(subagent, cx)), window, cx),
             Ask::Diff { machine: id, target, path, range } => {

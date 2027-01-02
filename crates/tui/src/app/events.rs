@@ -1,6 +1,6 @@
 //! What the engine tells, shown.
 
-use code_code_core::events::Event;
+use code_code_core::events::{Event, WorkspaceId};
 use code_code_core::Ide;
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::workspace::{Command, Focus, TerminalAction};
@@ -19,6 +19,7 @@ impl App {
                     view.reconcile();
                     view.take_last_closed()
                 });
+                self.read_test_output(id);
                 if self.shown == Some(id) {
                     if left_empty {
                         self.ide.update(|ide| ide.change_window(|window| window.hide_editor_area_left_empty()));
@@ -34,6 +35,7 @@ impl App {
             }
             // What a terminal shows, and how busy a machine is, is read as it is drawn.
             Event::TerminalChanged { .. } | Event::MachineLoadChanged => {}
+            Event::TestMachinesChanged => self.ide.update(|ide| ide.remember_test_machines()),
             // For the sessions of the clients, and for views this UI has not.
             Event::CallersChanged | Event::ClientDismissed { .. } => {}
             Event::Error { title, message, .. } => self.toasts.show(title, message),
@@ -60,7 +62,9 @@ impl App {
         let loaded: Vec<_> = self.ide.read().loaded();
         self.workspaces.retain(|id, _| loaded.iter().any(|handle| handle.id() == *id));
         for handle in loaded.into_iter().chain([current.clone()]) {
-            self.workspaces.entry(handle.id()).or_insert_with(|| WorkspaceView::new(handle));
+            let id = handle.id();
+            self.workspaces.entry(id).or_insert_with(|| WorkspaceView::new(handle));
+            self.read_test_output(id);
         }
         let selection = self.ide.update(Ide::take_chat_selection);
         self.chats.follow(selection);
@@ -71,6 +75,23 @@ impl App {
             self.refresh_changes();
         }
         self.leave_hidden_panel();
+    }
+
+    /// Ask the workspace `id` for what its tab with the output of the tests lacks, if anything,
+    /// and for what it printed meanwhile once that came.
+    fn read_test_output(&mut self, id: WorkspaceId) {
+        let Some(view) = self.workspaces.get_mut(&id) else {
+            return;
+        };
+        let Some((document, run, command)) = view.documents.ask_for_output(&view.handle) else {
+            return;
+        };
+        let answer = view.handle.send(command);
+        self.after(answer, move |app, answer| {
+            if app.workspaces.get_mut(&id).is_some_and(|view| view.documents.take_output(document, run, answer)) {
+                app.read_test_output(id);
+            }
+        });
     }
 
     /// Once the workspace shown can be reached (again), read what it was asked in vain before;

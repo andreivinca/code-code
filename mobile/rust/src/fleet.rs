@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use agent_chat_ui::active::LeadOf;
 use agent_chat_ui::host::Runtime;
 use anyhow::{Result, anyhow};
 use code_code_core::machine_name::{HERE, added_by, added_here, is_within, joined, own_name, reached_through};
@@ -117,10 +118,10 @@ impl Fleet {
     /// The network of the phone: the machines it knows by now.
     pub fn network(&self, cx: &App) -> Network {
         let own = self.dial.own();
-        let here = Listed { name: HERE.to_owned(), label: own.computer.clone(), connected: true, callers: None, caller: Some(own), projects: Vec::new() };
+        let here = Listed { name: HERE.to_owned(), label: own.computer.clone(), connected: true, test_machine: false, callers: None, caller: Some(own), projects: Vec::new() };
         let machines = self.known(cx).into_iter().map(|(id, name)| {
-            let connection = self.connected(&id).map(|machine| machine.read(cx).connection());
-            listed(id, name, connection)
+            let machine = self.connected(&id).map(|machine| machine.read(cx));
+            listed(id, name, machine)
         });
         Network { here, machines: machines.collect() }
     }
@@ -141,6 +142,19 @@ impl Fleet {
     pub fn change_callers(&self, id: &str, change: CallerChange, cx: &App) -> Task<Result<()>> {
         match self.connected(id) {
             Some(machine) => cx.foreground_executor().spawn(machine.read(cx).change_callers(change)),
+            None => Task::ready(Err(anyhow!("the machine isn't connected"))),
+        }
+    }
+
+    /// How the Lead of machine `id` looks.
+    pub fn lead_of(&self, id: &str, cx: &App) -> LeadOf {
+        LeadOf::of(self.connected(id).and_then(|machine| machine.read(cx).is_test_machine()) == Some(true))
+    }
+
+    /// Make machine `id` a test machine, or no longer one.
+    pub fn set_test_machine(&self, id: &str, on: bool, cx: &App) -> Task<Result<()>> {
+        match self.connected(id) {
+            Some(machine) => cx.foreground_executor().spawn(machine.read(cx).set_test_machine(on)),
             None => Task::ready(Err(anyhow!("the machine isn't connected"))),
         }
     }
@@ -376,14 +390,15 @@ impl Fleet {
     }
 }
 
-/// Machine `id`, which people call `name`, as the network's graph takes it, its connection as
-/// `connection` says; `None` while the phone has not connected to it.
-fn listed(id: String, name: String, connection: Option<&Connection>) -> Listed {
+/// Machine `id`, which people call `name`, as the network's graph takes it, as `machine`
+/// says; `None` while the phone has not connected to it.
+fn listed(id: String, name: String, machine: Option<&Machine>) -> Listed {
+    let connection = machine.map(Machine::connection);
     let callers = connection.and_then(Connection::callers).cloned();
     let caller = callers.as_ref().map(|callers| callers.own.clone());
     let projects = connection.map(Connection::projects).unwrap_or_default();
     let projects = projects.iter().map(|project| Project { key: format!("{id}:{}", project.path.display()), name: project.name.clone() }).collect();
-    Listed { name: id, label: name, connected: connection.is_some_and(Connection::is_online), callers, caller, projects }
+    Listed { name: id, label: name, connected: connection.is_some_and(Connection::is_online), test_machine: machine.and_then(Machine::is_test_machine) == Some(true), callers, caller, projects }
 }
 
 /// Whether `machine` may have added one named `name`: it says it did, or it

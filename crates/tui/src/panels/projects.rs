@@ -2,8 +2,8 @@
 //! added, with its projects and machines under it while expanded. A line is left free around
 //! each project with its threads, and around each machine, while they all fit.
 
-use agent_chat_model::active::{ActiveDot, DotState};
-use agent_chat_tui::{branches, dot};
+use agent_chat_model::active::{ActiveDot, DotState, LeadOf};
+use agent_chat_tui::{branches, dot, lead_mark};
 use code_code_core::Ide;
 use code_code_core::ide::{ProjectEntry, ProjectRef};
 use code_code_core::machine_name::{HERE, is_under, own_name, reached_through};
@@ -90,6 +90,8 @@ struct Project {
     lists_shown_thread: bool,
     run_state: RunState,
     dirty: bool,
+    /// Whether it is a copy another machine sent to run its tests on: it has no chat.
+    runs_tests: bool,
 }
 
 struct Thread {
@@ -113,6 +115,8 @@ struct Machine {
     expanded: bool,
     /// How its Lead's threads stand, if any tells something.
     lead: Option<DotState>,
+    /// Which kind of machine that Lead is of.
+    lead_of: LeadOf,
 }
 
 impl ProjectsPanel {
@@ -238,11 +242,12 @@ impl ProjectsPanel {
                 reference: project.reference(),
                 name: project.name().to_string(),
                 kind: project.kind().to_string(),
-                detail: project.detail().to_string(),
+                detail: project.tests_of().map_or_else(|| project.detail().to_string(), |of| of.origin()),
                 active,
                 lists_shown_thread: threads.iter().any(is_shown),
                 run_state: state.as_ref().map_or(RunState::Idle, |state| state.run_state()),
                 dirty: state.as_ref().is_some_and(|state| state.dirty_count() > 0),
+                runs_tests: project.tests_of().is_some(),
             };
             // The first project is right under its machine.
             let gap = match self.rows.len() > before {
@@ -272,7 +277,7 @@ impl ProjectsPanel {
                 continue;
             }
             let expanded = searching || view.is_expanded(&name);
-            let machine = Machine { label: entry.label(), connection: entry.machine().connection(), mismatched: entry.machine().mismatch().is_some(), load: entry.machine().load(), refreshing_load: entry.machine().is_refreshing_load(), expanded, lead: chats.lead_state(&Some(name.clone())), name: name.clone() };
+            let machine = Machine { label: entry.label(), connection: entry.machine().connection(), mismatched: entry.machine().mismatch().is_some(), load: entry.machine().load(), refreshing_load: entry.machine().is_refreshing_load(), expanded, lead: chats.lead_state(&Some(name.clone())), lead_of: LeadOf::of(ide.is_known_test_machine(Some(&name))), name: name.clone() };
             self.rows.push(Row { gap: Gap::Always, depth, what: What::Machine(machine) });
             if expanded {
                 self.add_level(ide, chats, Some(&name), depth + 1);
@@ -348,9 +353,10 @@ impl Project {
         }
         let menu = Action::ShowMenu(MenuOf::Project(self.ix), Position { x: at.x + 3, y: line.y + 1 });
         painter.hits.add_with_menu(line, Action::ShowProject(self.ix), menu);
-        let folder = match self.active {
-            true => "📂",
-            false => "📁",
+        let folder = match (self.runs_tests, self.active) {
+            (true, _) => "🧪",
+            (false, true) => "📂",
+            (false, false) => "📁",
         };
         painter.text(at.x, at.y, 2, folder, colors::FOLDER);
         let name = match self.active {
@@ -373,10 +379,10 @@ impl Project {
     }
 
     /// Draw what is at the end of its row: what runs, and the button that starts a thread
-    /// while the user is `on_it`; the column it starts at.
+    /// while the user is `on_it`, when it has a chat; the column it starts at.
     fn draw_end(&self, painter: &mut Painter, line: Rect, on_it: bool) -> u16 {
         let mut right = line.right() - 1;
-        if on_it {
+        if on_it && !self.runs_tests {
             right = painter.button_before(line.right(), line.y, " + ", theme::FOREGROUND, Action::NewThread(self.reference.clone()));
         }
         match self.run_state {
@@ -438,11 +444,12 @@ impl Machine {
         };
         let open = Action::ShowMenu(MenuOf::Open(Some(self.name.clone())), Position { x: line.right().saturating_sub(3), y: line.y + 1 });
         let mut right = painter.button_before(line.right(), line.y, " + ", theme::FOREGROUND, open);
-        let crown = match self.lead.map(|state| dot(state).1) {
-            None | Some(theme::MUTED) => theme::GOLD,
+        let (crown, its_color) = lead_mark(self.lead_of);
+        let crown_color = match self.lead.map(|state| dot(state).1) {
+            None | Some(theme::MUTED) => its_color,
             Some(color) => color,
         };
-        right = painter.button_before(right, line.y, " ♛", crown, Action::ShowLead(Some(self.name.clone())));
+        right = painter.button_before(right, line.y, &format!(" {crown}"), crown_color, Action::ShowLead(Some(self.name.clone())));
         if matches!(self.connection, Connection::Offline(_)) {
             right = painter.button_before(right, line.y, " Reconnect ", theme::ACCENT, Action::ConnectMachine(self.name.clone()));
         }
@@ -576,6 +583,7 @@ mod tests {
             lists_shown_thread,
             run_state: RunState::Idle,
             dirty: false,
+            runs_tests: false,
         };
         Row { gap: Gap::None, depth: 0, what: What::Project(project) }
     }

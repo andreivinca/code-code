@@ -69,9 +69,12 @@ impl Phone {
         let project_name = project.name.clone();
         let source = draft.as_ref().and_then(|_| self.screens.last()).map(|screen| screen.view.entity_id());
         let screen = cx.new(|cx| ProjectScreen::project(machine, project, chats, draft, window, cx));
+        let Some(view) = screen.read(cx).chat_view().cloned() else {
+            self.push(screen, Some(place), window, cx);
+            return;
+        };
         let phone = cx.weak_entity();
         let origin = screen.downgrade();
-        let view = screen.read(cx).chat_view().expect("a project opens its chat").clone();
         view.update(cx, |view, _| {
             view.set_project_picker(move |thread, cx| {
                 let (phone, origin, thread) = (phone.clone(), origin.clone(), thread.clone());
@@ -136,6 +139,11 @@ impl Phone {
     }
 }
 
+/// The projects of `machine` a thread can be in: all but the copies tests run on.
+fn with_a_chat(machine: &Machine) -> impl Iterator<Item = &RemoteProjectInfo> {
+    machine.connection().projects().iter().filter(|project| project.tests_of.is_none())
+}
+
 struct Picker {
     phone: WeakEntity<Phone>,
     fleet: Entity<Fleet>,
@@ -154,7 +162,7 @@ impl Picker {
         let fleet = self.fleet.read(cx);
         let mut height = px(80.);
         for machine in fleet.online(cx) {
-            let projects = machine.connection().projects().len();
+            let projects = with_a_chat(machine).count();
             if projects > 0 {
                 height += px(76. + 52. * projects as f32);
             }
@@ -209,10 +217,10 @@ impl Render for Picker {
         machines.sort_by_key(|machine| machine.id() != self.machine);
         let mut groups = Vec::new();
         for machine in machines {
-            let (name, projects) = (machine.name(), machine.connection().projects());
+            let name = machine.name();
             let account = machine.profile().map_or_else(|| machine.address(cx), |profile| format!("{}@{}", profile.user, profile.host));
             let all = !searching || name.to_lowercase().contains(&query) || account.to_lowercase().contains(&query);
-            let matching = projects.iter().filter(|project| all || project.name.to_lowercase().contains(&query)).collect::<Vec<_>>();
+            let matching = with_a_chat(machine).filter(|project| all || project.name.to_lowercase().contains(&query)).collect::<Vec<_>>();
             if matching.is_empty() {
                 continue;
             }

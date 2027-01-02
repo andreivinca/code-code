@@ -18,7 +18,7 @@ impl Tool {
             Tool::ListProjects => json!({
                 "name": name,
                 "title": "List projects",
-                "description": "The projects open in code-code (solutions, folders), with their kind, path, git branch and whether they are building or running.",
+                "description": "The projects open in code-code (solutions, folders), with their kind, path, git branch and whether they are building or running. One with `tests_of` is a copy another machine sent to run its tests on here: it has no chat, and its edits are overwritten by the next run.",
                 "inputSchema": schema(json!({}), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
@@ -59,20 +59,21 @@ impl Tool {
             Tool::RunTests => json!({
                 "name": name,
                 "title": "Run tests",
-                "description": "Run the project's tests, in place of running them in a shell: in its folder, with the files as they are (unsaved documents are saved first), once the runs before it on this machine ended, since they take turns. Answers at once with run_id and state. When you are the agent of a thread, wakes_you says that a message starting with [code-code, not the user] tells you how it went: end your turn meanwhile, and do not poll. The user sees the run in the Tests tab. Otherwise wait with get_test_run.",
+                "description": "Run the project's tests, in place of running them in a shell: in its folder, with the files as they are (unsaved documents are saved first), once the runs before it on the machine ended, since they take turns. It runs on the machine chosen for the project (choose_test_machine), or on the one named in on: a test machine gets the project's files as they are now, also what is not committed (not what Git ignores), and runs them in a copy it keeps for the next time. Answers at once with run_id and state. When you are the agent of a thread, wakes_you says that a message starting with [code-code, not the user] tells you how it went: end your turn meanwhile, and do not poll. The user sees the run in the Tests tab. Otherwise wait with get_test_run.",
                 "inputSchema": schema(json!({
                     "project": project(),
-                    "command": { "type": "string", "description": "The command line, run in the system's shell, e.g. to run only some tests. Default: the usual one of the project's kind (cargo test, dotnet test, go test -json, or the package's test script); a kind without one needs it." },
+                    "command": { "type": "string", "description": "The command line, run in the system's shell, e.g. to run only some tests. Default: the one chosen for the project (choose_test_command), else the usual one of its kind (cargo test, dotnet test, go test -json, or the package's test script); a kind without one needs it." },
                     "again": { "type": "string", "description": "A run (run_id) to run again with its own command, in place of command." },
                     "failed": { "type": "boolean", "description": "With again: only its tests that failed (default false).", "default": false },
                     "test": { "type": "string", "description": "Only the test of this name: of the run again names, as its failures name it; else one find_tests found, or of group." },
                     "group": { "type": "string", "description": "Without again: only the tests of this group, as find_tests names it, or only test of it." },
+                    "on": { "type": "string", "description": "The test machine to run them on, a host of list_machines with test_machine true, as the project's machine gives it; or here, the project's own machine. Default: the one chosen for the project. One that cannot be reached fails the run; it does not run elsewhere." },
                 }), &[]),
             }),
             Tool::ListTestRuns => json!({
                 "name": name,
                 "title": "List test runs",
-                "description": "The project's test runs, the oldest first: those that wait or run, and the last that ended, each with run_id, state (queued, running, passed, failed, stopped, not_started), command and how many tests passed, failed, were ignored and are expected; and commands, those known to test the project.",
+                "description": "The project's test runs, the oldest first: those that wait or run, and the last that ended, each with run_id, state (sending: the files go to the test machine; queued, running, passed, failed, stopped, not_started, interrupted: the test machine was lost), command, on (the test machine; null on the project's own) and how many tests passed, failed, were ignored and are expected; and commands, those known to test the project, command, the one that runs unless a run names another (choose_test_command), and tests_run_on, the machine they run on unless a run names another (choose_test_machine).",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
@@ -98,6 +99,34 @@ impl Tool {
                     "run_id": { "type": "string", "description": "The run, as run_tests or list_test_runs names it. Default: the last one asked for." },
                 }), &[]),
             }),
+            Tool::ChooseTestMachine => json!({
+                "name": name,
+                "title": "Choose test machine",
+                "description": "Have the project's tests run on another machine from now on, whoever runs them: a test machine (set_test_machine makes a machine one), or the project's own. Remembered with the project. The Tests tab shows it.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "on": { "type": "string", "description": "A host of list_machines with test_machine true, as the project's machine gives it; or here, the project's own machine." },
+                }), &["on"]),
+            }),
+            Tool::ChooseTestCommand => json!({
+                "name": name,
+                "title": "Choose test command",
+                "description": "Have the project's tests run with this command from now on, whoever runs them without naming another. A new one is added to the project's commands, the list of the button beside Run Tests in the Tests tab. Remembered with the project. To run another command once, give it to run_tests instead. Answers with command, the one chosen, and commands.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "command": { "type": "string", "description": "The command line, run in the system's shell in the project's folder: a new one, or one of commands of list_test_runs." },
+                    "replaces": { "type": "string", "description": "The added command it takes the place of, to change that one." },
+                }), &["command"]),
+            }),
+            Tool::RemoveTestCommand => json!({
+                "name": name,
+                "title": "Remove test command",
+                "description": "Take a command added with choose_test_command, or in the Tests tab, out of the project's. When it was the one chosen, the usual one of the project's kind runs again. That one cannot be removed.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "command": { "type": "string", "description": "The command, as list_test_runs gives it in commands." },
+                }), &["command"]),
+            }),
             Tool::OpenTest => json!({
                 "name": name,
                 "title": "Open test",
@@ -107,6 +136,15 @@ impl Tool {
                     "test": { "type": "string", "description": "The test's name, as get_test_run's failures name it." },
                     "run_id": { "type": "string", "description": "The run, as run_tests or list_test_runs names it. Default: the last one asked for." },
                 }), &["test"]),
+            }),
+            Tool::OpenTestOutput => json!({
+                "name": name,
+                "title": "Open test output",
+                "description": "UI tool: show what the command of a test run printed, and goes on printing, in an editor tab. To read it yourself, use get_test_run with lines.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "run_id": { "type": "string", "description": "The run, as run_tests or list_test_runs names it. Default: what was asked for last and printed something, a run or a search for the tests (find_tests)." },
+                }), &[]),
             }),
             Tool::GetBuildErrors => json!({
                 "name": name,
@@ -818,7 +856,7 @@ impl Tool {
             Tool::ListMachines => json!({
                 "name": name,
                 "title": "List machines",
-                "description": "The other machines added to this code-code (add_machine adds one), then those they added as far as they are known, reached through them (host workpc/buildbox, added_by workpc): each one's host, whether it is reached (idle, connecting, online, offline and why), how busy it is (`load`: cpu_percent, and used_bytes and total_bytes of its memory and of the disk its home folder is on; null while it is not online, or when its code-code is too old to say), whether the Projects and Lead panels show it, and how many of its projects are listed. `clients` are the connections other code-codes have to this one now (other machines, phones, and the windows of this machine), each with the `computer` it said it runs on, its `identity` (what tells it from other code-codes; null from one too old to say), `phone`, `through` (the computer that passes the connection on, null when it comes straight here), `since_ms`, and `parent`: whether it is a machine or phone that added this one (remove_parent, block_parent). `blocked` are those kept out (unblock_parent). `this_computer` is this machine, and `load_here` how busy it is now, as `load` says it of the others (null when it can't be measured). Pass a host as `machine` to run a tool there, as project \"@lead\" to reach its Lead.",
+                "description": "The other machines added to this code-code (add_machine adds one), then those they added as far as they are known, reached through them (host workpc/buildbox, added_by workpc): each one's host, whether it is reached (idle, connecting, online, offline and why), how busy it is (`load`: cpu_percent, and used_bytes and total_bytes of its memory and of the disk its home folder is on; null while it is not online, or when its code-code is too old to say), whether it runs the tests of the machines that reach it (`test_machine`: set_test_machine; null while it is not online, or when its code-code is too old to say; `test_machine_here` says it of this machine), whether the Projects and Lead panels show it, and how many of its projects are listed. `clients` are the connections other code-codes have to this one now (other machines, phones, and the windows of this machine), each with the `computer` it said it runs on, its `identity` (what tells it from other code-codes; null from one too old to say), `phone`, `through` (the computer that passes the connection on, null when it comes straight here), `since_ms`, and `parent`: whether it is a machine or phone that added this one (remove_parent, block_parent). `blocked` are those kept out (unblock_parent). `this_computer` is this machine, and `load_here` how busy it is now, as `load` says it of the others (null when it can't be measured). Pass a host as `machine` to run a tool there, as project \"@lead\" to reach its Lead.",
                 "inputSchema": schema(json!({}), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
@@ -849,6 +887,13 @@ impl Tool {
                 "description": "Let a machine or phone that block_parent keeps out connect to this one again. Only when the user asks for it. Returns what list_machines does.",
                 "inputSchema": schema(json!({ "parent": { "type": "string", "minLength": 1, "description": "The computer or identity of the one to let in, as list_machines gives them in blocked." } }), &["parent"]),
                 "annotations": { "destructiveHint": false },
+            }),
+            Tool::SetTestMachine => json!({
+                "name": name,
+                "title": "Set test machine",
+                "description": "Make this machine, or the one given as machine, a test machine, or no longer one: one that runs the tests of the machines that reach it, as run_tests with `on` asks of it. Kept there until changed, for every machine that reaches it. Only when the user asks for it. Returns what list_machines does, of that machine.",
+                "inputSchema": schema(json!({ "on": { "type": "boolean", "description": "Whether it is a test machine from now on." } }), &["on"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
             Tool::WaitForEvents => json!({
                 "name": name,

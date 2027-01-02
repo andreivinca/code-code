@@ -1,38 +1,87 @@
 //! Running the project's tests, and how the runs stand.
 
-use code_code_chat::test_runs::{self, described, last_lines};
+use code_code_chat::test_runs::{self, PROJECT_TESTS, TestsOn, described, last_lines};
 use code_code_core::Ide;
 use code_code_core::events::TestRunId;
 use code_code_core::plugin::TestName;
 use code_code_core::runtime::Model;
-use code_code_core::workspace::{TestRun, TestSearchStage, TestsAgain, Workspace};
+use code_code_core::state::TestCommandChange;
+use code_code_core::workspace::{TestRun, TestSearchStage, TestsAgain, Workspace, WorkspaceState as _};
 use serde_json::{Value, json};
 
 use super::files::show;
 use super::following::STARTED_BY;
+use super::target::{Asker, Route};
 use super::{Target, timeout, wait_until};
-use crate::ToolArgs;
-use crate::tools::defaults;
+use crate::tools::{Tool, defaults};
+use crate::{ToolArgs, ToolId};
 
 /// How many tests [`find_tests`] names when it is not asked for a group or a name.
 const TESTS_NAMED: usize = 200;
 
+/// What a device that shows a project's tests asks of them ([`PROJECT_TESTS`]), for `asker`: where
+/// the tools that act on the project's tests act.
+pub(super) async fn project_tests(ide: &Model<Ide>, args: &ToolArgs, asker: Asker) -> anyhow::Result<Value> {
+    let target = match Route::of(ide, &ToolId::Server(Tool::ListTestRuns), args, asker).await? {
+        Route::Here(target) => target,
+        Route::Remote { workspace, args } => return workspace.call_tool(PROJECT_TESTS.to_string(), args).await,
+        Route::Machine { machine, args } => return machine.call_tool(PROJECT_TESTS.to_string(), args).await,
+        Route::Global => anyhow::bail!("No project was named"),
+    };
+    let question = args.value("question").ok_or_else(|| anyhow::anyhow!("Nothing was asked of the tests"))?;
+    test_runs::answer(ide, &target.workspace()?, serde_json::from_value(question.clone())?)
+}
+
 pub(super) async fn run_tests(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
     let asked_in = args.text(STARTED_BY).map(str::to_string);
+    let on = args.text("on").map(TestsOn::read);
     let asked = match args.text("again") {
         Some(id) => {
             let id = run_named(&workspace.read(), id)?;
-            test_runs::start_again(ide, &workspace, id, &tests_again(args)?, asked_in).await?
+            test_runs::start_again(ide, &workspace, id, &tests_again(args)?, on, asked_in).await?
         }
         None => {
             let command = workspace.read().command_to_test(args.text("command"), args.text("group"), args.text("test"))?;
-            test_runs::start(ide, &workspace, Some(&command), asked_in).await?
+            test_runs::start(ide, &workspace, Some(&command), on, asked_in).await?
         }
     };
     let mut answer = report(&workspace.read(), asked.id)?;
     answer["wakes_you"] = json!(asked.wakes);
     Ok(answer)
+}
+
+/// Have the project's tests run on another machine from now on.
+pub(super) fn choose_test_machine(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let id = target.workspace()?.read().id();
+    let on = args.required_text("on")?;
+    ide.update(|ide| ide.choose_test_machine(id, TestsOn::read(on).test_machine()))?;
+    Ok(json!({ "tests_run_on": on }))
+}
+
+/// Have the project's tests run with a command from now on, adding it when it is new.
+pub(super) fn choose_test_command(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let command = args.required_text("command")?.to_string();
+    change_test_commands(ide, target, TestCommandChange::Choose { command, replaces: args.text("replaces").map(str::to_string) })
+}
+
+/// Forget a command added to those that test the project.
+pub(super) fn remove_test_command(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    change_test_commands(ide, target, TestCommandChange::Remove(args.required_text("command")?.to_string()))
+}
+
+fn change_test_commands(ide: &Model<Ide>, target: &Target, change: TestCommandChange) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
+    let id = workspace.read().id();
+    ide.update(|ide| ide.change_test_commands(id, change))?;
+    Ok(commands_known(&workspace.read()))
+}
+
+/// The commands known to test the project of `workspace`, and the one that does unless a run
+/// names another.
+fn commands_known(workspace: &Workspace) -> Value {
+    let commands: Vec<String> = workspace.test_commands().into_iter().chain(workspace.added_test_commands().added).collect();
+    json!({ "command": workspace.test_command(), "commands": commands })
 }
 
 /// Which tests of a run the call runs again.
@@ -98,6 +147,18 @@ pub(super) fn open_test(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> a
     Ok(json!({ "run_id": id.map(|id| id.to_string()), "group": test.group, "test": test.name }))
 }
 
+/// Show what a run printed in a tab: the one named, else what was asked for last and printed
+/// something, a run or a search for the tests.
+pub(super) fn open_test_output(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (workspace, _) = show(ide, target)?;
+    let id = match args.text("run_id") {
+        Some(id) => run_named(&workspace.read(), id)?,
+        None => workspace.read().last_test_output().ok_or_else(|| anyhow::anyhow!("No tests printed anything here"))?,
+    };
+    target.editors(&workspace, |workspace| workspace.open_test_output(id))?;
+    Ok(json!({ "run_id": id.to_string() }))
+}
+
 /// The test `name` of the run the call names, else of the last one, else, with no run, of those
 /// that were found.
 fn test_named(workspace: &Workspace, args: &ToolArgs, name: &str) -> anyhow::Result<(Option<TestRunId>, TestName)> {
@@ -120,9 +181,13 @@ pub(super) fn list_test_runs(target: &Target) -> anyhow::Result<Value> {
         let run = described(run);
         let mut row = json!(run.progress);
         row["command"] = json!(run.command);
+        row["on"] = json!(run.on);
         row
     }).collect();
-    Ok(json!({ "runs": runs, "commands": workspace.test_commands() }))
+    let mut answer = commands_known(&workspace);
+    answer["runs"] = json!(runs);
+    answer["tests_run_on"] = json!(TestsOn::name(workspace.test_machine().as_deref()));
+    Ok(answer)
 }
 
 pub(super) async fn get_test_run(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {

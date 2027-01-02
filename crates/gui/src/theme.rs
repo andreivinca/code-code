@@ -1,7 +1,7 @@
 //! The Visual Studio dark look: the component theme, and the colors views share
 //! that have a meaning of their own.
 
-pub use code_code_view_ui::colors::{ACCENT, ADDED, DELETED, ERROR, FILE, FOLDER, MODIFIED, RENAMED, RUNNING};
+pub use code_code_view_ui::colors::{ACCENT, ADDED, DELETED, ERROR, FILE, FOLDER, MODIFIED, RENAMED, RUNNING, TEST_MACHINE};
 use gpui_kit::component::Theme;
 use gpui_kit::*;
 

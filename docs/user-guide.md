@@ -135,7 +135,8 @@ Open a nested folder separately to use its own Makefile.
   list then starts at that machine, showing its first project unless one of its projects
   shows already. The crown is golden, and filled as the dot of that Lead's thread that tells
   the most: a question for you first, then an agent at work, which pulses, an error, and what
-  is unread. A right click on a machine's row edits it, disconnects from it or removes it. While agents
+  is unread. On a [test machine](#tests) it is a green flask, which is also beside the heading when the list
+  starts at one. A right click on a machine's row edits it, disconnects from it or removes it. While agents
   are at work, a bot beside the panel's heading counts them.
 - **Chat panel** (right of the Projects panel): the chat with coding agents of the project
   shown. It follows the project: switching projects switches chats, and coming back finds
@@ -148,7 +149,7 @@ Open a nested folder separately to use its own Makefile.
   or filtered, and the Leads of this machine and of those connected. The thread used last comes first,
   followed by the others in order of most recent activity; in the list, a thread another one's agent started
   is on a branch under that one. A Lead's thread has a golden border
-  around its dot and a golden title; choosing it shows it in the Lead panel.
+  around its dot and a golden title, both green on a test machine; choosing it shows it in the Lead panel.
   Click the dots or choose **View: Switch Threads...** in the command palette to search
   by title, project or machine. Below the active threads, **Load more** shows six more
   closed threads at a time. Select one to read it: it stays closed, with the project's own files,
@@ -447,7 +448,8 @@ Open a nested folder separately to use its own Makefile.
   until you click it, show its Lead or open one of its projects. What runs there goes on.
 - **Network:** the button right of `code-code` in the title bar says how many parents this machine
   has: machines and phones connected to it. It opens a graph of the machines: this one, its parents
-  (blue, with a ring), those it added and those they added, each with its projects. Drag a circle to move it; a
+  (blue, with a ring), those it added and those they added, each with its projects. The arrow on a line goes from the machine that connects to the one it connects to; two that
+  connect to each other have one each way. Drag a circle to move it; a
   machine takes its projects along, and everything stays where you put it. Click a parent to
   **Remove** it, which takes this machine out of its list until it is added there again, or to **Block**
   its connection, which ends it and refuses it until you press Unblock. Only the connection to this machine is
@@ -630,19 +632,45 @@ The **Tests** tab of the right panel lists the project's tests, by package, clas
 Tests that need no build are found when the tab opens. For the others there is a button:
 **Build and Find Tests** for Rust, .NET and Go, **Install and Find Tests** for a Node.js package whose
 dependencies are missing. ↻ finds them again, after you wrote new ones. **Run Tests** runs them all, and
-**Run** on a row, which shows under the mouse, only that group or test. The command above the button is the
-one that runs; you can change it, until the window closes. Left empty, the usual one runs.
+**Run** on a row, which shows under the mouse, only that group or test.
+
+The arrow beside **Run Tests** lists the commands that can run them: first the project's usual one, then yours. Click one
+to use it from now on. **Add Config** turns into an input: type a command and press Enter, and it is added and chosen;
+Escape gives up. ✎ changes one of yours the same way, and the bin deletes it. They are kept with the project, and
+the one chosen is also what an agent runs when it names no command.
 
 While a run goes on, the list marks each test as it ends, with those that failed first. Click a test to open it in
 a tab of the editor area: how it ended, what it printed, a link to the line where it failed, and a button that runs only
 that test. The tab stays on its test and shows how it ends each time it runs. Stop ends the run; **Run Again**
-repeats it, and **Run These Again** only the tests that failed. Earlier runs are listed below; click one to see
-its tests. **Show Output**, shown when no test could be read, opens the command's output, which the **Tests** tab of the terminal
-panel has.
+repeats it, and **Run These Again** only the tests that failed. Beside how a run stands is the machine it runs on. Earlier runs are listed below; click one to see
+its tests. **Show Output**, beside how a run stands, opens what its command printed in a tab of the editor area, which follows
+the command while it goes on, and then the runs that come after it. Closing that tab leaves the run as it is.
 
 An agent tests the project with code-code's `run_tests`, and its runs show in the same tab. It rests
 meanwhile, and goes on by itself once the run ended, with the report in its thread. Stopping or closing that thread stops its
 runs. What you run yourself wakes no agent. One run goes on at a time on a machine; the others wait for their turn.
+
+**On the phone** the tests are on the project's **Run** page: the flask at its top shows them, and the triangle the program
+that runs. They are laid out as on the computer. Tap a test to see its details, and long-press one, or its group, to run only
+that. The flask is not there for a project without tests, or when code-code on the computer is older.
+
+**On another machine.** A long run need not load your computer, and another system can be tested too:
+
+1. Make a machine a test machine: right-click its row in the Projects panel (long-press it on the phone) >
+   **Use as Test Machine**, or, on that machine, **Tests: Use as Test Machine** in the command palette. It stays a
+   normal code-code, with its own projects and Lead. Its Lead has a green flask instead of the golden crown, and the
+   Lead's chat is green on the phone. In the network's graph it is green, with a flask.
+2. Choose it at the top of the **Tests** tab, where the machine the tests run on shows. It can be a machine
+   added here or one of those behind it; one shows once it is connected. The choice is kept with the project.
+
+The files go there as they are when you start the run, also those not committed, without what Git ignores. For a project not in
+Git, its build folders (`bin`, `obj`, `node_modules`...) stay out. The first time takes longest: then only what changed is
+sent. The machine needs the project's tools (Rust, .NET, Go, Node.js). If it cannot be reached, the run
+does not start, and nothing runs here in its place.
+
+On the test machine, each project tested shows in the Projects panel with a green flask, over the branch and the computer
+it came from. It has its files and its Tests tab, and no chat. Edits made there are lost at the next run. **Remove
+Project** deletes the copy. **Build and Find Tests** still builds on the project's own machine.
 
 code-code reads the tests of these commands; of any other it shows how it ended and its output:
 
@@ -790,7 +818,7 @@ copied may not reach the clipboard from the older console window.
   ones with Alt above, Ctrl+Shift+P/F/E/G/S/B, Ctrl+PageUp/PageDown and Ctrl+Tab.
 - **Threads of every project:** the dots in the title bar stand for the active threads of all
   projects and Leads, the one used last first and those over six counted (`+4`). A ring in gold is
-  a Lead's, and one that turns is a thread that goes on by itself once what it waits for ends, which
+  a Lead's (in green, a test machine's), and one that turns is a thread that goes on by itself once what it waits for ends, which
   the list names. Click them, or press Alt+S, to list the active threads and under them the closed ones,
   search both and go to one. A thread an agent started is on a branch under the one that started
   it. A closed one only shows its conversation, till **Reopen** under it, or Enter, opens it again.
@@ -806,7 +834,7 @@ copied may not reach the clipboard from the older console window.
   and hides Chat, as on the desktop; Alt+C shows its chat again, at its last thread. Delete closes
   it, N on a project starts a thread, and / searches the
   projects. The row under the pointer, or selected, has **+** (new thread). `*`
-  after a name means unsaved changes, and two letters say what kind of project it is (`Rs`, `C#`). A machine's crown shows its Lead.
+  after a name means unsaved changes, and two letters say what kind of project it is (`Rs`, `C#`). A machine's crown, or a test machine's green flask, shows its Lead.
 - **Adding projects:** **+** at the top of the Projects panel, or on a machine's row, has the
   window's entries: Open .net Solution, Open Folder, [Add SQL Server](#sql-servers) and, for this
   computer, Add Remote code-code Machine. With no system dialog to pick a file in, type its path or

@@ -89,6 +89,19 @@ impl Host {
         .detach();
     }
 
+    /// Have the machine say whether it is a test machine from now on, unless it was asked
+    /// already; one whose code-code is too old to say refuses.
+    pub(crate) fn watch_test_machine(self: &Rc<Self>) {
+        if self.watches_test_machine.replace(true) {
+            return;
+        }
+        let host = self.clone();
+        runtime::spawn(async move {
+            let _ = host.call(calls::watch_test_machine()).await;
+        })
+        .detach();
+    }
+
     /// Have the machine say how busy it is from now on, unless it was asked already; one
     /// whose code-code is too old to say is not asked.
     pub(crate) fn watch_load(self: &Rc<Self>) {

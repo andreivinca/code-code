@@ -10,8 +10,11 @@ use crate::events::{DocumentId, FrontendId};
 use crate::git::Change;
 use crate::paths::{self, same_path};
 use crate::plugin::view::View;
-use crate::workspace::TestReport;
+use crate::workspace::{TestOutput, TestReport};
 use crate::workspace::tab_list::TabList;
+
+/// What the tab with the output of the tests is called.
+const TEST_OUTPUT_TITLE: &str = "Test Output";
 
 /// An open document. Frontends of another process get it without the text of a
 /// file document, which travels on its own as the changes made to it.
@@ -101,6 +104,9 @@ pub enum Content {
     Image,
     /// A test, with how it ended last and what it printed.
     Test(TestReport),
+    /// What the command of a test run or of a search for the tests printed; frontends read its
+    /// text in parts ([`Workspace::test_output_part`](crate::workspace::Workspace::test_output_part)).
+    TestOutput(TestOutput),
 }
 
 /// What closing a document does with its unsaved changes.
@@ -277,7 +283,20 @@ impl Document {
     pub fn test(&self) -> Option<&TestReport> {
         match &self.content {
             Content::Test(report) => Some(report),
-            Content::Text { .. } | Content::Diff { .. } | Content::View(_) | Content::Image => None,
+            Content::Text { .. } | Content::Diff { .. } | Content::View(_) | Content::Image | Content::TestOutput(_) => None,
+        }
+    }
+
+    /// The tab showing `output`, of the checkout in `dir`.
+    pub(in crate::workspace) fn of_test_output(dir: PathBuf, output: TestOutput) -> Self {
+        Self::new(dir.join(TEST_OUTPUT_TITLE), Content::TestOutput(output))
+    }
+
+    /// The output of tests the tab shows, when it shows one.
+    pub fn test_output(&self) -> Option<&TestOutput> {
+        match &self.content {
+            Content::TestOutput(output) => Some(output),
+            Content::Text { .. } | Content::Diff { .. } | Content::View(_) | Content::Image | Content::Test(_) => None,
         }
     }
 
@@ -310,7 +329,7 @@ impl Document {
     pub fn text(&self) -> Option<&str> {
         match &self.content {
             Content::Text { text, .. } => Some(text),
-            Content::Diff { .. } | Content::View(_) | Content::Image | Content::Test(_) => None,
+            Content::Diff { .. } | Content::View(_) | Content::Image | Content::Test(_) | Content::TestOutput(_) => None,
         }
     }
 
@@ -318,7 +337,7 @@ impl Document {
     pub fn text_mut(&mut self) -> Option<&mut String> {
         match &mut self.content {
             Content::Text { text, .. } => Some(text),
-            Content::Diff { .. } | Content::View(_) | Content::Image | Content::Test(_) => None,
+            Content::Diff { .. } | Content::View(_) | Content::Image | Content::Test(_) | Content::TestOutput(_) => None,
         }
     }
 
@@ -330,14 +349,14 @@ impl Document {
     pub fn view(&self) -> Option<&View> {
         match &self.content {
             Content::View(view) => Some(view),
-            Content::Text { .. } | Content::Diff { .. } | Content::Image | Content::Test(_) => None,
+            Content::Text { .. } | Content::Diff { .. } | Content::Image | Content::Test(_) | Content::TestOutput(_) => None,
         }
     }
 
     pub(in crate::workspace) fn view_mut(&mut self) -> Option<&mut View> {
         match &mut self.content {
             Content::View(view) => Some(view),
-            Content::Text { .. } | Content::Diff { .. } | Content::Image | Content::Test(_) => None,
+            Content::Text { .. } | Content::Diff { .. } | Content::Image | Content::Test(_) | Content::TestOutput(_) => None,
         }
     }
 
@@ -360,7 +379,7 @@ impl Document {
         match self.content {
             Content::Text { .. } => !self.scratch,
             Content::Image => true,
-            Content::Diff { .. } | Content::View(_) | Content::Test(_) => false,
+            Content::Diff { .. } | Content::View(_) | Content::Test(_) | Content::TestOutput(_) => false,
         }
     }
 

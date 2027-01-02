@@ -2,7 +2,6 @@
 
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::TerminalTab;
-use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
@@ -34,10 +33,9 @@ where
     let TabHandlers { on_select, on_close, on_move } = handlers;
     let group: SharedString = format!("terminal-tab-{ix}").into();
     let icon = match &terminal.kind {
-        TerminalKind::Shell => Icon::new(IconName::SquareTerminal),
-        TerminalKind::Build => Icon::new(IconName::Settings),
-        TerminalKind::Run(_) => Icon::new(IconName::Play),
-        TerminalKind::Tests => Icon::new(AssetIcon::FlaskConical),
+        TerminalKind::Shell => IconName::SquareTerminal,
+        TerminalKind::Build => IconName::Settings,
+        TerminalKind::Run(_) => IconName::Play,
     };
     let color: Hsla = match terminal.exit {
         None if terminal.kind != TerminalKind::Shell => rgb(theme::RUNNING).into(),
@@ -51,7 +49,7 @@ where
         close_click(window, cx);
     });
     let tab = tabs::tab(("terminal-tab", ix), group, active, colors)
-        .child(icon.xsmall().text_color(color))
+        .child(Icon::new(icon).xsmall().text_color(color))
         .child(div().max_w(px(220.)).truncate().child(terminal.title.clone()))
         .child(close)
         .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))

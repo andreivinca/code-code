@@ -32,10 +32,13 @@ export const tools: Groups = {
       "Choose what the run menu offers: a startup project or profile, a script, a binary, Debug or Release.",
     find_tests: "List the project’s tests by package, class or file, without running them.",
     run_tests:
-      "Run the project’s tests, only some of them, or again the ones that failed, one run at a time on the machine. The agent that asks is woken with the report.",
+      "Run the project’s tests, only some of them, or again the ones that failed, on its machine or on a test machine, one run at a time. The agent that asks is woken with the report.",
     list_test_runs: "List the test runs that wait, run or ended, with how many tests passed and failed.",
     get_test_run: "Read the report of a test run: the tests that failed, with what they printed.",
     stop_test_run: "Stop a test run, or take it out of the queue.",
+    choose_test_machine: "Choose the machine the project’s tests run on from now on.",
+    choose_test_command: "Choose the command that runs the project’s tests from now on, or add or change one.",
+    remove_test_command: "Remove a command added to the project’s test commands.",
     create_startup_configuration:
       "Save a named startup profile for one or more runnable projects of a .NET solution.",
   },
@@ -191,6 +194,7 @@ export const tools: Groups = {
     remove_parent: "Have a machine or phone connected to this one drop it from its list.",
     block_parent: "Block the connection of a machine or phone to this one.",
     unblock_parent: "Let a machine or phone whose connection is blocked connect again.",
+    set_test_machine: "Have a machine run the tests of those that reach it, or no longer.",
     list_remote_directory:
       "List the folders, and the files that open as projects, in a folder of a machine.",
     create_remote_folder: "Create a folder on a machine.",
@@ -202,6 +206,7 @@ export const tools: Groups = {
     navigate_forward: "Go forward in a project’s editor history.",
     reveal_in_explorer: "Select a file in the explorer.",
     open_test: "Show a test’s details: where it failed and what it printed.",
+    open_test_output: "Show what a test run prints, while it goes on and after.",
     move_file_tab: "Move a file’s tab.",
     set_file_view: "Show a Markdown or SVG file as its source or rendered.",
     select_view: "Show a grid’s tab.",

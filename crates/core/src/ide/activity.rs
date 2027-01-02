@@ -277,13 +277,13 @@ impl Snapshot {
                 happened.extend(terminal.started());
             }
             if let Some(exit) = terminal.exit.filter(|_| earlier.is_none_or(|t| t.exit.is_none())) {
-                happened.extend(terminal.ended(exit, self.build_counts));
+                happened.push(terminal.ended(exit, self.build_counts));
             }
         }
         for gone in before.terminals.iter().filter(|t| !self.terminals.iter().any(|now| now.id == t.id)) {
             match (&gone.kind, gone.exit) {
                 (TerminalKind::Shell, _) => happened.push(What::TerminalClosed { terminal: gone.id, title: gone.title.clone() }),
-                (_, None) => happened.extend(gone.ended(Exit::Killed, self.build_counts)),
+                (_, None) => happened.push(gone.ended(Exit::Killed, self.build_counts)),
                 (_, Some(_)) => {}
             }
         }
@@ -318,19 +318,18 @@ impl TerminalState {
         match &self.kind {
             TerminalKind::Build => Some(What::BuildStarted { terminal: self.id }),
             TerminalKind::Run(app) => Some(What::AppStarted { terminal: self.id, app: app.clone() }),
-            TerminalKind::Shell | TerminalKind::Tests => None,
+            TerminalKind::Shell => None,
         }
     }
 
     /// What a terminal ending with `exit` means; a build's counts are `build_counts`.
-    /// A shell's ending shows as its tab closing; a test run is told of by itself.
-    fn ended(&self, exit: Exit, build_counts: (usize, usize)) -> Option<What> {
+    /// A shell's ending shows as its tab closing.
+    fn ended(&self, exit: Exit, build_counts: (usize, usize)) -> What {
         let terminal = self.id;
         match &self.kind {
-            TerminalKind::Build => Some(What::BuildFinished { terminal, exit, errors: build_counts.0, warnings: build_counts.1 }),
-            TerminalKind::Run(app) => Some(What::AppExited { terminal, app: app.clone(), exit }),
-            TerminalKind::Shell => Some(What::TerminalClosed { terminal, title: self.title.clone() }),
-            TerminalKind::Tests => None,
+            TerminalKind::Build => What::BuildFinished { terminal, exit, errors: build_counts.0, warnings: build_counts.1 },
+            TerminalKind::Run(app) => What::AppExited { terminal, app: app.clone(), exit },
+            TerminalKind::Shell => What::TerminalClosed { terminal, title: self.title.clone() },
         }
     }
 }

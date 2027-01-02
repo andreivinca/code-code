@@ -2,12 +2,13 @@
 //! the document or subagent shown under them, and the start page when none is open. Closing a tab with unsaved
 //! changes asks first.
 
-use agent_chat_ui::theme::Palette;
 use code_code_core::document;
 use code_code_core::events::DocumentId;
 use code_code_core::workspace::{Command, Document, Reply, SaveError, TabList, Unsaved};
 use code_code_document_ui::Preview;
 use code_code_touch_kit::with_rem_size;
+use code_code_view_ui::test_runs::test_icon;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Editor, Escape, Replace, Search};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -20,7 +21,6 @@ use gpui_kit::*;
 use super::documents::{DocView, Picture};
 use super::{TabKind, TabStrip, WorkspaceView, query_bar};
 use crate::panels::find_bar::FindBar;
-use crate::panels::tests::test_icon;
 use crate::theme;
 use crate::ui::prompts::{self, DiskChoice, SaveChoice};
 use crate::ui::tabs::{self, TabColors};
@@ -124,6 +124,10 @@ impl WorkspaceView {
                 }
                 DocView::View(target) => el.children(self.plugin_views.at(*target)),
                 DocView::Image(picture) => el.child(self.render_picture(&path, picture, cx)),
+                DocView::TestOutput(output) => {
+                    let find_bar = doc.find_bar.clone();
+                    find_bar_actions(el.key_context(KEY_CONTEXT), find_bar.clone()).child(v_flex().size_full().children(find_bar).child(div().flex_1().min_h_0().child(self.render_output(id, output, cx))))
+                }
                 DocView::Test => {
                     let report = self.model.read().document(id).and_then(Document::test).cloned();
                     el.children(report.map(|report| self.render_test(&report, cx)))
@@ -183,7 +187,8 @@ impl WorkspaceView {
                 .occlude()
                 .child({
                     let (icon, color) = match doc.test() {
-                        Some(test) => test_icon(test.ending.as_ref().map(|ending| ending.outcome), &Palette::of(cx)),
+                        Some(test) => test_icon(test.ending.as_ref().map(|ending| ending.outcome), cx),
+                        None if doc.test_output().is_some() => (AssetIcon::FlaskConical, colors.muted),
                         None => icons::file_icon(&doc.title),
                     };
                     Icon::new(icon).xsmall().text_color(color)

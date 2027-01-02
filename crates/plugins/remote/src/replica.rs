@@ -15,6 +15,7 @@ use code_code_core::machine_name::label;
 use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::view::{PluginTree, TextRunner};
 use code_code_core::plugin::remote::{Connection, ThreadTarget};
+use code_code_core::state::AddedTestCommands;
 use code_code_core::terminal::TerminalScreen;
 use code_code_core::workspace::{Command, Content, DebugView, Document, FileView, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, TestRunSummary, TestSearchStatus, TextSource, WorkspaceState};
 use code_code_remote_protocol::text::TextDelta;
@@ -269,7 +270,7 @@ impl Replica {
             Content::Text { text, .. } if doc.is_scratch() => {
                 Some(Command::NewText { text: text.clone(), context: doc.context().map(str::to_string), run: false })
             }
-            Content::Text { .. } | Content::View(_) | Content::Image | Content::Test(_) => None,
+            Content::Text { .. } | Content::View(_) | Content::Image | Content::Test(_) | Content::TestOutput(_) => None,
         });
         files.into_iter().chain(tabs).collect()
     }
@@ -669,6 +670,14 @@ impl WorkspaceState for Replica {
 
     fn test_commands_shown(&self) -> Vec<String> {
         self.data.test_commands.clone()
+    }
+
+    fn added_test_commands_shown(&self) -> AddedTestCommands {
+        self.data.added_test_commands.clone()
+    }
+
+    fn test_machine_shown(&self) -> Option<String> {
+        self.data.test_machine.clone()
     }
 
     fn test_search_shown(&self) -> Option<TestSearchStatus> {

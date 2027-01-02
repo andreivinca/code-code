@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use code_code_chat::test_runs::PROJECT_TESTS;
 use code_code_chat::{bindings, branches};
 use code_code_core::Ide;
 use code_code_core::chat::open_here;
@@ -16,7 +17,7 @@ use code_code_core::runtime::{LocalFuture, Model, WeakModel};
 use serde_json::Value;
 
 use super::target::Asker;
-use super::{call_tool, chat};
+use super::{call_tool, chat, test_runs};
 use crate::tools::PluginTool;
 use crate::{ToolArgs, ToolId};
 
@@ -43,9 +44,13 @@ impl AgentTools for RemoteCalls {
         let frontend = self.frontend;
         let ide = self.ide.upgrade();
         Box::pin(async move {
-            let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             let ide = ide.ok_or_else(|| "code-code is closing".to_string())?;
-            call_tool(&ide, tool, &ToolArgs::new(args), Asker::Free { home: None }, frontend).await.map_err(|e| format!("{e:#}"))
+            let asker = Asker::Free { home: None };
+            if name == PROJECT_TESTS {
+                return test_runs::project_tests(&ide, &ToolArgs::new(args), asker).await.map_err(|e| format!("{e:#}"));
+            }
+            let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
+            call_tool(&ide, tool, &ToolArgs::new(args), asker, frontend).await.map_err(|e| format!("{e:#}"))
         })
     }
 
@@ -66,8 +71,11 @@ impl AgentTools for RemoteCalls {
             if name == branches::SWITCH_THREAD_BRANCH {
                 return chat::switch_bound_branch(&ide, binding, ToolArgs::new(args)).await.map_err(|error| format!("{error:#}"));
             }
-            let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             let asker = Asker::Thread { binding: Box::new(binding), confined: true };
+            if name == PROJECT_TESTS {
+                return test_runs::project_tests(&ide, &ToolArgs::new(args), asker).await.map_err(|e| format!("{e:#}"));
+            }
+            let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             call_tool(&ide, tool, &ToolArgs::new(args), asker, frontend).await.map_err(|e| format!("{e:#}"))
         })
     }

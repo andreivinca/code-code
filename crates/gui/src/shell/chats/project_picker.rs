@@ -144,7 +144,7 @@ impl ProjectList {
         shell: WeakEntity<Shell>, owner: ProjectRef, id: ThreadId, popover: Entity<PopoverState>,
         ide: &Ide, window: &mut Window, cx: &mut Context<Self>,
     ) -> Self {
-        let projects = ide.projects().iter().map(|project| (project.reference(), project.name().to_owned()));
+        let projects = ide.projects().iter().filter(|project| project.tests_of().is_none()).map(|project| (project.reference(), project.name().to_owned()));
         let machines = groups(&owner, projects).into_iter().map(|group| {
             let computer = machine_label(ide, group.route.as_deref());
             (group, computer)

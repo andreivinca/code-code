@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::AppState;
+use super::{AddedTestCommands, AppState};
 use crate::plugin::Settings;
 
 /// What is remembered of one project.
@@ -21,6 +21,13 @@ pub struct ProjectState {
     /// Expressions of the Debug tab's Watch section.
     #[serde(default)]
     pub watches: Vec<String>,
+    /// The test machine its tests run on, by its name from the project's machine; `None` for
+    /// that one itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_machine: Option<String>,
+    /// The commands the user gave to run its tests with, and the one that does.
+    #[serde(default, skip_serializing_if = "AddedTestCommands::is_empty")]
+    pub test_commands: AddedTestCommands,
     /// Whether the bottom panel (the project's terminals) was hidden.
     #[serde(default)]
     pub bottom_panel_hidden: bool,

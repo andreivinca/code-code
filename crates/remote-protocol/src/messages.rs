@@ -5,14 +5,16 @@ use std::path::PathBuf;
 use code_code_core::events::{DocumentId, FrontendId, WorkspaceId};
 use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::icons::KindLook;
-use code_code_core::plugin::remote::{Caller, CallerChange, Callers, Dismissal, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
+use code_code_core::plugin::remote::{Caller, CallerChange, Callers, Dismissal, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, SentTests, TestsHeard};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
+use code_code_core::sent_files::FileList;
 use code_code_core::workspace::{Command, Reply};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::screen;
+use crate::test_files::SentPiece;
 use crate::text::TextDelta;
 use crate::version::Peer;
 #[cfg(doc)]
@@ -169,6 +171,23 @@ pub enum Request {
     WatchCallers,
     /// Answers [`Response::Reply`]: do what `change` says about one that connects to the machine.
     ChangeCallers { change: CallerChange },
+    /// Answers [`Response::Reply`]: say whether the machine is a test machine, a
+    /// [`ServerMessage::TestMachine`] now and each time that changes. A code-code that does not
+    /// know it refuses it.
+    WatchTestMachine,
+    /// Answers [`Response::Reply`]: make the machine a test machine, or no longer one.
+    SetTestMachine { on: bool },
+    /// Answers [`Response::MissingFiles`]: take the offer of the files `files` lists, for tests
+    /// the client calls `tests` from now on. Refused unless the machine is a test machine.
+    OfferTests { tests: u64, files: FileList },
+    /// Answers [`Response::Reply`]: keep these parts of the files offered for `tests`, those of
+    /// each file in their order.
+    SendTestFiles { tests: u64, pieces: Vec<SentPiece> },
+    /// Answers [`Response::Reply`]: run `sent` on the files offered for `tests`, all there by now;
+    /// [`ServerMessage::TestsHeard`]s say how they go.
+    RunTests { tests: u64, sent: SentTests },
+    /// Answers [`Response::Reply`]: the client is done with `tests`, which stop if they run.
+    EndTests { tests: u64 },
 }
 
 /// What a server says.
@@ -207,6 +226,11 @@ pub enum ServerMessage {
     Load(MachineLoad),
     /// Who connects to the machine, for a client that watches it ([`Request::WatchCallers`]).
     Callers(Callers),
+    /// Whether the machine is a test machine, for a client that watches it
+    /// ([`Request::WatchTestMachine`]).
+    TestMachine(bool),
+    /// What there is to hear of the client's `tests` ([`Request::RunTests`]), in its order.
+    TestsHeard { tests: u64, heard: Vec<TestsHeard> },
     /// The server ends the connection for what this says. In place of a [`Self::Welcome`],
     /// it does not let the client in.
     Dismissed(Dismissal),
@@ -313,6 +337,8 @@ pub enum Response {
     PreparedThread(PreparedThread),
     CloseReview(RemoteCloseReview),
     Machines(Vec<String>),
+    /// The hashes of the files the machine lacks.
+    MissingFiles(Vec<String>),
     Tunnel { tunnel: u64 },
     Chat { chat: u64 },
 }

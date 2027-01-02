@@ -34,6 +34,7 @@ pub mod project;
 pub mod project_memory;
 pub mod runtime;
 pub mod search;
+pub mod sent_files;
 pub mod state;
 pub mod terminal;
 mod test_queue;

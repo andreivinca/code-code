@@ -14,9 +14,10 @@ mod removal;
 
 use std::collections::HashSet;
 
-use agent_chat_ui::active::{DotState, dot as thread_dot, lead_crown, shown_dots};
+use agent_chat_ui::active::{DotState, LeadOf, dot as thread_dot, lead_mark, shown_dots};
 use agent_chat_ui::chat::drawer_button;
 use anyhow::Result;
+use code_code_core::ide::test_machine_label;
 use code_code_core::machine_name::{is_within, joined};
 use code_code_core::plugin::remote::{MachineLoad, RemoteProjectInfo};
 use code_code_touch_kit::{GROUP_RADIUS, TOUCH_TARGET, with_rem_size};
@@ -47,9 +48,9 @@ use crate::machine::{Connection, Machine};
 /// The height of a machine's band: a row of Sabra2's grouped lists.
 const BAND_HEIGHT: f32 = 60.;
 
-/// The size of the crown on a machine's band: it fills more of its box than the + beside
+/// The size of the Lead's mark on a machine's band: it fills more of its box than the + beside
 /// it, and looks a little bigger than that one.
-const CROWN_SIZE: Pixels = px(16.);
+const LEAD_MARK_SIZE: Pixels = px(16.);
 
 /// The space before a machine's icon on its band.
 const BAND_INSET: Pixels = px(16.);
@@ -100,6 +101,8 @@ struct Listed {
     address: String,
     /// How its connection is; `None` while the phone has not connected to it.
     connection: Option<Connection>,
+    /// Whether it is a test machine, once it said.
+    test_machine: Option<bool>,
     /// The machines it added.
     added: Vec<Listed>,
 }
@@ -121,9 +124,10 @@ impl Listed {
 
     /// Machine `id`, named `name`, reached at `address`, with those reached through it.
     fn new(fleet: &Fleet, id: String, name: String, address: String, cx: &App) -> Self {
-        let connection = fleet.connected(&id).map(|machine| machine.read(cx).connection().clone());
+        let machine = fleet.connected(&id).map(|machine| machine.read(cx));
+        let (connection, test_machine) = (machine.map(|machine| machine.connection().clone()), machine.and_then(Machine::is_test_machine));
         let added = connection.iter().flat_map(Connection::machines).map(|added| Self::new(fleet, joined(&id, added), added.clone(), format!("via {name}"), cx)).collect();
-        Self { id, name, address, connection, added }
+        Self { id, name, address, connection, test_machine, added }
     }
 }
 
@@ -205,6 +209,19 @@ impl HomeScreen {
         .detach();
     }
 
+    /// Make machine `id` a test machine, or no longer one.
+    fn set_test_machine(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
+        let changing = self.fleet.read(cx).set_test_machine(id, on, cx);
+        cx.spawn(async move |home, cx| {
+            let changed = changing.await;
+            let _ = home.update(cx, |home, cx| {
+                home.error = changed.err().map(|err| format!("{err:#}"));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Machine `id` was `removed`, or why it wasn't.
     fn removed(&mut self, id: &str, removed: Result<()>, cx: &mut Context<Self>) {
         self.error = removed.err().map(|err| format!("{err:#}"));
@@ -275,18 +292,19 @@ impl HomeScreen {
         branches
     }
 
-    /// The button to the Lead of machine `id`, in its home folder `home`: a golden crown,
-    /// filled as the dot of the Lead's thread that tells the most.
-    fn lead_button(&self, id: &str, home: String, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// The button to the Lead `of` such a machine, `id`, in its home folder `home`: a golden
+    /// crown, or a green flask on a test machine, filled as the dot of the Lead's thread that
+    /// tells the most.
+    fn lead_button(&self, id: &str, home: String, of: LeadOf, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let threads = self.agents.read(cx).active(&ChatKey::lead(id, home.clone()), cx);
         let state = DotState::most_telling(threads.iter().map(|thread| thread.state));
         let label = match state.and_then(DotState::word) {
             Some(word) => format!("Lead, {word}"),
             None => "Lead".to_owned(),
         };
-        let crown = lead_crown(state, CROWN_SIZE, &agent_chat_ui::theme::Palette::of(cx));
+        let mark = lead_mark(of, state, LEAD_MARK_SIZE, &agent_chat_ui::theme::Palette::of(cx));
         let machine = id.to_owned();
-        let button = ui::drawn_action(SharedString::from(format!("lead-of-{id}")), crown, label, p, cx.listener(move |screen, _, _, cx| {
+        let button = ui::drawn_action(SharedString::from(format!("lead-of-{id}")), mark, label, p, cx.listener(move |screen, _, _, cx| {
             cx.stop_propagation();
             screen.open_lead(&machine, home.clone(), cx);
         }));
@@ -352,8 +370,8 @@ impl HomeScreen {
     /// Tapped, it shows or hides what is under it while online,
     /// connects to the machine when the phone has not yet or the user disconnected from it,
     /// and otherwise shows the machine's screen, which says what to do. Long-pressed, it
-    /// offers to edit the machine, disconnect from it while it is online, or remove it, as
-    /// the desktop's band does when right-clicked.
+    /// offers to edit the machine, disconnect from it while it is online, make it a test
+    /// machine, or remove it, as the desktop's band does when right-clicked.
     fn band(&self, machine: &Listed, expanded: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (id, connection) = (machine.id.clone(), machine.connection.as_ref());
         let online = connection.is_some_and(Connection::is_online);
@@ -363,7 +381,7 @@ impl HomeScreen {
         } else {
             p.muted_foreground
         };
-        let lead = connection.and_then(Connection::lead_home).map(|home| self.lead_button(&id, home, p, cx));
+        let lead = connection.and_then(Connection::lead_home).map(|home| self.lead_button(&id, home, LeadOf::of(machine.test_machine == Some(true)), p, cx));
         let open = online.then(|| self.open_button(&id, p, cx));
         let refreshing = connection.is_some_and(Connection::is_refreshing_load);
         let mark = match connection.and_then(Connection::load) {
@@ -412,6 +430,7 @@ impl HomeScreen {
                     cx.emit(Ask::Machine(tapped.clone()));
                 }
             }));
+        let test_machine = machine.test_machine.filter(|_| online);
         let header = SheetHeader::new("Machine", IconName::Monitor).subtitle(None, machine.name.clone());
         let (home, chosen, name) = (cx.entity().downgrade(), id, machine.name.clone());
         band.context_sheet(move |window, cx| {
@@ -425,11 +444,17 @@ impl HomeScreen {
                     let _ = leaver.update(cx, |home, cx| home.fleet.update(cx, |fleet, cx| fleet.disconnect(&left, cx)));
                 })
             });
+            let (switcher, switched) = (home.clone(), chosen.clone());
+            let switch = test_machine.map(|is_one| {
+                PopupMenuItem::new(test_machine_label(is_one)).icon(IconName::FlaskConical).on_click(move |_, _, cx| {
+                    let _ = switcher.update(cx, |home, cx| home.set_test_machine(&switched, !is_one, cx));
+                })
+            });
             let (remover, removed) = (home.clone(), chosen.clone());
             let remove = PopupMenuItem::new(format!("Remove {name}")).icon(IconName::Trash).danger().on_click(move |_, _, cx| {
                 let _ = remover.update(cx, |home, cx| home.remove(&removed, cx));
             });
-            open_menu(header.clone(), [edit].into_iter().chain(disconnect).chain([remove]).collect(), |_| {}, window, cx);
+            open_menu(header.clone(), [edit].into_iter().chain(disconnect).chain(switch).chain([remove]).collect(), |_| {}, window, cx);
         })
         .into_any_element()
     }
@@ -437,10 +462,15 @@ impl HomeScreen {
     /// The row of `project`, the `ix`th of machine `id`: its tile, its name
     /// over the dots of its chat's threads. Tapped, its chat. Long-pressed, it
     /// offers to remove the project, as the desktop's row does when right-clicked.
+    /// A copy tests run on has no chat: under its name is where it was sent from,
+    /// and tapped it shows its files.
     fn project_row(&self, id: &str, ix: usize, project: RemoteProjectInfo, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let row_id = SharedString::from(format!("{id}-project-{ix}"));
-        let (name, kind) = (project.name.clone(), project.kind.clone());
-        let dots = self.thread_dots(id, ix, &project, p, cx);
+        let name = project.name.clone();
+        let (tile, under_name) = match &project.tests_of {
+            Some(of) => (ui::tests_tile(), Some(ui::detail(of.origin(), p.muted_foreground).truncate().into_any_element())),
+            None => (ui::tile(&project.kind), self.thread_dots(id, ix, &project, p, cx)),
+        };
         let menu = self.project_menu(id, &project, cx);
         let ask = Ask::Project { machine: id.to_owned(), project };
         TileScale::Compact
@@ -455,13 +485,13 @@ impl HomeScreen {
             .line_height(relative(1.3))
             .gap_3()
             .rounded(px(10.))
-            .child(ui::tile(&kind))
+            .child(tile)
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
-                    .children(dots),
+                    .children(under_name),
             )
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ask.clone())))
             .context_sheet(menu)

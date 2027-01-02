@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::machine_name::joined;
-use code_code_core::plugin::remote::{CallerChange, Callers, Connection, Core, Flow, MachineChange, MachineLoad, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose, Window};
+use code_code_core::plugin::remote::{CallerChange, Callers, Connection, Core, Flow, MachineChange, MachineLoad, OfferedTests, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose, Window};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::runtime::LocalFuture;
 use code_code_core::runtime;
+use code_code_core::sent_files::FileList;
 use code_code_remote_protocol::calls;
 use code_code_remote_protocol::machines::SavedMachine;
 use serde_json::Value;
@@ -116,6 +117,20 @@ impl RemoteMachine for CodeCodeMachine {
     fn change_callers(&self, change: CallerChange) -> LocalFuture<anyhow::Result<()>> {
         let host = self.reach.host(&self.name);
         Box::pin(async move { host.call(calls::change_callers(change)).await })
+    }
+
+    fn is_test_machine(&self) -> Option<bool> {
+        self.reach.hosts.is_test_machine(&self.name)
+    }
+
+    fn set_test_machine(&self, on: bool) -> LocalFuture<anyhow::Result<()>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.call(calls::set_test_machine(on)).await })
+    }
+
+    fn offer_tests(&self, list: FileList) -> LocalFuture<anyhow::Result<OfferedTests>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.offer_tests(list).await })
     }
 
     fn removals(&self) -> Receiver<()> {

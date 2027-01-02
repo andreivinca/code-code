@@ -51,6 +51,27 @@ impl Session {
         }
     }
 
+    /// Whether this machine is a test machine.
+    pub(super) fn is_test_machine(&self) -> anyhow::Result<bool> {
+        self.ide()?.read().is_test_machine(None).ok_or_else(|| anyhow::anyhow!("This machine's code-code is not reached yet"))
+    }
+
+    /// Make this machine a test machine, or no longer one.
+    pub(super) fn set_test_machine(&self, on: bool) -> LocalFuture<anyhow::Result<Response>> {
+        let changing = self.ide().map(|ide| ide.update(|ide| ide.set_test_machine(None, on)));
+        Box::pin(async move { changing?.await.map(|()| Response::Reply(Reply::Done)) })
+    }
+
+    /// Send whether this machine is a test machine, when the client watches it and it changed.
+    pub(super) fn send_test_machine(&mut self) {
+        let Ok(is_one) = self.is_test_machine() else {
+            return;
+        };
+        if let Some(is_one) = self.watched_test_machine.changed(is_one) {
+            self.send(ServerMessage::TestMachine(is_one));
+        }
+    }
+
     /// Send the list of projects, when the client watches it and it changed.
     pub(super) fn send_projects(&mut self) {
         let Ok(projects) = self.projects() else {

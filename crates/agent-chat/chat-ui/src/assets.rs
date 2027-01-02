@@ -337,6 +337,9 @@ const CROWN: &str = "icons/crown.svg";
 /// What is inside the line of [`CROWN`].
 pub(crate) const CROWN_FILLING: &str = "icons/crown-fill.svg";
 
+/// What is inside the line of Lucide's flask, which a test machine's Lead has for a crown.
+pub(crate) const FLASK_FILLING: &str = "icons/flask-fill.svg";
+
 /// Drawings of our own that aren't Lucide's.
 fn own_svg(path: &str) -> Option<&'static [u8]> {
     Some(match path {
@@ -344,6 +347,7 @@ fn own_svg(path: &str) -> Option<&'static [u8]> {
         crate::spinner::DOTTED_RING => include_bytes!("../assets/spinner/dotted-ring.svg"),
         CROWN => include_bytes!("../assets/icons/crown.svg"),
         CROWN_FILLING => include_bytes!("../assets/icons/crown-fill.svg"),
+        FLASK_FILLING => include_bytes!("../assets/icons/flask-fill.svg"),
         _ => return None,
     })
 }
@@ -366,6 +370,13 @@ mod tests {
         assert_eq!(IconName::Crown.path().as_ref(), CROWN);
         assert_eq!(Assets.load(CROWN).unwrap().as_deref(), Some(include_bytes!("../assets/icons/crown.svg").as_slice()));
         assert!(Assets.load(CROWN_FILLING).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_test_machine_s_lead_has_a_flask_and_its_filling() {
+        for drawing in [IconName::FlaskConical.path().as_ref(), FLASK_FILLING] {
+            assert!(Assets.load(drawing).unwrap().is_some(), "{drawing} isn't bundled");
+        }
     }
 
     #[test]
