@@ -266,6 +266,7 @@ impl Ide {
             chat_here: Rc::new(crate::chat::open_here),
         });
         activity::watch(&ide, &activity);
+        test_machine::watch(&ide);
         let machines: Vec<_> = ide.read().machines.iter().map(|entry| entry.machine.clone()).collect();
         let core = ide.read().core.as_ref().map(|attached| attached.entry.machine.clone());
         for machine in core.into_iter().chain(machines) {

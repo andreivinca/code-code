@@ -52,6 +52,10 @@ impl ScriptedTests {
                 self.tests.machine = text("on").filter(|on| on == TEST_MACHINE);
                 Ok(Value::Null)
             }
+            "delete_test_copy" => {
+                self.tests.runs.iter_mut().filter(|run| run.on == text("on")).for_each(|run| run.leaves_copy = false);
+                Ok(Value::Null)
+            }
             "choose_test_command" => self.change(TestCommandChange::Choose { command: text("command").unwrap_or_default(), replaces: text("replaces") }),
             "remove_test_command" => self.change(TestCommandChange::Remove(text("command").unwrap_or_default())),
             _ => return None,
@@ -119,6 +123,7 @@ impl ScriptedTests {
             starting: None,
             runs_single_tests: true,
             has_output: true,
+            leaves_copy: false,
         });
         self.asked.push(asked);
         Ok(Value::Null)
@@ -147,7 +152,7 @@ impl ScriptedTests {
                     0 => TestRunEnd::Passed,
                     _ => TestRunEnd::Failed(Some(101)),
                 };
-                (run.state, run.ended_at_ms, run.took_ms) = (TestRunState::Ended(end), Some(AT_MS), Some(4000));
+                (run.state, run.ended_at_ms, run.took_ms, run.leaves_copy) = (TestRunState::Ended(end), Some(AT_MS), Some(4000), run.on.is_some());
             }
         }
     }

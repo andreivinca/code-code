@@ -37,6 +37,7 @@ export const tools: Groups = {
     get_test_run: "Read the report of a test run: the tests that failed, with what they printed.",
     stop_test_run: "Stop a test run, or take it out of the queue.",
     choose_test_machine: "Choose the machine the project’s tests run on from now on.",
+    delete_test_copy: "Delete the copy of the project a test machine keeps for the next run.",
     choose_test_command: "Choose the command that runs the project’s tests from now on, or add or change one.",
     remove_test_command: "Remove a command added to the project’s test commands.",
     create_startup_configuration:

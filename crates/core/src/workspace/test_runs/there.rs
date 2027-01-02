@@ -84,6 +84,27 @@ impl Workspace {
         }
     }
 
+    /// The test machines that keep a copy of the project's files which no run uses.
+    pub fn machines_with_copies(&self) -> Vec<String> {
+        self.test_runs.copies.keys().filter(|machine| self.test_runs.leave_copy_on(machine)).cloned().collect()
+    }
+
+    /// Forget the copy of the project's files that the test machine `machine` keeps, which is to be
+    /// deleted there: its top folder.
+    pub fn forget_test_copy(&mut self, machine: &str) -> anyhow::Result<String> {
+        let root = self.test_runs.copies.get(machine).cloned().ok_or_else(|| anyhow::anyhow!("No tests run here left a copy of the project on {machine}"))?;
+        anyhow::ensure!(self.test_runs.leave_copy_on(machine), "The project's tests still run on {machine}");
+        self.test_runs.copies.remove(machine);
+        self.changed();
+        Ok(root)
+    }
+
+    /// The test machine `machine` keeps a copy of the project's files in its folder `root`.
+    pub fn remember_test_copy(&mut self, machine: String, root: String) {
+        self.test_runs.copies.insert(machine, root);
+        self.changed();
+    }
+
     /// The command of run `id` starts on its test machine, which got no files at the paths
     /// `left_out`. What reads its tests; `None` when the project knows no way to.
     fn test_run_started_there(&mut self, id: TestRunId, left_out: &[String]) -> Option<Box<dyn TestReader>> {
@@ -132,8 +153,11 @@ async fn run_there(workspace: &WeakModel<Workspace>, id: TestRunId, machine: Tes
         match next {
             TestsHeard::Waits(before) => workspace.update(|workspace| workspace.test_run_waits(id, before))?,
             TestsHeard::Started { root } => {
-                copy = Some(root);
-                reader = workspace.update(|workspace| workspace.test_run_started_there(id, &left_out))?;
+                copy = Some(root.clone());
+                reader = workspace.update(|workspace| {
+                    workspace.remember_test_copy(name.clone(), root);
+                    workspace.test_run_started_there(id, &left_out)
+                })?;
             }
             TestsHeard::Printed(mut lines) => {
                 if let Some(copy) = &copy {

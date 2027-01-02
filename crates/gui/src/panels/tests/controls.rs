@@ -6,7 +6,7 @@ use agent_chat_model::reports::local_time_ms;
 use agent_chat_ui::theme::Palette;
 use code_code_chat::test_runs::TestRunState as Standing;
 use code_code_core::workspace::{CommandProgress, FoundSummary, TestSearchStage, TestSearchStatus};
-use code_code_touch_kit::RoomyDropdownMenu as _;
+use code_code_touch_kit::{RoomyDropdownMenu as _, menu_entry};
 use code_code_view_ui::test_runs::{counted, find_label, finding, mark, nothing_known, place, place_to_choose, search_failed};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
@@ -59,7 +59,7 @@ impl TestsPanel {
         buttons::ghost_button(Button::new("tests-machine"), cx).small().h(buttons::BUTTON_SIZE).icon(icon).label(place).tooltip("Where the Tests Run").dropdown_caret(true).roomy_dropdown_menu(move |menu, _, _| {
             let menu = choices.iter().fold(menu, |menu, (machine, icon, label)| {
                 let (panel, picked) = (panel.clone(), machine.clone());
-                let item = PopupMenuItem::new(label.clone()).icon(Icon::new(*icon)).checked(*machine == chosen);
+                let item = menu_entry(label.clone(), *icon).checked(*machine == chosen);
                 menu.item(item.on_click(move |_, _, cx| {
                     let _ = panel.update(cx, |_, cx| cx.emit(TestsEvent::ChooseMachine(picked.clone())));
                 }))

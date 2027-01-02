@@ -1,5 +1,6 @@
 //! The tests other machines send here to be run: their projects' files become copies on this
-//! disk, each listed as a project of its own, where their tests run in the machine's queue.
+//! disk, each listed as a project of its own, where their tests run in the machine's queue. And
+//! deleting the copies that test machines keep of this one's.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -99,12 +100,16 @@ impl Ide {
         let Some(key) = self.test_copies.key_of(path) else {
             return;
         };
-        if self.projects.iter().any(|project| !project.is_remote() && self.test_copies.key_of(&project.path).as_ref() == Some(&key)) {
+        if self.lists_copy(&key) {
             return;
         }
-        let (copies, events) = (self.test_copies.clone(), self.events.clone());
+        let (ide, copies, events) = (self.this.clone(), self.test_copies.clone(), self.events.clone());
         runtime::spawn(async move {
             for tries_left in (0..DELETE_TRIES).rev() {
+                // Tests may have been sent for it again meanwhile.
+                if ide.read_with(|ide| ide.lists_copy(&key)).unwrap_or(false) {
+                    return;
+                }
                 let (copies, key) = (copies.clone(), key.clone());
                 match runtime::background(move || copies.delete(&key)).await {
                     Ok(()) => return,
@@ -114,6 +119,27 @@ impl Ide {
             }
         })
         .detach();
+    }
+
+    /// Whether a project of the copy `key` is listed.
+    fn lists_copy(&self, key: &str) -> bool {
+        self.projects.iter().any(|project| !project.is_remote() && self.test_copies.key_of(&project.path).as_deref() == Some(key))
+    }
+
+    /// Have the test machine `machine` delete the copy it keeps in its folder `root`: the
+    /// projects it lists of it close there. Nothing when they were closed already.
+    pub async fn delete_copy_on(ide: &Model<Ide>, machine: &str, root: &str) -> anyhow::Result<()> {
+        let reaching = ide.read().reach(machine);
+        reaching.await?;
+        let closing = ide.update(|ide| {
+            let of_copy = |project: &ProjectEntry| project.is_on(Some(machine)) && project.tests_of.is_some() && project.path.to_string_lossy().starts_with(root);
+            let listed: Vec<usize> = (0..ide.projects.len()).filter(|ix| of_copy(&ide.projects[*ix])).collect();
+            listed.into_iter().map(|ix| ide.close_project(ix, true)).collect::<Vec<_>>()
+        });
+        for closed in closing {
+            closed.await?;
+        }
+        Ok(())
     }
 }
 

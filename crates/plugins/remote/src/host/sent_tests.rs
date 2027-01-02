@@ -197,6 +197,43 @@ mod tests {
     }
 
     #[test]
+    fn the_copy_a_run_left_there_is_deleted_from_here_and_made_again_by_the_next_run() {
+        let (there, copies) = test_machine("freed-tests");
+        let asking = Asking::new("frees-tests", "shop");
+        fs::write(asking.project.join("greeting"), "hello").unwrap();
+        runtime::block_on(async {
+            asking.reach(&there, "box");
+            let leaves_copy = || asking.workspace.read().test_run_summaries().iter().map(|run| run.leaves_copy).collect::<Vec<_>>();
+            let keeps_files = || fs::read_dir(copies.0.join("copies")).unwrap().next().is_some() || fs::read_dir(copies.0.join("contents")).unwrap().next().is_some();
+            let free = async || {
+                let root = asking.workspace.update(|workspace| workspace.forget_test_copy("box"))?;
+                Ide::delete_copy_on(&asking.ide, "box", &root).await
+            };
+            assert!(free().await.is_err(), "nothing ran there");
+
+            let going_on = asking.run("box", "echo begun; sleep 60");
+            until("it runs", || asking.workspace.read().test_run(going_on).unwrap().output() == "begun\n").await;
+            assert_eq!(leaves_copy(), [false]);
+            assert!(free().await.is_err(), "a run uses it");
+            asking.workspace.update(|workspace| workspace.stop_test_run(going_on)).unwrap();
+            assert_eq!(leaves_copy(), [true]);
+
+            free().await.unwrap();
+            assert_eq!(leaves_copy(), [false]);
+            assert_eq!(there.ide.read().projects().len(), 1);
+            until("its files are gone", || !keeps_files()).await;
+
+            let (end, output) = asking.ended(asking.run("box", "cat greeting")).await;
+            assert_eq!((end, output.as_str()), (TestRunEnd::Passed, "hello\n"));
+            assert_eq!(asking.workspace.read().machines_with_copies(), ["box"]);
+
+            there.ide.update(|ide| ide.close_local_project(1, false)).unwrap();
+            until("it is listed here no more", || asking.ide.read().projects().iter().all(|project| !project.is_on(Some("box")) || project.info().tests_of.is_none())).await;
+            free().await.expect("one deleted there is gone already");
+        });
+    }
+
+    #[test]
     fn a_run_there_stops_with_the_one_here_and_is_interrupted_with_the_connection() {
         let (there, _copies) = test_machine("stopped-tests");
         let asking = Asking::new("stops-tests", "shop");
@@ -221,6 +258,58 @@ mod tests {
             // The connection of this process ends with the next one in its place.
             asking.reach(&there, "box");
             until("it stops there", || ends()[1] == Some(TestRunEnd::Stopped)).await;
+        });
+    }
+
+    #[test]
+    fn a_projects_tests_stay_on_their_machine_until_it_is_a_test_machine_no_more_or_removed() {
+        let (there, _copies) = test_machine("left-tests");
+        let asking = Asking::new("leaves-tests", "shop");
+        let id = asking.workspace.read().id();
+        let chosen = || asking.workspace.read().test_machine();
+        let choose = |machine: &str| asking.ide.update(|ide| ide.choose_test_machine(id, Some(machine.into())));
+        let says = |is_one| asking.ide.read().is_test_machine(Some("box")) == Some(is_one);
+        runtime::block_on(async {
+            asking.reach(&there, "box");
+            until("the machine says what it is", || says(true)).await;
+            choose("box").unwrap();
+            asking.ide.update(|ide| ide.disconnect_machine("box")).unwrap();
+            assert_eq!(chosen().as_deref(), Some("box"), "one that is not reached is still there");
+
+            asking.reach(&there, "box");
+            until("the machine is back", || says(true)).await;
+            there.ide.update(|ide| drop(ide.set_test_machine(None, false)));
+            until("its own machine runs them", || chosen().is_none()).await;
+            assert!(choose("box").is_err());
+
+            there.ide.update(|ide| drop(ide.set_test_machine(None, true)));
+            until("it is one again", || says(true)).await;
+            choose("box").unwrap();
+            asking.ide.update(|ide| ide.change_machines(MachineChange::Edit { was: "box".into(), plugin: PLUGIN.into(), saved: json!({ "host": "tower" }) })).unwrap();
+            assert_eq!(chosen().as_deref(), Some("tower"));
+            asking.ide.update(|ide| ide.change_machines(MachineChange::Remove { name: "tower".into() })).unwrap();
+            assert_eq!(chosen(), None);
+        });
+    }
+
+    #[test]
+    fn a_projects_tests_leave_a_machine_removed_where_it_was_added_even_while_that_was_not_reached() {
+        let between = There::new("removes-box");
+        let asking = Asking::new("leaves-nested", "shop");
+        let id = asking.workspace.read().id();
+        let chosen = || asking.workspace.read().test_machine();
+        let choose = |machine: &str| asking.ide.update(|ide| ide.choose_test_machine(id, Some(machine.into()))).unwrap();
+        runtime::block_on(async {
+            between.ide.update(|ide| ide.change_machines(added("box"))).unwrap();
+            asking.ide.update(|ide| ide.change_machines(added("workpc"))).unwrap();
+            choose("workpc/gone");
+            assert_eq!(chosen().as_deref(), Some("workpc/gone"), "the machine between has not said what it added");
+            asking.reach(&between, "workpc");
+            until("the list says that it is gone", || chosen().is_none()).await;
+
+            choose("workpc/box/deep");
+            between.ide.update(|ide| ide.change_machines(MachineChange::Remove { name: "box".into() })).unwrap();
+            until("the one it was reached through is gone", || chosen().is_none()).await;
         });
     }
 

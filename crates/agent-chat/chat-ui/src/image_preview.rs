@@ -4,7 +4,7 @@
 
 use crate::press::ClaimsPress as _;
 use crate::theme::Palette;
-use code_code_touch_kit::{ContextSheetExt, RoomyContextMenu as _, SheetHeader};
+use code_code_touch_kit::{ContextSheetExt, RoomyContextMenu as _, SheetHeader, menu_entry};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
@@ -185,8 +185,7 @@ impl<T: ContextMenuExt + ContextSheetExt + IntoElement + 'static> ImageMenu for 
 fn actions(pic: &Pic) -> Vec<PopupMenuItem> {
     let a = pic.clone();
     let mut menu = vec![
-        PopupMenuItem::new("Open Preview")
-            .icon(IconName::Maximize2)
+        menu_entry("Open Preview", IconName::Maximize2)
             .on_click(move |_, window, cx| open(a.clone(), window, cx)),
     ];
     menu.extend(export_actions(pic));
@@ -203,18 +202,15 @@ fn export_actions(pic: &Pic) -> Vec<PopupMenuItem> {
 fn export_actions(pic: &Pic) -> Vec<PopupMenuItem> {
     let (b, c) = (pic.clone(), pic.clone());
     let mut menu = vec![
-        PopupMenuItem::new("Copy Image")
-            .icon(IconName::Copy)
+        menu_entry("Copy Image", IconName::Copy)
             .on_click(move |_, window, cx| copy_saying_so(&b, window, cx)),
-        PopupMenuItem::new("Save Image As…")
-            .icon(IconName::Download)
+        menu_entry("Save Image As…", IconName::Download)
             .on_click(move |_, _, cx| save_as(c.clone(), cx)),
     ];
     if let Some(path) = pic.local_path() {
         menu.push(PopupMenuItem::separator());
         menu.push(
-            PopupMenuItem::new("Open in Default App")
-                .icon(IconName::ExternalLink)
+            menu_entry("Open in Default App", IconName::ExternalLink)
                 .on_click(move |_, _, cx| cx.open_with_system(&path)),
         );
     }

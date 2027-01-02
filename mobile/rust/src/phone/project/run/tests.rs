@@ -10,7 +10,7 @@ use std::time::Duration;
 use agent_chat_model::items::human_duration;
 use agent_chat_model::reports::local_time_ms;
 use anyhow::Result;
-use code_code_chat::test_runs::{TestRunState as Standing, TestsPage, ToolCall, changing_commands, choosing_machine, headline, running, summarized};
+use code_code_chat::test_runs::{TestRunState as Standing, TestsPage, ToolCall, changing_commands, choosing_machine, deleting_copy, headline, running, summarized};
 use code_code_core::events::TestRunId;
 use code_code_core::plugin::{TestName, TestOutcome};
 use code_code_core::state::TestCommandChange;
@@ -18,7 +18,7 @@ use code_code_core::workspace::{CommandProgress, TestRow, TestRunState, TestRunS
 use code_code_remote_client::Session;
 use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu, pressable};
 use code_code_view_ui::buttons::{BUTTON_RADIUS, icon_button};
-use code_code_view_ui::test_runs::{Branch, Row, TestList, badge, card_fill, count, counted, find_label, finding, mark, nothing_known, place, place_to_choose, run_label, search_failed, test_mark, without_tests};
+use code_code_view_ui::test_runs::{Branch, Row, TestList, badge, card_fill, count, counted, find_label, finding, free_up_label, mark, nothing_known, place, place_to_choose, run_label, search_failed, test_mark, without_tests};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -435,6 +435,13 @@ impl TestsView {
             }))
         });
         let (icon, place) = self.place(run.on.as_deref(), cx);
+        let free_up = run.on.clone().filter(|_| run.leaves_copy).map(|machine| {
+            let free_up = tool_button("test-run-free-up", Icon::new(IconName::BrushCleaning), free_up_label(&place), p, cx).disabled(self.changing.is_some());
+            free_up.on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.change(Action::Call(deleting_copy(&machine)), cx);
+            }))
+        });
         let place = h_flex().gap_1().min_w_0().child(Icon::new(icon).xsmall().flex_none().text_color(p.muted_foreground)).child(ui::detail(place, p.muted_foreground).min_w_0().truncate());
         let ended = run.ended_at_ms.and_then(local_time_ms).map(|time| ui::detail(format!("· {time}"), p.muted_foreground).flex_none());
         h_flex()
@@ -450,8 +457,7 @@ impl TestsView {
                     .child(div().truncate().font_semibold().child(format!("{}{}", headline(&described), before.unwrap_or_default())))
                     .child(place.children(ended)),
             )
-            .children(output)
-            .child(action.disabled(self.changing.is_some()))
+            .child(h_flex().flex_none().children(free_up).children(output).child(action.disabled(self.changing.is_some())))
     }
 
     /// The run whose tests show, on a card of the color of how it stands.
@@ -600,7 +606,7 @@ impl TestsView {
 }
 
 /// A button of only an `icon`, as the desktop's panels have them, large enough for a finger.
-fn tool_button(id: &'static str, icon: Icon, label: &'static str, p: &Palette, cx: &App) -> Button {
+fn tool_button(id: &'static str, icon: Icon, label: impl Into<SharedString>, p: &Palette, cx: &App) -> Button {
     icon_button(id, icon, label, cx).with_size(Size::Large).size(p.touch).p_0()
 }
 

@@ -12,7 +12,7 @@ use std::ops::Range;
 use code_code_core::plugin::export::ExportFormat;
 use code_code_core::plugin::view::{Cell, Grid, GridColumn, GridRow, RowState, View, ViewBody};
 use code_code_core::workspace::GridEdit;
-use code_code_touch_kit::{ContextSheetExt as _, RoomyContextMenu as _, SheetHeader, open_menu};
+use code_code_touch_kit::{ContextSheetExt as _, RoomyContextMenu as _, SheetHeader, menu_entry, open_menu};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -631,21 +631,21 @@ impl<S: ViewSource> Render for PluginView<S> {
 
 /// The context menu of the grid of `view`, for its selected rows or cell.
 fn grid_menu<S: ViewSource>(view: &WeakEntity<PluginView<S>>) -> Vec<PopupMenuItem> {
-    let item = |label: &'static str, act: fn(&mut PluginView<S>, &mut Window, &mut Context<PluginView<S>>)| {
+    let item = |label: &'static str, icon: IconName, act: fn(&mut PluginView<S>, &mut Window, &mut Context<PluginView<S>>)| {
         let view = view.clone();
-        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+        menu_entry(label, icon).on_click(move |_, window, cx| {
             let _ = view.update(cx, |view, cx| act(view, window, cx));
         })
     };
     vec![
-        item("Copy", |view, _, cx| view.copy_selection(false, cx)),
-        item("Copy with Headers", |view, _, cx| view.copy_selection(true, cx)),
-        item("Copy All", |view, _, cx| view.copy_all(cx)),
-        item("Paste", |view, _, cx| view.paste(cx)),
+        item("Copy", IconName::Copy, |view, _, cx| view.copy_selection(false, cx)),
+        item("Copy with Headers", IconName::Table, |view, _, cx| view.copy_selection(true, cx)),
+        item("Copy All", IconName::CopyCheck, |view, _, cx| view.copy_all(cx)),
+        item("Paste", IconName::ClipboardPaste, |view, _, cx| view.paste(cx)),
         PopupMenuItem::separator(),
-        item("Edit Cell", |view, window, cx| view.start_cell_edit(window, cx)),
-        item("Set to NULL", |view, _, cx| view.empty_selected_cell(cx)),
-        item("Delete Rows", |view, _, cx| view.delete_selected_rows(cx)),
+        item("Edit Cell", IconName::Pencil, |view, window, cx| view.start_cell_edit(window, cx)),
+        item("Set to NULL", IconName::CircleSlash, |view, _, cx| view.empty_selected_cell(cx)),
+        item("Delete Rows", IconName::Trash, |view, _, cx| view.delete_selected_rows(cx)),
     ]
 }
 

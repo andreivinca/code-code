@@ -381,7 +381,7 @@ fn node_json(node: &TreeNode) -> Value {
 }
 
 fn action_json(action: &ItemAction) -> Value {
-    json!({ "id": action.id, "label": action.label, "default": action.default })
+    json!({ "id": action.id, "label": action.label, "icon": action.icon, "default": action.default })
 }
 
 /// The grid `view` shows, for the tools that edit one.

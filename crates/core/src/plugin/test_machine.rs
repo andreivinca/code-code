@@ -47,6 +47,15 @@ impl TestsOf {
     }
 }
 
+/// What the user is told as they are asked whether a project leaves the Projects list: that
+/// its files stay, unless it is a copy that tests run on, which is deleted.
+pub fn removal_detail(tests_of: Option<&TestsOf>) -> String {
+    match tests_of {
+        Some(of) => format!("This copy, sent here to run tests on, is deleted. The project on {} stays as it is.", of.computer),
+        None => "It only leaves the Projects list. Its files stay on disk.".to_string(),
+    }
+}
+
 /// What is heard of tests from the machine that runs them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TestsHeard {

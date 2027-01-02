@@ -662,7 +662,8 @@ that. The flask is not there for a project without tests, or when code-code on t
    Lead's chat is green on the phone. In the network's graph it is green, with a flask.
 2. Choose it at the top of the **Tests** tab, where the machine the tests run on shows. **Project host** is the one the
    project is on: **(local)** when you sit at it, else with its name, as in **(boxdev)**. A test machine can be one
-   added here or one of those behind it; one shows once it is connected. The choice is kept with the project.
+   added here or one of those behind it; one shows once it is connected. Each project keeps the machine its tests ran on last, also when an agent
+   ran them there. Once that machine is removed, or is a test machine no longer, **Project host** is chosen again.
 
 The files go there as they are when you start the run, also those not committed, without what Git ignores. For a project not in
 Git, its build folders (`bin`, `obj`, `node_modules`...) stay out. The first time takes longest: then only what changed is
@@ -670,8 +671,13 @@ sent. The machine needs the project's tools (Rust, .NET, Go, Node.js). If it can
 does not start, and nothing runs here in its place.
 
 On the test machine, each project tested shows in the Projects panel with a green flask, over the branch and the computer
-it came from. It has its files and its Tests tab, and no chat. Edits made there are lost at the next run. **Remove
-Project** deletes the copy. **Build and Find Tests** still builds on the project's own machine.
+it came from. It has its files and its Tests tab, and no chat. Edits made there are lost at the next run. **Build
+and Find Tests** still builds on the project's own machine.
+
+The copy stays there for the next run, which then sends and builds only what changed. To free the machine, click the broom
+beside a run that was there, in the **Tests** tab here or on the phone: it deletes the copy with what its builds left in it, and
+the brooms of that machine's runs go. The runs stay in the list. **Remove Project**, on the copy's row in the Projects
+panel, does the same.
 
 code-code reads the tests of these commands; of any other it shows how it ended and its output:
 

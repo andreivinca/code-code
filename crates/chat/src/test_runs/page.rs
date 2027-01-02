@@ -16,12 +16,13 @@ use super::TestsOn;
 /// told of it: they have tools that say the same in fewer words.
 pub const PROJECT_TESTS: &str = "project_tests";
 
-/// The MCP tools that run tests where a workspace is, and that choose the machine they run on
-/// and the command.
+/// The MCP tools that run tests where a workspace is, that choose the machine they run on and the
+/// command, and that delete what a run left on a test machine.
 const RUN_TESTS: &str = "run_tests";
 const CHOOSE_TEST_MACHINE: &str = "choose_test_machine";
 const CHOOSE_TEST_COMMAND: &str = "choose_test_command";
 const REMOVE_TEST_COMMAND: &str = "remove_test_command";
+const DELETE_TEST_COPY: &str = "delete_test_copy";
 
 /// What is known of a project's tests, without the tests themselves.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -126,6 +127,12 @@ pub fn running(asked: TestsAsked) -> ToolCall {
 /// the project's own for `None`.
 pub fn choosing_machine(machine: Option<&str>) -> ToolCall {
     (CHOOSE_TEST_MACHINE, json!({ "on": TestsOn::name(machine) }))
+}
+
+/// Deletes the copy of the project that the test machine `machine` keeps, by its name from the
+/// project's.
+pub fn deleting_copy(machine: &str) -> ToolCall {
+    (DELETE_TEST_COPY, json!({ "on": machine }))
 }
 
 /// Carries out `change` on the commands that test the project.

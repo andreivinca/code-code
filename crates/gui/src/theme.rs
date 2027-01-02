@@ -93,6 +93,10 @@ pub fn apply(cx: &mut App) {
     colors.status_bar = c(0x1f1f1f);
     colors.selection = c(0x264f78);
     colors.caret = c(0xdcdcdc);
+    // What a dialog dims the window with.
+    colors.overlay = black().opacity(0.5);
+    // The dialogs take their fill from the tokens, which keep the toolkit's color otherwise.
+    theme.tokens.background = theme.colors.background.into();
 }
 
 /// The family fontconfig picks for `monospace`: the desktop's terminal font, the one

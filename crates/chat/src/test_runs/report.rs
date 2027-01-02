@@ -123,7 +123,7 @@ pub fn described(run: &EngineRun) -> TestRun {
     TestRun {
         failures: failures.map(|case| FailedTest { group: case.test.group.clone(), name: case.test.name.clone(), details: cut(&case.details) }).collect(),
         reason,
-        ..summarized(&run.summary(false))
+        ..summarized(&run.summary(false, false))
     }
 }
 

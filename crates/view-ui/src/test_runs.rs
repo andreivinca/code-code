@@ -9,4 +9,4 @@ mod words;
 pub use list::TestList;
 pub use marks::{badge, card_fill, count, mark, test_icon, test_mark};
 pub use tree::{Branch, Row};
-pub use words::{about_test, counted, find_label, finding, nothing_known, place, place_to_choose, run_label, search_failed, without_details, without_tests};
+pub use words::{about_test, counted, find_label, finding, free_up_label, nothing_known, place, place_to_choose, run_label, search_failed, without_details, without_tests};

@@ -211,6 +211,7 @@ mod tests {
             starting: None,
             runs_single_tests: false,
             has_output: false,
+            leaves_copy: false,
         }
     }
 

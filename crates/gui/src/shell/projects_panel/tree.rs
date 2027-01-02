@@ -7,7 +7,6 @@ use agent_chat_ui::active::{DotState, LeadOf, lead_mark};
 use agent_chat_ui::theme::Palette;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -23,7 +22,7 @@ use super::rows::{self, ProjectList, Row};
 use code_code_core::ide::{ProjectsView, test_machine_label};
 use code_code_core::machine_name::{is_under, own_name, reached_through};
 use code_code_core::plugin::remote::{Connection, MachineLoad};
-use code_code_touch_kit::{BRANCH_LINE, Branch, RoomyContextMenu as _, tree, tree_part};
+use code_code_touch_kit::{BRANCH_LINE, Branch, RoomyContextMenu as _, menu_entry, tree, tree_part};
 
 use crate::theme;
 use crate::ui::{buttons, sliding};
@@ -319,20 +318,20 @@ impl<'a> Tree<'a> {
                 let (leaver, left) = (shell.clone(), chosen.clone());
                 let (switcher, switched) = (shell.clone(), chosen.clone());
                 let (remover, removed) = (shell.clone(), chosen.clone());
-                menu.item(PopupMenuItem::new(format!("Edit {called}...")).on_click(move |_, window, cx| {
+                menu.item(menu_entry(format!("Edit {called}..."), AssetIcon::SquarePen).on_click(move |_, window, cx| {
                     let _ = editor.update(cx, |s, cx| s.start_edit_flow(&edited, window, cx));
                 }))
                 .when(connected, |menu| {
-                    menu.item(PopupMenuItem::new(format!("Disconnect {called}")).on_click(move |_, window, cx| {
+                    menu.item(menu_entry(format!("Disconnect {called}"), AssetIcon::Unplug).on_click(move |_, window, cx| {
                         let _ = leaver.update(cx, |s, cx| s.disconnect_machine(&left, window, cx));
                     }))
                 })
                 .when_some(test_machine, |menu, is_one| {
-                    menu.item(PopupMenuItem::new(test_machine_label(is_one)).on_click(move |_, _, cx| {
+                    menu.item(menu_entry(test_machine_label(is_one), AssetIcon::FlaskConical).on_click(move |_, _, cx| {
                         let _ = switcher.update(cx, |s, cx| s.set_test_machine(Some(&switched), !is_one, cx));
                     }))
                 })
-                .item(PopupMenuItem::new(format!("Remove {called}")).on_click(move |_, window, cx| {
+                .item(menu_entry(format!("Remove {called}"), AssetIcon::Trash).on_click(move |_, window, cx| {
                     let _ = remover.update(cx, |s, cx| s.remove_machine(&removed, window, cx));
                 }))
             })

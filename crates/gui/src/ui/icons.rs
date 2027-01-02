@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 use agent_chat_ui::assets::Assets as ChatAssets;
 use code_code_core::plugin::icons::{self as kinds, KindLook};
-pub use code_code_view_ui::icons::tree_icon;
+pub use code_code_view_ui::icons::{action_icon, tree_icon};
 use gpui_kit::assets::{IconName, icon_assets};
 use gpui_kit::component::Icon;
 use gpui_kit::{App, AssetSource, Global, Hsla, Result, SharedString, rgb};
@@ -21,7 +21,8 @@ icon_assets!(FileIcons, [
     Container, GitBranch, Plug, Bug, Pause, RedoDot, ArrowDownToDot, ArrowUpFromDot, Locate,
     List, ListFilter, ListTree, Monitor, FolderTree, MessagesSquare,
     SquareCode, Files, SquareTerminal, CircleArrowUp,
-    Table, KeyRound, Key, Columns3, SquareFunction, Workflow, Link, ListOrdered, CircleStop, ListPlus, Trash, ScrollText, Unplug,
+    Table, KeyRound, Key, Columns3, SquareFunction, Workflow, Link, ListOrdered, CircleStop, ListPlus, Trash, ScrollText, Unplug, BrushCleaning,
+    Save, TriangleAlert, CopyX, CopyCheck, ClipboardCopy, ClipboardPaste, CirclePlay, CircleSlash, Hammer, PencilRuler,
 ]);
 
 /// The breakpoint dot in an editor's gutter.
@@ -175,13 +176,30 @@ mod tests {
     }
 
     #[test]
+    fn every_icon_of_the_menus_and_questions_is_embedded() {
+        use code_code_core::plugin::view::ActionIcon;
+        use gpui_kit::AssetSource as _;
+        let assets = super::AppAssets { project_icons: Vec::new() };
+        let shapes = [ActionIcon::Rows, ActionIcon::Edit, ActionIcon::Design, ActionIcon::Query, ActionIcon::Script, ActionIcon::Refresh, ActionIcon::Other];
+        let machines = [IconName::SquarePen, IconName::Unplug, IconName::FlaskConical, IconName::Trash];
+        let files = [
+            IconName::ClipboardCopy, IconName::FolderOpen, IconName::X, IconName::CopyX, IconName::Locate, IconName::RotateCcw, IconName::FileText, IconName::Copy, IconName::Save,
+            IconName::SquareTerminal, IconName::Pencil, IconName::FilePlus, IconName::FolderPlus, IconName::ClipboardPaste, IconName::CirclePlay, IconName::Hammer, IconName::FileCode,
+        ];
+        let others = [IconName::Table, IconName::CopyCheck, IconName::CircleSlash, IconName::TriangleAlert];
+        for icon in shapes.map(super::action_icon).into_iter().chain(machines).chain(files).chain(others) {
+            assert!(assets.load(&icon.path()).unwrap().is_some(), "{} not embedded", icon.path());
+        }
+    }
+
+    #[test]
     fn every_icon_of_the_plugin_views_is_embedded() {
         use gpui_kit::AssetSource as _;
         let assets = super::AppAssets { project_icons: Vec::new() };
         use code_code_core::plugin::view::ItemIcon;
         let shapes = [ItemIcon::Database, ItemIcon::Folder, ItemIcon::Table, ItemIcon::Eye, ItemIcon::Workflow, ItemIcon::Function, ItemIcon::Column, ItemIcon::Key, ItemIcon::Link, ItemIcon::List, ItemIcon::Other];
         let tree = shapes.into_iter().flat_map(|shape| [super::tree_icon(shape, false).0, super::tree_icon(shape, true).0]);
-        let views = [IconName::ListPlus, IconName::Trash, IconName::Undo2, IconName::ScrollText, IconName::Check, IconName::RefreshCw, IconName::Play, IconName::CircleStop, IconName::KeyRound, IconName::Plus];
+        let views = [IconName::ListPlus, IconName::Trash, IconName::Undo2, IconName::ScrollText, IconName::Check, IconName::RefreshCw, IconName::Play, IconName::CircleStop, IconName::KeyRound, IconName::Plus, IconName::BrushCleaning];
         for icon in tree.chain(views) {
             let path = icon.path();
             assert!(assets.load(&path).unwrap().is_some(), "{path} not embedded");

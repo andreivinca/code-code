@@ -29,6 +29,12 @@ pub fn place_to_choose(machine: Option<&str>, host: Option<&str>, machines: &[(S
     }
 }
 
+/// What the button says that deletes the copy of the project that a test machine called `place`
+/// keeps.
+pub fn free_up_label(place: &str) -> String {
+    format!("Free Up {place}: Delete Its Copy of the Project")
+}
+
 /// What the button says that runs the tests of the command chosen: how many, when they were
 /// found and no other command was chosen.
 pub fn run_label(tests: &ProjectTests) -> String {

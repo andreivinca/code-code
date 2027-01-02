@@ -3,9 +3,9 @@
 
 use agent_chat_model::renaming::new_title;
 use agent_chat_model::threads::row_title;
-use code_code_touch_kit::{ContextSheetExt, PalettePrompt, RoomyContextMenu as _, SheetHeader, open_menu};
+use code_code_touch_kit::{ContextSheetExt, PalettePrompt, RoomyContextMenu as _, SheetHeader, menu_entry, open_menu};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{AnyElement, App, Context, Entity, IntoElement, SharedString, Task, Window};
@@ -23,13 +23,13 @@ pub trait ThreadMenu: ContextMenuExt + ContextSheetExt + IntoElement + 'static {
     fn thread_menu(self, title: impl Into<SharedString>, phone: bool, rename: impl Fn(&mut Window, &mut App) + Clone + 'static) -> AnyElement {
         let item = move || {
             let rename = rename.clone();
-            PopupMenuItem::new("Rename").on_click(move |_, window, cx| rename(window, cx))
+            menu_entry("Rename", IconName::Pencil).on_click(move |_, window, cx| rename(window, cx))
         };
         if !phone {
             return self.roomy_context_menu(move |menu, _, _| menu.item(item())).into_any_element();
         }
         let title = title.into();
-        self.context_sheet(move |window, cx| open_menu(SheetHeader::named(title.clone()), vec![item().icon(IconName::Pencil)], |_| {}, window, cx)).into_any_element()
+        self.context_sheet(move |window, cx| open_menu(SheetHeader::named(title.clone()), vec![item()], |_| {}, window, cx)).into_any_element()
     }
 }
 

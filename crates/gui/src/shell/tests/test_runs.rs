@@ -1,10 +1,12 @@
 //! The project's test runs in the right panel.
 
+use code_code_chat::test_runs::{TestsOn, start};
 use code_code_core::events::Event;
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::ide::ProjectsView;
 use code_code_core::plugin::Plugins;
 use code_code_core::plugin::remote::Connection;
+use code_code_core::runtime;
 use code_code_core::workspace::{TestRunEnd, WorkspaceState as _};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, SharedString, TestAppContext};
@@ -77,6 +79,15 @@ fn the_tests_run_on_the_machine_chosen_in_their_tab(cx: &mut TestAppContext) {
     };
     assert_eq!(choose(1, cx).as_deref(), Some("workpc/buildbox"));
     assert_eq!(choose(0, cx), None);
+
+    let (ide, asked) = (fixture.ide.clone(), workspace.clone());
+    let on = TestsOn::TestMachine("workpc/buildbox".into());
+    runtime::spawn(async move { drop(start(&ide, &asked, Some("echo"), Some(on), None).await) }).detach();
+    fixture.until("the tests were asked for there", cx, |_, _| workspace.read().test_runs().len() == 1);
+    assert_eq!(workspace.read().test_machine().as_deref(), Some("workpc/buildbox"), "they run where they ran last");
+    nested.test_machine.set(Some(false));
+    fixture.ide.read().events().emit(Event::TestMachinesChanged);
+    fixture.until("the project's own machine runs them", cx, |_, _| workspace.read().test_machine().is_none());
 }
 
 /// Run what row `ix` of the tests shows, with the button that shows under the mouse.

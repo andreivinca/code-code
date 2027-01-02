@@ -203,12 +203,36 @@ pub struct PluginTree {
     pub error: Option<String>,
 }
 
+/// The shape the entry of an action is drawn with: one of those every frontend draws, which
+/// the plugin picks for what its action does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionIcon {
+    /// Shows the item's rows.
+    Rows,
+    Edit,
+    /// Shows what the item is made of.
+    Design,
+    /// Opens a query to write.
+    Query,
+    /// Writes the text that makes or uses the item.
+    Script,
+    Refresh,
+    /// Anything else, and a shape a newer plugin draws that this frontend does not know.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
 /// An entry of a tree item's context menu.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ItemAction {
     /// The plugin's id of the action, which it gets back.
     pub id: String,
     pub label: String,
+    /// `Other` from a machine too old to say.
+    #[serde(default)]
+    pub icon: ActionIcon,
     /// Whether double-clicking the item does it.
     pub default: bool,
     /// The key of the tab it opens (a view's, or a text's); while that tab is open, the
@@ -217,8 +241,8 @@ pub struct ItemAction {
 }
 
 impl ItemAction {
-    pub fn new(id: &str, label: &str) -> Self {
-        Self { id: id.into(), label: label.into(), default: false, opens: None }
+    pub fn new(id: &str, label: &str, icon: ActionIcon) -> Self {
+        Self { id: id.into(), label: label.into(), icon, default: false, opens: None }
     }
 
     pub fn by_default(mut self) -> Self {

@@ -91,6 +91,10 @@ pub struct TestRunSummary {
     pub runs_single_tests: bool,
     /// Whether its command printed something.
     pub has_output: bool,
+    /// Whether the test machine it ran on keeps a copy of the project's files that can be deleted:
+    /// no run there uses it.
+    #[serde(default)]
+    pub leaves_copy: bool,
 }
 
 /// A test as the list of a run's tests shows it.
@@ -257,8 +261,9 @@ impl TestRun {
         self.cases.iter().filter(|case| case.outcome == TestOutcome::Failed)
     }
 
-    /// It, without its tests; `runs_single_tests` says whether some of them can be run alone.
-    pub fn summary(&self, runs_single_tests: bool) -> TestRunSummary {
+    /// It, without its tests; `runs_single_tests` says whether some of them can be run alone, and
+    /// `leaves_copy` whether its test machine keeps a copy that can be deleted.
+    pub fn summary(&self, runs_single_tests: bool, leaves_copy: bool) -> TestRunSummary {
         TestRunSummary {
             id: self.id,
             command: self.command.clone(),
@@ -272,6 +277,7 @@ impl TestRun {
             starting: self.starting(),
             runs_single_tests,
             has_output: self.output.printed() > 0,
+            leaves_copy,
         }
     }
 

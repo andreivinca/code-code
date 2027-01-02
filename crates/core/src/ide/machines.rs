@@ -201,6 +201,7 @@ impl Ide {
                 self.drop_machine(was);
                 self.take_machine(plugin, machine.clone(), place);
             }
+            self.move_tests(|_, machine| Some(renamed(machine, was, &name)));
             for expanded in &mut self.projects_view.expanded {
                 *expanded = renamed(expanded, was, &name);
             }
@@ -261,6 +262,7 @@ impl Ide {
     fn take_out_machine(&mut self, name: &str) {
         self.drop_machine(name);
         self.leave_machine(name);
+        self.leave_test_machines(|_, machine| is_within(machine, name));
         self.state.borrow_mut().window.test_machines.retain(|machine| !is_within(machine, name));
         self.persist();
         self.changed();
@@ -328,6 +330,9 @@ impl Ide {
         for name in removed {
             self.drop_machine(&name);
         }
+        // One removed while this engine was not connected was not in the list.
+        let is_listed = |name: &str| machines.iter().any(|machine| machine.name() == name);
+        self.leave_test_machines(|_, chosen| std::iter::once(chosen).chain(through_all(chosen)).any(|name| added_by(name) == through && !is_listed(name)));
         for machine in machines {
             if self.machine(&machine.name()).is_none() {
                 if self.projects_view.is_expanded(&machine.name()) {
@@ -437,7 +442,10 @@ fn saved_by<'a>(plugins: &'a Plugins, saved: &SavedRemote) -> anyhow::Result<&'a
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+    use crate::state::AppState;
     use crate::testing::RemoteStub;
 
     #[test]
@@ -453,6 +461,14 @@ mod tests {
             let saved = ide.projects()[0].saved();
             assert_eq!((saved.kind.as_str(), saved.remote.unwrap().data), ("rust", serde_json::to_value(&project.info).unwrap()));
         });
+    }
+
+    #[test]
+    fn a_projects_tests_run_on_its_own_machine_after_a_restart_without_the_one_chosen() {
+        let mut state = AppState::first();
+        state.project_mut(Path::new("/srv/shop")).test_machine = Some("workpc/gone".into());
+        let ide = Ide::in_memory_from(Plugins::new(Vec::new(), Vec::new()), state);
+        assert_eq!(ide.read().state.borrow_mut().project_mut(Path::new("/srv/shop")).test_machine, None);
     }
 
     #[test]

@@ -13,7 +13,6 @@ use agent_chat_ui::store::request_in;
 use agent_chat_ui::theme::Palette;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -26,7 +25,7 @@ use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::plugin::remote::TestsOf;
 use code_code_core::workspace::RunState;
-use code_code_touch_kit::{BRANCH_LINE, Branch, RoomyContextMenu as _, tree as branches_of};
+use code_code_touch_kit::{BRANCH_LINE, Branch, RoomyContextMenu as _, menu_entry, tree as branches_of};
 use loft_protocol::{Request, Response, ThreadId};
 
 use crate::theme;
@@ -377,11 +376,11 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
             let (s1, s2, path) = (s_menu.clone(), s_menu.clone(), path.clone());
             let menu = menu
                 .when(editable, |menu| {
-                    menu.item(PopupMenuItem::new("Edit...").on_click(move |_, window, cx| {
+                    menu.item(menu_entry("Edit...", AssetIcon::SquarePen).on_click(move |_, window, cx| {
                         let _ = s2.update(cx, |s, cx| s.open_edit_form(ix, window, cx));
                     }))
                 })
-                .item(PopupMenuItem::new("Remove Project").on_click(move |_, window, cx| {
+                .item(menu_entry("Remove Project", AssetIcon::Trash).on_click(move |_, window, cx| {
                     let _ = s1.update(cx, |s, cx| s.close_project_at(ix, window, cx));
                 }));
             menus::path_items(menu, move |_| Some(path.clone()), !remote)

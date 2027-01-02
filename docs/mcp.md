@@ -130,11 +130,12 @@ work on workpc. Every tool that acts on a project takes it.
 | `build` | `project`, `target` (`all` or `startup`), `rebuild`, `severity` (`all`, `error` or `warning`; default all), `max_diagnostics` (default 200), `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project`, `severity`, `max_diagnostics` | Build report of the last build. |
 | `find_tests` | `project`, `group` and `match` (only the tests of that group, or whose names have that text), `refresh` (default false: those found before), `wait` (default true), `timeout_seconds` (default 600) | The project's tests without running them: `state` (`found`, `queued`, `searching`, `failed`), `count`, `groups` (each a package, class or file, with its `count` and `tests`), `found_at_ms` and `failure`, why not all were found. A file whose tests are not known has the `count` null. More than 200 tests are only counted, unless a `group` or a `match` is given. See [Testing](#testing) for what finding them takes. |
-| `run_tests` | `project`, `command` (default the one chosen for the project, else the usual one of its kind, see [Testing](#testing)), `group` and `test` for only those of the tests `find_tests` found; or `again` (a `run_id`) with `failed` or `test` for only some of its tests; `on` (`here`, or a [test machine](#test-machines); default the one chosen for the project) | Saves the documents and runs the command in the project's folder, or on a test machine on a copy of its files as they are, once the runs asked for before it on that machine ended. Returns at once: `run_id`, `state` and `wakes_you`. Only some of a run's tests run again when its command is a plain one of those. |
-| `list_test_runs` | `project` | `runs`, those that wait or run and the last 20 that ended, each with `run_id`, `state` (`sending`, `queued`, `running`, `passed`, `failed`, `stopped`, `not_started`, `interrupted`), `on` (the test machine; null on the project's own), `command`, `passed`, `failed`, `ignored` and `expected`; `commands`, those known to test the project; `command`, the one that runs unless a run names another; and `tests_run_on`, the machine chosen for it. |
+| `run_tests` | `project`, `command` (default the one chosen for the project, else the usual one of its kind, see [Testing](#testing)), `group` and `test` for only those of the tests `find_tests` found; or `again` (a `run_id`) with `failed` or `test` for only some of its tests; `on` (`here`, or a [test machine](#test-machines); default the one they ran on last, or that was chosen since) | Saves the documents and runs the command in the project's folder, or on a test machine on a copy of its files as they are, once the runs asked for before it on that machine ended. Returns at once: `run_id`, `state` and `wakes_you`. Only some of a run's tests run again when its command is a plain one of those. |
+| `list_test_runs` | `project` | `runs`, those that wait or run and the last 20 that ended, each with `run_id`, `state` (`sending`, `queued`, `running`, `passed`, `failed`, `stopped`, `not_started`, `interrupted`), `on` (the test machine; null on the project's own), `command`, `passed`, `failed`, `ignored` and `expected`; `commands`, those known to test the project; `command`, the one that runs unless a run names another; `tests_run_on`, the machine chosen for it; and `copies_on`, the test machines that keep a copy of the project (`delete_test_copy`). |
 | `get_test_run` | `project`, `run_id` (default the last asked for), `lines` (default 0), `wait` (default false), `timeout_seconds` (default 600) | As `list_test_runs`, with `exit_code`, `took_ms`, `failures` (at most 50: `group`, `name`, `details`, each cut to its start) and `reason`, the end of the output when it failed and no test did. `lines` adds `output`, the last lines printed. |
 | `stop_test_run` | `project`, `run_id` (default the last asked for) | Ends the run with all it started, or takes it out of the queue. |
 | `choose_test_machine` | `project`, `on` (required: `here`, or a [test machine](#test-machines)) | The project's tests run there from now on, whoever runs them. Remembered. Returns `tests_run_on`. |
+| `delete_test_copy` | `project`, `on` (required: a [test machine](#test-machines) of `copies_on`) | Deletes the copy of the project that machine keeps, with what its builds left in it. Refused while the project's tests run there. The runs and their reports stay. Returns `deleted_on`. |
 | `choose_test_command` | `project`, `command` (required), `replaces` (the added command it takes the place of) | The project's tests run with this command from now on, unless a run names another. A new one is added to the project's commands. Remembered. Returns `command` and `commands`. |
 | `remove_test_command` | `project`, `command` (required) | Takes an added command out. When it was the one chosen, the usual one of the project's kind runs again; that one cannot be removed. Returns `command` and `commands`. |
 | `start` | `project`, `options`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. Optionally choose run options in the same call (as `set_run_options`); choices are remembered. With `wait`, returns after the build: either the apps are running or the errors. |
@@ -336,15 +337,18 @@ missing. Jest and `node --test` name only the test files, and Go no subtests: th
 
 A test machine is a code-code that runs the tests of the machines that reach it. `set_test_machine` (`on`,
 required) makes this machine one, or the one given as `machine`; `list_machines` says which are
-(`test_machine`). `run_tests` with `on`, or `choose_test_machine` for every run from then on, has a
-project's tests run there. `on` names the machine as the project's own machine reaches it: for a project on
+(`test_machine`). `run_tests` with `on` has a project's tests
+run there, that time and from then on; `choose_test_machine` only from the next run on. `on` names the machine as the project's own machine reaches it: for a project on
 `workpc`, its `buildbox` is `buildbox`, not `workpc/buildbox`.
 
 - The machine gets the files as they are when the run is asked for, what is not committed too, without what Git
   ignores. Only what it lacks is sent (`state` `sending`, with `sent_percent`).
 - It runs the command in its own queue, in a copy it keeps for the next run. It lists the copy among
-  its projects, with `tests_of`. Closing that project deletes the copy.
-- One that cannot be reached, or is no test machine, ends the run as `not_started`. It does not run elsewhere.
+  its projects, with `tests_of`. `delete_test_copy` deletes the copy, and so does closing that project there.
+- One that cannot be reached ends the run as `not_started`. It does not run elsewhere. `on` refuses one that is not
+  added, or that says it is no test machine.
+- Once the machine a project's tests run on is removed, or is a test machine no longer, they run on the project's own
+  machine (`here`). One that is only not connected stays chosen.
 - When the connection is lost meanwhile the run ends as `interrupted`, and stops there.
 - `find_tests` looks for the tests on the project's own machine.
 

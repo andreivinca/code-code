@@ -24,7 +24,7 @@ use crate::events::{Events, FrontendId, WorkspaceId};
 use crate::ide::{ProjectRef, ThreadBinding};
 pub use crate::plugin::callers::{Blocked, Caller, CallerChange, Callers, Connected, Dismissal};
 pub use crate::plugin::machine_load::{LoadBar, LoadRefresh, MachineLoad, Usage};
-pub use crate::plugin::test_machine::{OfferedTests, SentTests, TestsHeard, TestsOf, TestsThere};
+pub use crate::plugin::test_machine::{OfferedTests, SentTests, TestsHeard, TestsOf, TestsThere, removal_detail};
 use crate::plugin::view::{Form, FormValues};
 use crate::plugin::{PreparedThread, ThreadChoices};
 use crate::runtime::{LocalFuture, Model};

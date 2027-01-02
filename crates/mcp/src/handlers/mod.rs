@@ -168,6 +168,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::GetTestRun => test_runs::get_test_run(here()?, args).await,
         Tool::StopTestRun => test_runs::stop_test_run(here()?, args),
         Tool::ChooseTestMachine => test_runs::choose_test_machine(ide, here()?, args),
+        Tool::DeleteTestCopy => test_runs::delete_test_copy(ide, here()?, args).await,
         Tool::ChooseTestCommand => test_runs::choose_test_command(ide, here()?, args),
         Tool::RemoveTestCommand => test_runs::remove_test_command(ide, here()?, args),
         Tool::OpenTest => test_runs::open_test(ide, here()?, args),

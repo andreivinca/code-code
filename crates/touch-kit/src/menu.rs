@@ -2,15 +2,21 @@
 //! measures a menu in rems, for larger ones than the desktop's windows have,
 //! whose menus would be cramped.
 
-use gpui_kit::component::Selectable;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, DropdownMenu, PopupMenu};
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Icon, Selectable, Sizable as _, Size};
 use gpui_kit::*;
 
 use crate::with_rem_size;
 
 /// The size of a rem in the menus.
 pub const MENU_REM_SIZE: Pixels = px(16.);
+
+/// An entry of a menu: `icon`, with as much space after it as before it, then `label`. In a
+/// phone's sheet the icon has the sheet's size and space.
+pub fn menu_entry(label: impl Into<SharedString>, icon: impl Into<Icon>) -> PopupMenuItem {
+    PopupMenuItem::new(label).icon(icon.into().with_size(Size::Medium).mr_2())
+}
 
 /// An element a right click opens a menu on.
 pub trait RoomyContextMenu: ContextMenuExt + IntoElement + Sized + 'static {

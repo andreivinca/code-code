@@ -18,7 +18,7 @@ use code_code_core::plugin::{TestName, TestOutcome};
 use code_code_core::runtime::Model;
 use code_code_core::state::TestCommandChange;
 use code_code_core::workspace::{Command, Reply, TestRow, TestRunState, TestRunSummary, TestsAgain, TestsAsked};
-use code_code_view_ui::test_runs::{Branch, Row, TestList, badge, card_fill, count, mark, test_mark, without_tests};
+use code_code_view_ui::test_runs::{Branch, Row, TestList, badge, card_fill, count, free_up_label, mark, test_mark, without_tests};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
@@ -59,6 +59,9 @@ pub enum TestsEvent {
     StopFinding,
     /// Show what the command of a run or of a search for the tests printed.
     ShowOutput(TestRunId),
+    /// Delete the copy of the project this test machine keeps, by its name from the project's
+    /// machine.
+    DeleteCopy(String),
 }
 
 pub struct TestsPanel {
@@ -262,6 +265,13 @@ impl TestsPanel {
                 cx.emit(TestsEvent::ShowOutput(id));
             }))
         });
+        let free_up = run.on.clone().filter(|_| run.leaves_copy).map(|machine| {
+            let label = free_up_label(&self.place(Some(&machine)).1);
+            buttons::icon_button("test-run-free-up", AssetIcon::BrushCleaning, label, cx).on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(TestsEvent::DeleteCopy(machine.clone()));
+            }))
+        });
         h_flex()
             .flex_none()
             .px_3()
@@ -275,6 +285,7 @@ impl TestsPanel {
                     .child(div().truncate().text_sm().font_semibold().child(format!("{}{}", headline(&described), before.unwrap_or_default())))
                     .child(self.render_place(run, cx)),
             )
+            .children(free_up)
             .children(output)
             .child(action)
     }

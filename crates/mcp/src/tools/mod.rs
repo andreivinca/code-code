@@ -63,6 +63,7 @@ pub enum Tool {
     GetTestRun,
     StopTestRun,
     ChooseTestMachine,
+    DeleteTestCopy,
     ChooseTestCommand,
     RemoveTestCommand,
     OpenTest,
@@ -208,7 +209,7 @@ impl Tool {
             | Tool::ListBreakpoints | Tool::GetDebugState | Tool::Continue | Tool::Step | Tool::Pause | Tool::Evaluate | Tool::AddWatch
             | Tool::RemoveWatch | Tool::GetWatches => Class::RUNS,
             Tool::FindTests | Tool::RunTests | Tool::ListTestRuns | Tool::GetTestRun | Tool::StopTestRun | Tool::ChooseTestMachine
-            | Tool::ChooseTestCommand | Tool::RemoveTestCommand => Class::FILES,
+            | Tool::DeleteTestCopy | Tool::ChooseTestCommand | Tool::RemoveTestCommand => Class::FILES,
             Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::CloseTerminal | Tool::ExecuteTerminalCommand
             | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal | Tool::GetTerminalSelection => Class::TERMINALS,
             Tool::SelectTerminal | Tool::MoveTerminal | Tool::SelectTerminalText | Tool::SetBottomPanelVisibility => Class::TERMINALS.ui(),
@@ -322,7 +323,7 @@ mod tests {
             "execute_terminal_command", "send_terminal_input", "paste_terminal_image", "rename_terminal",
             "move_terminal", "select_terminal_text", "get_terminal_selection", "set_bottom_panel_visibility",
             "set_run_options", "open_project", "list_worktrees", "switch_worktree", "open_file", "navigate_back",
-            "navigate_forward", "reveal_in_explorer", "find_tests", "run_tests", "list_test_runs", "get_test_run", "stop_test_run", "choose_test_machine", "choose_test_command", "remove_test_command", "open_test", "open_test_output", "set_breakpoints", "list_breakpoints", "get_debug_state",
+            "navigate_forward", "reveal_in_explorer", "find_tests", "run_tests", "list_test_runs", "get_test_run", "stop_test_run", "choose_test_machine", "delete_test_copy", "choose_test_command", "remove_test_command", "open_test", "open_test_output", "set_breakpoints", "list_breakpoints", "get_debug_state",
             "continue", "step", "pause", "evaluate", "add_watch", "remove_watch", "get_watches", "create_file",
             "create_folder", "rename", "move", "copy_file", "delete", "go_to_definition", "go_to_implementation", "find_references", "get_file_outline", "get_hover",
             "search_symbols", "get_symbol", "edit_symbol", "rename_symbol", "get_code_actions", "apply_code_action", "get_diagnostics", "read_file", "edit_file",

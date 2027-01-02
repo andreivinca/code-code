@@ -8,12 +8,13 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use code_code_core::explorer::{self, Node, NodeKind};
-use code_code_core::plugin::RowAction;
+use code_code_core::plugin::{RowAction, RowCommand};
 use code_code_core::state::RightPanelTab;
 use code_code_core::workspace::Command;
+use code_code_touch_kit::menu_entry;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -309,7 +310,7 @@ fn tree_context_menu(
         NodeKind::Project => {
             if here {
                 menu = menu
-                    .item(PopupMenuItem::new("Open Folder in File Explorer").on_click(move |_, _, cx| {
+                    .item(menu_entry("Open Folder in File Explorer", AssetIcon::FolderOpen).on_click(move |_, _, cx| {
                         if let Some(file) = &file {
                             cx.reveal_path(file);
                         }
@@ -322,18 +323,18 @@ fn tree_context_menu(
             let (w1, w2, w3) = (weak.clone(), weak.clone(), weak.clone());
             let (p1, p2, p3) = (path.clone(), path.clone(), path.clone());
             menu = menu
-                .item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
+                .item(menu_entry("Open", AssetIcon::FileText).on_click(move |_, window, cx| {
                     if let Some(p) = &p1 {
                         let _ = w1.update(cx, |this, cx| this.open_file(p.clone(), window, cx));
                     }
                 }))
                 .separator()
-                .item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+                .item(menu_entry("Copy", AssetIcon::Copy).on_click(move |_, _, cx| {
                     if let Some(p) = &p2 {
                         let _ = w2.update(cx, |this, _| this.copy_file(p.clone()));
                     }
                 }))
-                .item(PopupMenuItem::new("Save As...").on_click(move |_, window, cx| {
+                .item(menu_entry("Save As...", AssetIcon::Save).on_click(move |_, window, cx| {
                     if let Some(p) = &p3 {
                         let _ = w3.update(cx, |this, cx| this.save_as(p.clone(), window, cx));
                     }
@@ -366,7 +367,7 @@ fn terminal_item(
     weak: &WeakEntity<WorkspaceView>,
 ) -> gpui_kit::component::menu::PopupMenu {
     let (weak, row) = (weak.clone(), id.to_string());
-    menu.item(PopupMenuItem::new("Open in Terminal").on_click(move |_, window, cx| {
+    menu.item(menu_entry("Open in Terminal", AssetIcon::SquareTerminal).on_click(move |_, window, cx| {
         let _ = weak.update(cx, |this, cx| {
             let folder = this.model.read().folder_of_row(&row);
             if let Some(folder) = folder {
@@ -384,10 +385,10 @@ fn rename_delete_items(
 ) -> gpui_kit::component::menu::PopupMenu {
     let (w1, w2) = (weak.clone(), weak.clone());
     let (row1, row2) = (id.to_string(), id.to_string());
-    menu.item(PopupMenuItem::new("Rename").on_click(move |_, window, cx| {
+    menu.item(menu_entry("Rename", AssetIcon::Pencil).on_click(move |_, window, cx| {
         let _ = w1.update(cx, |this, cx| this.begin_rename(&row1, window, cx));
     }))
-    .item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
+    .item(menu_entry("Delete", AssetIcon::Trash).on_click(move |_, window, cx| {
         let _ = w2.update(cx, |this, cx| this.delete_row(&row2, window, cx));
     }))
 }
@@ -401,7 +402,12 @@ fn plugin_items(
     let mut menu = menu;
     for action in actions {
         let (weak, command) = (weak.clone(), action.command);
-        menu = menu.item(PopupMenuItem::new(action.label).on_click(move |_, window, cx| {
+        let icon = match &command {
+            RowCommand::Select { .. } => AssetIcon::CirclePlay,
+            RowCommand::Build(_) => AssetIcon::Hammer,
+            RowCommand::OpenFile(_) => AssetIcon::FileCode,
+        };
+        menu = menu.item(menu_entry(action.label, icon).on_click(move |_, window, cx| {
             let command = command.clone();
             let _ = weak.update(cx, |this, cx| this.send(Command::RunRowCommand { command }, window, cx));
         }));
@@ -418,14 +424,14 @@ fn folder_items(
 ) -> gpui_kit::component::menu::PopupMenu {
     let (w1, w2, w3) = (weak.clone(), weak.clone(), weak.clone());
     let (row1, row2, row3) = (id.to_string(), id.to_string(), id.to_string());
-    menu.item(PopupMenuItem::new("Add File").on_click(move |_, window, cx| {
+    menu.item(menu_entry("Add File", AssetIcon::FilePlus).on_click(move |_, window, cx| {
         let _ = w1.update(cx, |this, cx| this.begin_create(&row1, false, window, cx));
     }))
-    .item(PopupMenuItem::new("Add Folder").on_click(move |_, window, cx| {
+    .item(menu_entry("Add Folder", AssetIcon::FolderPlus).on_click(move |_, window, cx| {
         let _ = w2.update(cx, |this, cx| this.begin_create(&row2, true, window, cx));
     }))
     .when(can_paste, |menu| {
-        menu.item(PopupMenuItem::new("Paste").on_click(move |_, window, cx| {
+        menu.item(menu_entry("Paste", AssetIcon::ClipboardPaste).on_click(move |_, window, cx| {
             let _ = w3.update(cx, |this, cx| {
                 let folder = this.model.read().folder_of_row(&row3);
                 if let Some(folder) = folder {

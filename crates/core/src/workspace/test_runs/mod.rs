@@ -10,6 +10,7 @@ mod report;
 mod search;
 mod there;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use smol::channel::{Receiver, Sender};
@@ -61,6 +62,8 @@ pub(super) struct TestRuns {
     runs: Vec<TestRun>,
     active: Vec<ActiveRun>,
     finder: TestFinder,
+    /// The top folder of the copy each test machine keeps of the project's files, by its name.
+    copies: BTreeMap<String, String>,
 }
 
 /// A run that waits or runs. Dropping it ends its process and its turn.
@@ -86,7 +89,7 @@ pub(crate) struct ForAnother {
 
 impl TestRuns {
     pub(super) fn new(queue: TestQueue) -> Self {
-        Self { queue, runs: Vec::new(), active: Vec::new(), finder: TestFinder::default() }
+        Self { queue, runs: Vec::new(), active: Vec::new(), finder: TestFinder::default(), copies: BTreeMap::new() }
     }
 
     fn run_mut(&mut self, id: TestRunId) -> Option<&mut TestRun> {
@@ -95,6 +98,11 @@ impl TestRuns {
 
     fn active_mut(&mut self, id: TestRunId) -> Option<&mut ActiveRun> {
         self.active.iter_mut().find(|active| active.id == id)
+    }
+
+    /// Whether the test machine `machine` keeps a copy that no run uses.
+    fn leave_copy_on(&self, machine: &str) -> bool {
+        self.copies.contains_key(machine) && !self.runs.iter().any(|run| run.machine() == Some(machine) && run.end().is_none())
     }
 
     /// Tell the machine that asked for run `id` what it is to hear of it, if another one did.
@@ -177,7 +185,8 @@ impl Workspace {
 
     /// The test runs asked for here, the oldest first, as lists show them.
     pub fn test_run_summaries(&self) -> Vec<TestRunSummary> {
-        self.test_runs.runs.iter().map(|run| run.summary(self.runs_single_tests(run))).collect()
+        let leaves_copy = |run: &TestRun| run.machine().is_some_and(|machine| self.test_runs.leave_copy_on(machine));
+        self.test_runs.runs.iter().map(|run| run.summary(self.runs_single_tests(run), leaves_copy(run))).collect()
     }
 
     /// Whether some of the tests of `run` can be run without the others.

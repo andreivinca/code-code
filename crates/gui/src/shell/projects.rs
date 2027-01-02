@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use code_code_core::Ide;
 use code_code_core::ide::{ProjectRef, ProjectReview};
-use code_code_core::plugin::remote::{Opening, ReviewedClose};
+use code_code_core::plugin::remote::{Opening, ReviewedClose, removal_detail};
 use code_code_core::runtime::LocalFuture;
 use gpui_kit::*;
 
@@ -114,7 +114,7 @@ impl Shell {
     /// The project asked about is the one closed, however the list changes meanwhile,
     /// and only as the user answered about what was reviewed.
     pub fn close_project_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((name, owner)) = self.ide.read().projects().get(ix).map(|project| (project.name().to_string(), project.reference())) else {
+        let Some((name, owner, detail)) = self.ide.read().projects().get(ix).map(|project| (project.name().to_string(), project.reference(), removal_detail(project.tests_of()))) else {
             return;
         };
         let ide = self.ide.clone();
@@ -126,7 +126,7 @@ impl Shell {
                     return;
                 }
             };
-            let Ok(asked) = this.update_in(cx, |_, window, cx| ask_to_close(&name, &review, window, cx)) else {
+            let Ok(asked) = this.update_in(cx, |_, window, cx| ask_to_close(&name, detail, &review, window, cx)) else {
                 return;
             };
             let Some(how) = asked.await else {
@@ -158,9 +158,9 @@ impl Shell {
 }
 
 /// Ask whether to close the project `name` as `review` found it: with nothing unsaved,
-/// whether to close it at all; else whether to save what is unsaved first, naming where
+/// whether to close it at all, which does what `detail` says; else whether to save what is unsaved first, naming where
 /// it is. `None` when the user cancels.
-fn ask_to_close(name: &str, review: &ProjectReview, window: &mut Window, cx: &mut App) -> impl Future<Output = Option<ReviewedClose>> + use<> {
+fn ask_to_close(name: &str, detail: String, review: &ProjectReview, window: &mut Window, cx: &mut App) -> impl Future<Output = Option<ReviewedClose>> + use<> {
     let unsaved = review.unsaved();
     let mut places: Vec<String> = Vec::new();
     for document in &unsaved {
@@ -169,7 +169,7 @@ fn ask_to_close(name: &str, review: &ProjectReview, window: &mut Window, cx: &mu
         }
     }
     let message = format!("Save changes to {} file(s) in {name} ({}) before closing it?", unsaved.len(), places.join(", "));
-    let confirmed = unsaved.is_empty().then(|| prompts::confirm_close_project(name, window, cx));
+    let confirmed = unsaved.is_empty().then(|| prompts::confirm_close_project(name, detail, window, cx));
     let answer = (!unsaved.is_empty()).then(|| prompts::ask_to_save(&message, "Save All", window, cx));
     async move {
         if let Some(confirmed) = confirmed {

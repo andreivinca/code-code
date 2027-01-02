@@ -491,7 +491,7 @@ pub fn open_grouped_menu(
                             } else {
                                 c.foreground
                             })
-                            .children(icon.clone().map(|icon| icon.with_size(px(20.))))
+                            .children(icon.clone().map(|icon| icon.with_size(px(20.)).mr_0()))
                             .child(div().flex_1().min_w_0().child(label.clone()));
                         (content.into_any_element(), *disabled, handler, *checked)
                     }

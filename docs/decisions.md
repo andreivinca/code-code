@@ -1041,7 +1041,8 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Context:** tests load the machine people work on, and cannot tell how the code does on another system. A
   project may not be in Git, and its changes are seldom committed when they are tested.
 - **Decision:** any code-code becomes a test machine with a switch kept there. A project's tests run on
-  one its own machine reaches, at any depth, as its people or an agent choose. That machine is offered the list of
+  one its own machine reaches, at any depth, as its people or an agent choose, and stay there until another is
+  chosen or that one is removed or a test machine no longer: then they are back on the project's own. That machine is offered the list of
   the files with their hashes and sent what it lacks (`sent_files`); it makes a copy for each
   checkout, lists it as a project with `tests_of`, and runs the command in its own queue. For the project that asked, the run is one of its own whose
   lines come from elsewhere, so the Tests tab, the report and waking the agent are the same.
@@ -1050,5 +1051,6 @@ Short records of choices that are not obvious from the code. Newest last.
   views of files, tests and output, which a project has.
 - **Consequences:** machines are still seen downward only: a test machine cannot call back, so a run that
   lacks a file or Git's history fails there. A run ends with the connection, and nothing runs elsewhere when the machine cannot be
-  reached. Copies stay until they are closed, with no limit on their disk space yet. The messages are additions: an older code-code
+  reached. Copies stay for the next run until they are closed there or freed from a run's row here, which closes
+  them through `close_project`; there is no limit on their disk space yet. The messages are additions: an older code-code
   refuses them, and never says it is a test machine.

@@ -6,12 +6,11 @@ use code_code_core::document;
 use code_code_core::events::DocumentId;
 use code_code_core::workspace::{Command, Document, Reply, SaveError, TabList, Unsaved};
 use code_code_document_ui::Preview;
-use code_code_touch_kit::{RoomyContextMenu as _, with_rem_size};
+use code_code_touch_kit::{RoomyContextMenu as _, menu_entry, with_rem_size};
 use code_code_view_ui::test_runs::test_icon;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Editor, Escape, Replace, Search};
-use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::scroll::ScrollableMask;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, h_flex, resizable_panel, v_flex, v_resizable};
@@ -212,10 +211,10 @@ impl WorkspaceView {
                 .roomy_context_menu(move |menu, _, _| {
                     let (w1, w2, w3) = (menu_weak.clone(), menu_weak.clone(), menu_weak.clone());
                     let menu = menu
-                        .item(PopupMenuItem::new("Close").on_click(move |_, window, cx| {
+                        .item(menu_entry("Close", AssetIcon::X).on_click(move |_, window, cx| {
                             let _ = w1.update(cx, |this, cx| this.close_doc(id, window, cx));
                         }))
-                        .item(PopupMenuItem::new("Close All But This").on_click(move |_, window, cx| {
+                        .item(menu_entry("Close All But This", AssetIcon::CopyX).on_click(move |_, window, cx| {
                             let _ = w2.update(cx, |this, cx| this.send(Command::CloseOthers { id }, window, cx));
                         }));
                     let path = move |cx: &App| w3.read_with(cx, |this, _| this.document_path(ix)).ok().flatten();

@@ -4,7 +4,7 @@
 
 use code_code_remote_client::Session;
 use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu, page_scroll_guard};
-use code_code_view_ui::icons::tree_icon;
+use code_code_view_ui::icons::{action_icon, tree_icon};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -184,7 +184,7 @@ impl TreeView {
         move |window, cx| {
             let entry = |action: &Action| {
                 let (view, item, doing) = (view.clone(), item.clone(), action.clone());
-                PopupMenuItem::new(action.label.clone()).on_click(move |_, _, cx| {
+                PopupMenuItem::new(action.label.clone()).icon(action_icon(action.icon)).on_click(move |_, _, cx| {
                     let _ = view.update(cx, |this, cx| this.act(&item, &doing, cx));
                 })
             };

@@ -59,7 +59,7 @@ impl Tool {
             Tool::RunTests => json!({
                 "name": name,
                 "title": "Run tests",
-                "description": "Run the project's tests, in place of running them in a shell: in its folder, with the files as they are (unsaved documents are saved first), once the runs before it on the machine ended, since they take turns. It runs on the machine chosen for the project (choose_test_machine), or on the one named in on: a test machine gets the project's files as they are now, also what is not committed (not what Git ignores), and runs them in a copy it keeps for the next time. Answers at once with run_id and state. When you are the agent of a thread, wakes_you says that a message starting with [code-code, not the user] tells you how it went: end your turn meanwhile, and do not poll. The user sees the run in the Tests tab. Otherwise wait with get_test_run.",
+                "description": "Run the project's tests, in place of running them in a shell: in its folder, with the files as they are (unsaved documents are saved first), once the runs before it on the machine ended, since they take turns. It runs on the machine the project's tests ran on last, or on the one named in on, where they run from then on (as with choose_test_machine): a test machine gets the project's files as they are now, also what is not committed (not what Git ignores), and runs them in a copy it keeps for the next time. Answers at once with run_id and state. When you are the agent of a thread, wakes_you says that a message starting with [code-code, not the user] tells you how it went: end your turn meanwhile, and do not poll. The user sees the run in the Tests tab. Otherwise wait with get_test_run.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "command": { "type": "string", "description": "The command line, run in the system's shell, e.g. to run only some tests. Default: the one chosen for the project (choose_test_command), else the usual one of its kind (cargo test, dotnet test, go test -json, or the package's test script); a kind without one needs it." },
@@ -67,13 +67,13 @@ impl Tool {
                     "failed": { "type": "boolean", "description": "With again: only its tests that failed (default false).", "default": false },
                     "test": { "type": "string", "description": "Only the test of this name: of the run again names, as its failures name it; else one find_tests found, or of group." },
                     "group": { "type": "string", "description": "Without again: only the tests of this group, as find_tests names it, or only test of it." },
-                    "on": { "type": "string", "description": "The test machine to run them on, a host of list_machines with test_machine true, as the project's machine gives it; or here, the project's own machine. Default: the one chosen for the project. One that cannot be reached fails the run; it does not run elsewhere." },
+                    "on": { "type": "string", "description": "The test machine to run them on, a host of list_machines with test_machine true, as the project's machine gives it; or here, the project's own machine. Default: the one they ran on last, or that was chosen since; the project's own once that one is removed or is a test machine no longer. One that cannot be reached fails the run; it does not run elsewhere." },
                 }), &[]),
             }),
             Tool::ListTestRuns => json!({
                 "name": name,
                 "title": "List test runs",
-                "description": "The project's test runs, the oldest first: those that wait or run, and the last that ended, each with run_id, state (sending: the files go to the test machine; queued, running, passed, failed, stopped, not_started, interrupted: the test machine was lost), command, on (the test machine; null on the project's own) and how many tests passed, failed, were ignored and are expected; and commands, those known to test the project, command, the one that runs unless a run names another (choose_test_command), and tests_run_on, the machine they run on unless a run names another (choose_test_machine).",
+                "description": "The project's test runs, the oldest first: those that wait or run, and the last that ended, each with run_id, state (sending: the files go to the test machine; queued, running, passed, failed, stopped, not_started, interrupted: the test machine was lost), command, on (the test machine; null on the project's own) and how many tests passed, failed, were ignored and are expected; and commands, those known to test the project, command, the one that runs unless a run names another (choose_test_command), tests_run_on, the machine they run on unless a run names another (choose_test_machine), and copies_on, the test machines that keep a copy of the project for the next run there (delete_test_copy).",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
@@ -107,6 +107,16 @@ impl Tool {
                     "project": project(),
                     "on": { "type": "string", "description": "A host of list_machines with test_machine true, as the project's machine gives it; or here, the project's own machine." },
                 }), &["on"]),
+            }),
+            Tool::DeleteTestCopy => json!({
+                "name": name,
+                "title": "Delete test copy",
+                "description": "Free what a test machine keeps of the project once its tests ran there: the copy of its files, with what its builds left in it, and what code-code holds for it. The next run there sends the files and builds again, so do it when no more runs there are to come. Refused while the project's tests run there. The runs and their reports stay. list_test_runs says which machines keep a copy (copies_on).",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "on": { "type": "string", "description": "The test machine, as copies_on of list_test_runs names it." },
+                }), &["on"]),
+                "annotations": { "destructiveHint": true },
             }),
             Tool::ChooseTestCommand => json!({
                 "name": name,

@@ -1,11 +1,12 @@
 //! Removing a project from its machine's list, as the desktop's Projects panel does: the
 //! machine says what is unsaved in the project, the user answers for exactly that, and the
-//! machine closes it as they answered. Its files stay on the machine's disk.
+//! machine closes it as they answered. Its files stay on the machine's disk, unless it is a
+//! copy that tests run on.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo, ReviewedClose, UnsavedDocument};
+use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo, ReviewedClose, UnsavedDocument, removal_detail};
 use code_code_remote_client::{Session, calls};
 use code_code_touch_kit::{SheetHeader, open_menu};
 use gpui_kit::assets::IconName;
@@ -26,6 +27,8 @@ struct Removal {
     seen: Session,
     path: PathBuf,
     name: String,
+    /// What the user is told it does.
+    detail: String,
 }
 
 impl HomeScreen {
@@ -52,7 +55,7 @@ impl HomeScreen {
             self.not_removed(&project.name, &anyhow::anyhow!("the machine isn't connected"), cx);
             return;
         };
-        let removal = Removal { machine, seen, path: project.path.clone(), name: project.name.clone() };
+        let removal = Removal { machine, seen, path: project.path.clone(), name: project.name.clone(), detail: removal_detail(project.tests_of.as_ref()) };
         let path = removal.path.clone();
         let reviewing = removal.machine.read(cx).change(&removal.seen, move |session| async move { session.call(calls::review_close(path)).await });
         cx.spawn_in(window, async move |this, cx| {
@@ -90,25 +93,26 @@ impl HomeScreen {
 /// anything unsaved, whether to save that first; then have `home` do as they answer.
 fn ask(home: WeakEntity<HomeScreen>, removal: Removal, review: RemoteCloseReview, window: &mut Window, cx: &mut App) {
     let RemoteCloseReview { review, unsaved } = review;
-    let name = removal.name.clone();
+    let (name, detail) = (removal.name.clone(), removal.detail.clone());
     let answer = move |how: ReviewedClose, cx: &mut App| {
         let _ = home.update(cx, |home, cx| home.remove_project(removal.clone(), review, how, cx));
     };
     if unsaved.is_empty() {
-        ask_to_remove(&name, answer, window, cx);
+        ask_to_remove(&name, detail, answer, window, cx);
     } else {
         ask_to_save(&name, &unsaved, answer, window, cx);
     }
 }
 
-/// Ask whether to remove the project `name`, which has nothing unsaved.
-fn ask_to_remove(name: &str, answer: impl Fn(ReviewedClose, &mut App) + Clone + 'static, window: &mut Window, cx: &mut App) {
+/// Ask whether to remove the project `name`, which has nothing unsaved and is removed as `detail` says.
+fn ask_to_remove(name: &str, detail: String, answer: impl Fn(ReviewedClose, &mut App) + Clone + 'static, window: &mut Window, cx: &mut App) {
     let title = SharedString::from(format!("Remove '{name}' from code-code?"));
+    let detail = SharedString::from(detail);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let answer = answer.clone();
         alert
             .title(title.clone())
-            .description("It only leaves the Projects list. Its files stay on disk.")
+            .description(detail.clone())
             .show_cancel(true)
             .ok_text("Remove")
             .ok_variant(ButtonVariant::Danger)

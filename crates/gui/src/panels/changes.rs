@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::ButtonGroup;
-use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -22,6 +21,7 @@ use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::paths::same_path;
 use code_code_core::state::{ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, RepoChanges, Reply};
+use code_code_touch_kit::menu_entry;
 use since::Source;
 
 use crate::shell::ChatPanel;
@@ -430,13 +430,13 @@ impl Render for ChangesPanel {
                     menu.when_some(file, |menu, change| {
                         let (weak, path) = (weak.clone(), change.path.clone());
                         let is_deleted = change.kind == ChangeKind::Deleted;
-                        menu.item(PopupMenuItem::new("Reveal in Explorer").disabled(is_deleted).on_click(move |_, _, cx| {
+                        menu.item(menu_entry("Reveal in Explorer", AssetIcon::Locate).disabled(is_deleted).on_click(move |_, _, cx| {
                             let path = path.clone();
                             let _ = weak.update(cx, |_, cx| cx.emit(ChangesEvent::Reveal(path)));
                         }))
                         .separator()
                     })
-                    .item(PopupMenuItem::new("Revert").disabled(!revertible || changes.is_empty()).on_click(move |_, _, cx| {
+                    .item(menu_entry("Revert", AssetIcon::RotateCcw).disabled(!revertible || changes.is_empty()).on_click(move |_, _, cx| {
                         let changes = changes.clone();
                         let _ = weak.update(cx, |_, cx| cx.emit(ChangesEvent::Revert(changes)));
                     }))

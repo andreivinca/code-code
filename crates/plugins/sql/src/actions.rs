@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use code_code_core::plugin::view::{Effect, ItemAction};
+use code_code_core::plugin::view::{ActionIcon, Effect, ItemAction};
 use crate::drivers::schema::{ColumnInfo, ObjectKind, ObjectName};
 use crate::drivers::{Dialect, script};
 
@@ -31,36 +31,36 @@ const REFRESH: &str = "refresh";
 
 /// The entries of `item`'s context menu.
 pub(crate) fn item_actions(item: &Item) -> Vec<ItemAction> {
-    let refresh = ItemAction::new(REFRESH, "Refresh");
+    let refresh = ItemAction::new(REFRESH, "Refresh", ActionIcon::Refresh);
     match item {
-        Item::Database { .. } => vec![ItemAction::new(NEW_QUERY, "New Query"), refresh],
+        Item::Database { .. } => vec![ItemAction::new(NEW_QUERY, "New Query", ActionIcon::Query), refresh],
         Item::Object { kind: ObjectKind::Table, database, object } => vec![
-            ItemAction::new(SELECT_TOP, "Select Top 1000 Rows").by_default().opening(select_top_key(item)),
-            ItemAction::new(EDIT_TOP, "Edit Top 200 Rows").opening(ViewKey::Data { database: database.clone(), object: object.clone() }.to_string()),
-            ItemAction::new(DESIGN, "Design"),
-            ItemAction::new(NEW_QUERY, "New Query"),
-            ItemAction::new(SCRIPT_CREATE, "Script as CREATE"),
-            ItemAction::new(SCRIPT_SELECT, "Script as SELECT"),
-            ItemAction::new(SCRIPT_INSERT, "Script as INSERT"),
-            ItemAction::new(SCRIPT_UPDATE, "Script as UPDATE"),
-            ItemAction::new(SCRIPT_DELETE, "Script as DELETE"),
+            ItemAction::new(SELECT_TOP, "Select Top 1000 Rows", ActionIcon::Rows).by_default().opening(select_top_key(item)),
+            ItemAction::new(EDIT_TOP, "Edit Top 200 Rows", ActionIcon::Edit).opening(ViewKey::Data { database: database.clone(), object: object.clone() }.to_string()),
+            ItemAction::new(DESIGN, "Design", ActionIcon::Design),
+            ItemAction::new(NEW_QUERY, "New Query", ActionIcon::Query),
+            ItemAction::new(SCRIPT_CREATE, "Script as CREATE", ActionIcon::Script),
+            ItemAction::new(SCRIPT_SELECT, "Script as SELECT", ActionIcon::Script),
+            ItemAction::new(SCRIPT_INSERT, "Script as INSERT", ActionIcon::Script),
+            ItemAction::new(SCRIPT_UPDATE, "Script as UPDATE", ActionIcon::Script),
+            ItemAction::new(SCRIPT_DELETE, "Script as DELETE", ActionIcon::Script),
             refresh,
         ],
         Item::Object { kind: ObjectKind::View, .. } => vec![
-            ItemAction::new(SELECT_TOP, "Select Top 1000 Rows").by_default().opening(select_top_key(item)),
-            ItemAction::new(DESIGN, "Design"),
-            ItemAction::new(NEW_QUERY, "New Query"),
-            ItemAction::new(SCRIPT_CREATE, "Script as CREATE"),
-            ItemAction::new(SCRIPT_SELECT, "Script as SELECT"),
+            ItemAction::new(SELECT_TOP, "Select Top 1000 Rows", ActionIcon::Rows).by_default().opening(select_top_key(item)),
+            ItemAction::new(DESIGN, "Design", ActionIcon::Design),
+            ItemAction::new(NEW_QUERY, "New Query", ActionIcon::Query),
+            ItemAction::new(SCRIPT_CREATE, "Script as CREATE", ActionIcon::Script),
+            ItemAction::new(SCRIPT_SELECT, "Script as SELECT", ActionIcon::Script),
             refresh,
         ],
         Item::Object { kind: ObjectKind::Procedure, .. } => vec![
-            ItemAction::new(MODIFY, "Modify").by_default(),
-            ItemAction::new(SCRIPT_EXECUTE, "Script as EXECUTE"),
+            ItemAction::new(MODIFY, "Modify", ActionIcon::Edit).by_default(),
+            ItemAction::new(SCRIPT_EXECUTE, "Script as EXECUTE", ActionIcon::Script),
         ],
         Item::Object { kind: ObjectKind::Function, .. } => vec![
-            ItemAction::new(MODIFY, "Modify").by_default(),
-            ItemAction::new(SCRIPT_SELECT, "Script as SELECT"),
+            ItemAction::new(MODIFY, "Modify", ActionIcon::Edit).by_default(),
+            ItemAction::new(SCRIPT_SELECT, "Script as SELECT", ActionIcon::Script),
         ],
         Item::Folder { .. } | Item::Columns { .. } | Item::Keys { .. } | Item::Indexes { .. } => vec![refresh],
         Item::Column { .. } | Item::Key { .. } | Item::Index { .. } => Vec::new(),

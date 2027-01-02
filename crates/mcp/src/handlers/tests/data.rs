@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use code_code_core::Ide;
-use code_code_core::plugin::view::{Cell, Completion, Effect, Grid, GridColumn, GridRow, ItemAction, ItemIcon, PluginFuture, TextRunner, TreeItem, View, ViewBody};
+use code_code_core::plugin::view::{ActionIcon, Cell, Completion, Effect, Grid, GridColumn, GridRow, ItemAction, ItemIcon, PluginFuture, TextRunner, TreeItem, View, ViewBody};
 use code_code_core::plugin::{Capabilities, DataModel, Plugins, ProjectFolder, ProjectModel, ProjectPlugin, Scan, ToolInstall};
 use code_code_core::runtime::{self, Model};
 use code_code_core::testing::Scratch;
@@ -102,7 +102,7 @@ impl DataModel for Server {
     }
 
     fn item_actions(&self, _: &TreeItem) -> Vec<ItemAction> {
-        let action = |id: &str, opens: Option<&str>| ItemAction { id: id.into(), label: id.into(), default: false, opens: opens.map(str::to_string) };
+        let action = |id: &str, opens: Option<&str>| ItemAction { id: id.into(), label: id.into(), icon: ActionIcon::Other, default: false, opens: opens.map(str::to_string) };
         vec![action("select", Some("select")), action("edit", Some("edit")), action("refresh", None)]
     }
 

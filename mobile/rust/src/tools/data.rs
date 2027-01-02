@@ -3,7 +3,7 @@
 //! edited there.
 
 use anyhow::{Context as _, Result, bail, ensure};
-use code_code_core::plugin::view::{Cell, Grid, GridColumn, GridRow, ItemIcon, RowState, View, ViewBody};
+use code_code_core::plugin::view::{ActionIcon, Cell, Grid, GridColumn, GridRow, ItemIcon, RowState, View, ViewBody};
 use code_code_core::workspace::GridEdit;
 use code_code_remote_client::Session;
 use serde::{Deserialize, Deserializer};
@@ -59,6 +59,9 @@ pub struct Item {
 pub struct Action {
     pub id: String,
     pub label: String,
+    /// `Other` from a machine too old to say.
+    #[serde(default)]
+    pub icon: ActionIcon,
     /// Whether it is what a double click on the item does.
     #[serde(default)]
     pub default: bool,

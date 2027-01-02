@@ -677,10 +677,10 @@ fn row(mark: AnyElement, title: String, new: bool, detail: Option<String>, p: &P
         .child("New");
     h_flex()
         .w_full()
-        .gap_2()
         .map(|row| match p.phone {
             true => row.gap(px(14.)),
-            false => row.max_w(ROW_WIDTH),
+            // As much as the menu leaves before the mark.
+            false => row.gap_3().max_w(ROW_WIDTH),
         })
         .items_center()
         .child(div().flex_none().child(mark))

@@ -9,7 +9,7 @@ use super::Ide;
 use crate::events::{Event, WorkspaceId};
 use crate::machine_name::{THROUGH, through_all};
 use crate::plugin::remote::{Connection, RemoteMachine};
-use crate::runtime::{self, LocalFuture};
+use crate::runtime::{self, LocalFuture, Model};
 use crate::state::{ProjectState, TestCommandChange};
 
 /// How long a machine gets to be reached.
@@ -21,6 +21,26 @@ pub fn test_machine_label(is_one: bool) -> &'static str {
         true => "Stop Using as Test Machine",
         false => "Use as Test Machine",
     }
+}
+
+/// Have the projects whose tests run on a machine that says it is a test machine no longer run
+/// them on their own, for as long as the engine is there; first those of one not added any more.
+pub(super) fn watch(ide: &Model<Ide>) {
+    let events = ide.read().events().subscribe();
+    ide.update(|ide| ide.leave_test_machines(|ide, machine| ide.nearest(machine).is_err()));
+    let ide = ide.downgrade();
+    runtime::spawn(async move {
+        while let Ok(event) = events.recv().await {
+            if !matches!(event, Event::TestMachinesChanged) {
+                continue;
+            }
+            let left = ide.update(|ide| ide.leave_test_machines(|ide, machine| ide.machine(machine).is_some_and(|machine| machine.is_test_machine() == Some(false))));
+            if left.is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 impl Ide {
@@ -89,6 +109,41 @@ impl Ide {
             project.test_machine = machine;
             Ok(())
         })
+    }
+
+    /// Have the projects whose tests run on a machine that is `gone` run them on their own from
+    /// now on. The engine the projects are of says so, not one that shows them.
+    pub(super) fn leave_test_machines(&mut self, gone: impl Fn(&Self, &str) -> bool) {
+        self.move_tests(|ide, machine| match gone(ide, machine) {
+            true => None,
+            false => Some(machine.to_string()),
+        });
+    }
+
+    /// Have the tests of each project that run on a test machine run on the one `to` gives for
+    /// it, and tell those who show them.
+    pub(super) fn move_tests(&mut self, to: impl Fn(&Self, &str) -> Option<String>) {
+        if self.core().is_some() {
+            return;
+        }
+        let moved: Vec<(String, Option<String>)> = {
+            let state = self.state.borrow();
+            let chosen = state.sessions.iter().filter_map(|(path, project)| Some((path, project.test_machine.as_ref()?)));
+            chosen.map(|(path, machine)| (path, machine, to(self, machine))).filter(|(_, machine, to)| to.as_ref() != Some(machine)).map(|(path, _, to)| (path.clone(), to)).collect()
+        };
+        if moved.is_empty() {
+            return;
+        }
+        {
+            let mut state = self.state.borrow_mut();
+            for (path, to) in moved {
+                state.sessions.entry(path).or_default().test_machine = to;
+            }
+            state.save_or_report(&self.events);
+        }
+        for workspace in self.projects.iter().flat_map(|project| project.loaded_here()) {
+            self.events.emit(Event::WorkspaceChanged(workspace.read().id()));
+        }
     }
 
     /// Carry out `change` on the commands that test the project workspace `id` is of, in all its

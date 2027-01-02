@@ -507,10 +507,10 @@ fn a_caller_of_no_thread_runs_tests_and_waits_for_their_report() {
     let again = call(Tool::RunTests, json!({ "again": asked["run_id"] })).unwrap();
     assert!(again["run_id"] != asked["run_id"] && again["command"] == "echo one; echo two; exit 2", "{again}");
     assert!(call(Tool::ChooseTestMachine, json!({ "on": "box" })).is_err(), "no such machine is added");
-    let elsewhere = call(Tool::RunTests, json!({ "command": "true", "on": "box" })).unwrap();
-    let report = call(Tool::GetTestRun, json!({ "run_id": elsewhere["run_id"], "wait": true, "timeout_seconds": 20 })).unwrap();
-    assert_eq!((&report["state"], &report["on"]), (&json!("not_started"), &json!("box")), "it ran here in place of there");
+    assert!(call(Tool::RunTests, json!({ "command": "true", "on": "box" })).is_err(), "it ran here in place of there");
     assert_eq!(call(Tool::ChooseTestMachine, json!({ "on": "here" })).unwrap(), json!({ "tests_run_on": "here" }));
+    assert!(call(Tool::DeleteTestCopy, json!({ "on": "box" })).is_err(), "nothing ran there");
+    assert_eq!(call(Tool::ListTestRuns, json!({})).unwrap()["copies_on"], json!([]));
     assert_eq!(call(Tool::ChooseTestCommand, json!({ "command": "echo ok" })).unwrap(), json!({ "command": "echo ok", "commands": ["echo ok"] }));
     assert_eq!(call(Tool::ChooseTestCommand, json!({ "command": "echo fine", "replaces": "echo ok" })).unwrap()["commands"], json!(["echo fine"]));
     assert_eq!(call(Tool::RunTests, json!({})).unwrap()["command"], json!("echo fine"), "the one chosen runs when none is named");

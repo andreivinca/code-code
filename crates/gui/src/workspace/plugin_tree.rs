@@ -8,7 +8,8 @@ use std::rc::Rc;
 
 use code_code_core::plugin::view::{ItemIcon, PluginTree, TreeNode};
 use code_code_core::workspace::Command;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use code_code_touch_kit::menu_entry;
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::assets::IconName;
@@ -185,7 +186,7 @@ impl WorkspaceView {
 fn action_items(menu: PopupMenu, id: &str, actions: Vec<code_code_core::plugin::view::ItemAction>, weak: &WeakEntity<WorkspaceView>) -> PopupMenu {
     actions.into_iter().fold(menu, |menu, action| {
         let (weak, item) = (weak.clone(), id.to_string());
-        menu.item(PopupMenuItem::new(action.label).on_click(move |_, window, cx| {
+        menu.item(menu_entry(action.label, icons::action_icon(action.icon)).on_click(move |_, window, cx| {
             let (item, action) = (item.clone(), action.id.clone());
             let _ = weak.update(cx, |this, cx| {
                 this.show_editor_area(cx);

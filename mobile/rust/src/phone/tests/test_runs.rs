@@ -48,6 +48,27 @@ fn the_tests_are_found_and_run_and_one_opens_on_its_screen(cx: &mut TestAppConte
     assert_eq!(fixture.machine.calls("run_tests"), 2);
 }
 
+/// A run on a test machine offers to delete the copy it left there, once it ended.
+#[gpui_kit::test]
+fn the_copy_left_on_a_test_machine_is_deleted_from_the_run_s_row(cx: &mut TestAppContext) {
+    let fixture = on_the_tests(cx);
+    fixture.tap("tests-machine", cx);
+    fixture.tap(("sheet-action", 1usize), cx);
+    fixture.wait_until("the machine chosen", || fixture.machine.calls("choose_test_machine") == 1, cx);
+    fixture.tap("run-tests", cx);
+    fixture.wait("test-run-shown", false, cx);
+    assert!(!fixture.shows(&"test-run-free-up".into(), cx), "the run uses the copy");
+    for _ in 0..TESTS {
+        fixture.settle(cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+    }
+    fixture.wait("test-run-free-up", false, cx);
+    fixture.tap("test-run-free-up", cx);
+    fixture.wait("test-run-free-up", true, cx);
+    assert_eq!(fixture.machine.calls("delete_test_copy"), 1);
+    fixture.wait("tests-again", false, cx);
+}
+
 #[gpui_kit::test]
 fn a_command_that_tests_the_project_is_added_and_removed(cx: &mut TestAppContext) {
     let fixture = on_the_tests(cx);

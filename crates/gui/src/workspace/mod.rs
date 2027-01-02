@@ -36,7 +36,7 @@ use std::rc::Rc;
 
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::ProjectGit;
-use code_code_chat::test_runs::{change_commands_for_user, choose_machine_for_user, run_for_user};
+use code_code_chat::test_runs::{change_commands_for_user, choose_machine_for_user, delete_copy_for_user, run_for_user};
 use code_code_core::Ide;
 use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
@@ -218,6 +218,7 @@ impl WorkspaceView {
             TestsEvent::ChangeCommands(change) => this.ask_of_tests(change_commands_for_user(this.ide.clone(), this.model.clone(), change.clone()), window, cx),
             TestsEvent::Find => this.send(Command::FindTests, window, cx),
             TestsEvent::StopFinding => this.send(Command::StopFindingTests, window, cx),
+            TestsEvent::DeleteCopy(machine) => this.ask_of_tests(delete_copy_for_user(this.ide.clone(), this.model.clone(), machine.clone()), window, cx),
             TestsEvent::ShowOutput(id) => this.show_file(Command::OpenTestOutput { id: *id }, window, cx),
         });
         let center = cx.new(|_| ResizableState::default());

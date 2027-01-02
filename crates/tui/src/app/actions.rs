@@ -9,7 +9,7 @@ use code_code_core::events::DocumentId;
 use code_code_core::git::Change;
 use code_code_core::ide::{ProjectRef, ProjectsView, saved_all, test_machine_label};
 use code_code_core::plugin::BuildScope;
-use code_code_core::plugin::remote::ReviewedClose;
+use code_code_core::plugin::remote::{ReviewedClose, removal_detail};
 use code_code_core::runtime::LocalFuture;
 use code_code_core::state::{ChangesLayout, RightPanelTab, Side};
 use code_code_core::workspace::{Command, Document, Reply, SaveError, Step, Unsaved};
@@ -638,7 +638,13 @@ impl App {
     /// reviewed, or else whether to close it at all.
     fn close_project(&mut self, project: ProjectRef) {
         let ide = self.ide.clone();
-        let Some(name) = ide.read().index_of(&project).ok().map(|ix| ide.read().projects()[ix].name().to_string()) else {
+        let asked = |ix: usize| {
+            let ide = ide.read();
+            let project = &ide.projects()[ix];
+            (project.name().to_string(), removal_detail(project.tests_of()))
+        };
+        let found = ide.read().index_of(&project).ok();
+        let Some((name, removal)) = found.map(asked) else {
             return;
         };
         let reviewing = async move { Ide::review_project(&ide, project).await };
@@ -649,7 +655,7 @@ impl App {
             };
             let unsaved = review.unsaved().len();
             let (title, detail, buttons): (_, _, &[&'static str]) = match unsaved {
-                0 => (format!("Remove '{name}'?"), "It is removed from the Projects list. Its files stay on disk.", &["Remove", "Cancel"]),
+                0 => (format!("Remove '{name}'?"), removal.as_str(), &["Remove", "Cancel"]),
                 _ => (format!("Save changes to {unsaved} file(s) in {name} before closing it?"), "", &["Save All", "Don't Save", "Cancel"]),
             };
             app.ask(Prompt::confirm(title, detail, buttons, move |app, button| {

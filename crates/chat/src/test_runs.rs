@@ -17,7 +17,7 @@ use code_code_core::workspace::{TestMachine, TestsAgain, TestsAsked, Workspace};
 use loft_protocol::ThreadId;
 use serde_json::json;
 
-pub use page::{PROJECT_TESTS, ProjectTests, TestsPage, TestsQuestion, ToolCall, answer, changing_commands, choosing_machine, running};
+pub use page::{PROJECT_TESTS, ProjectTests, TestsPage, TestsQuestion, ToolCall, answer, changing_commands, choosing_machine, deleting_copy, running};
 pub use report::{FailedTest, TestProgress, TestRun, TestRunState, described, headline, last_lines, state_of, summarized};
 
 use crate::follow::{is_gone, wake, watch};
@@ -78,16 +78,18 @@ impl TestsOn {
 
 /// Run `command` in `workspace`, as [`Workspace::run_tests`] does, for the agent of the
 /// thread `asked_in`, which is told when the run ends if it is one of this machine: on the
-/// machine `on`, the one chosen for the project when `None`.
+/// machine `on`, which the project's tests run on from now on, or the one they ran on last when
+/// `None`.
 pub async fn start(ide: &Model<Ide>, workspace: &Model<Workspace>, command: Option<&str>, on: Option<TestsOn>, asked_in: Option<String>) -> anyhow::Result<Asked> {
     let by = match asked_in {
         Some(thread) => is_here(ide, &thread).await?.then_some(thread),
         None => None,
     };
-    let machine = match on {
-        Some(on) => on.test_machine(),
-        None => workspace.read().test_machine(),
-    };
+    if let Some(on) = on {
+        let id = workspace.read().id();
+        ide.update(|ide| ide.choose_test_machine(id, on.test_machine()))?;
+    }
+    let machine = workspace.read().test_machine();
     let id = match machine {
         None => workspace.update(|workspace| workspace.run_tests(command))?,
         Some(name) => {
@@ -150,6 +152,26 @@ pub async fn change_commands_for_user(ide: Model<Ide>, workspace: WorkspaceHandl
             ide.update(|ide| ide.change_test_commands(id, change))
         }
         WorkspaceHandle::Remote(remote) => call_there(&*remote, changing_commands(change)).await,
+    }
+}
+
+/// Delete the copy of the project of `workspace` that the test machine `machine` keeps for the
+/// next run, with what its builds left in it.
+pub async fn delete_copy(ide: &Model<Ide>, workspace: &Model<Workspace>, machine: &str) -> anyhow::Result<()> {
+    let root = workspace.update(|workspace| workspace.forget_test_copy(machine))?;
+    let deleted = Ide::delete_copy_on(ide, machine, &root).await;
+    if deleted.is_err() {
+        workspace.update(|workspace| workspace.remember_test_copy(machine.to_string(), root));
+    }
+    deleted
+}
+
+/// Delete the copy of the project of `workspace` on `machine`, a test machine by its name from the
+/// project's, as [`delete_copy`] does.
+pub async fn delete_copy_for_user(ide: Model<Ide>, workspace: WorkspaceHandle, machine: String) -> anyhow::Result<()> {
+    match workspace {
+        WorkspaceHandle::Local { workspace, .. } => delete_copy(&ide, &workspace, &machine).await,
+        WorkspaceHandle::Remote(remote) => call_there(&*remote, deleting_copy(&machine)).await,
     }
 }
 

@@ -59,6 +59,13 @@ pub(super) fn choose_test_machine(ide: &Model<Ide>, target: &Target, args: &Tool
     Ok(json!({ "tests_run_on": on }))
 }
 
+/// Delete the copy of the project that a test machine keeps.
+pub(super) async fn delete_test_copy(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (workspace, on) = (target.workspace()?, args.required_text("on")?);
+    test_runs::delete_copy(ide, &workspace, on).await?;
+    Ok(json!({ "deleted_on": on }))
+}
+
 /// Have the project's tests run with a command from now on, adding it when it is new.
 pub(super) fn choose_test_command(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let command = args.required_text("command")?.to_string();
@@ -187,6 +194,7 @@ pub(super) fn list_test_runs(target: &Target) -> anyhow::Result<Value> {
     let mut answer = commands_known(&workspace);
     answer["runs"] = json!(runs);
     answer["tests_run_on"] = json!(TestsOn::name(workspace.test_machine().as_deref()));
+    answer["copies_on"] = json!(workspace.machines_with_copies());
     Ok(answer)
 }
 
