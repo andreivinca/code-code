@@ -1,6 +1,5 @@
 //! What is said of a project's tests, of a run and of one test.
 
-use agent_chat_model::reports::local_time_ms;
 use code_code_chat::test_runs::ProjectTests;
 use code_code_core::machine_name::own_name;
 use code_code_core::plugin::{TestOutcome, TestSearchNeeds};
@@ -47,6 +46,9 @@ pub fn run_label(tests: &ProjectTests) -> String {
     }
 }
 
+/// What all the tests found are called, over those of the last run.
+pub const ALL_TESTS: &str = "All Tests";
+
 /// What the button says that finds the tests.
 pub fn find_label(needs: TestSearchNeeds) -> &'static str {
     match needs {
@@ -73,18 +75,17 @@ pub fn search_failed(search: &TestSearchStatus) -> &'static str {
     }
 }
 
-/// How many tests were `found`, and when.
+/// How many tests were `found`, or files while the tests in them are not known.
 pub fn counted(found: &FoundSummary) -> String {
-    let counted = match (found.tests, found.groups) {
+    match (found.tests, found.groups) {
         (0, 0) => "No tests were found".to_string(),
-        (0, 1) => "1 test file, whose tests show as they run".to_string(),
-        (0, files) => format!("{files} test files, whose tests show as they run"),
-        (tests, _) if found.lacks_tests => format!("{tests} tests, and files whose tests show as they run"),
+        (0, 1) => "1 test file".to_string(),
+        (0, files) => format!("{files} test files"),
+        (1, _) if found.lacks_tests => "1 test so far".to_string(),
+        (tests, _) if found.lacks_tests => format!("{tests} tests so far"),
         (1, _) => "1 test".to_string(),
         (tests, _) => format!("{tests} tests"),
-    };
-    let time = local_time_ms(found.at_ms).map(|time| format!(" · found at {time}"));
-    format!("{counted}{}", time.unwrap_or_default())
+    }
 }
 
 /// What stands in place of the tests before any is known; `None` while `search` itself says how

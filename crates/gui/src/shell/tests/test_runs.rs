@@ -105,10 +105,11 @@ fn the_tests_are_found_when_their_tab_opens_and_run_by_group_or_alone(cx: &mut T
     let commands = || workspace.read().test_runs().iter().map(|run| run.command().to_string()).collect::<Vec<_>>();
     assert!(workspace.read().found_tests().is_empty());
     fixture.click("right-tab-Tests", cx);
-    fixture.wait("tests-found", false, cx);
+    fixture.wait("all-tests", false, cx);
     run_row(&fixture, 0, cx);
     fixture.until("the group runs", cx, |_, _| commands() == ["echo all but only adds removes"]);
-    // The group opens over its tests.
+    // The list gives way to the run, until it is opened again; the group opens over its tests.
+    fixture.click("all-tests", cx);
     fixture.click(("test-row", 0usize), cx);
     // A test that did not run has a tab too, which runs it.
     fixture.click(("test-row", 1usize), cx);
@@ -122,6 +123,13 @@ fn the_tests_are_found_when_their_tab_opens_and_run_by_group_or_alone(cx: &mut T
     let place = SharedString::from(format!("test-run-place-{run}"));
     let shows_place = cx.update_window(fixture.window, |_, window, _| window.within("test-run-shown").try_find(place).is_some()).unwrap();
     assert!(shows_place, "where it runs is under how it stands");
+
+    assert!(!fixture.shows(("test-row", 0usize), cx), "only the run shows");
+    for time in ["over the run", "while it is open"] {
+        fixture.click("find-tests", cx);
+        fixture.wait("find-tests", false, cx);
+        assert!(fixture.shows(("test-row", 0usize), cx), "finding the tests opens the list {time}");
+    }
 }
 
 #[gpui_kit::test]

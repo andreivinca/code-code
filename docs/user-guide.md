@@ -632,13 +632,16 @@ The **Tests** tab of the right panel lists the project's tests, by package, clas
 Tests that need no build are found when the tab opens. For the others there is a button:
 **Build and Find Tests** for Rust, .NET and Go, **Install and Find Tests** for a Node.js package whose
 dependencies are missing. With Jest and `node --test` only the files show until they run once; then their tests
-stay in the list. ↻ finds them again, after you wrote new ones. **Run Tests** runs them all, and
+join the list. ↻ finds them again, after you wrote new ones. **Run Tests** runs them all, and
 **Run** on a row, which shows under the mouse, only that group or test.
 
 The arrow beside **Run Tests** lists the commands that can run them: first the project's usual one, then yours. Click one
 to use it from now on. **Add Config** turns into an input: type a command and press Enter, and it is added and chosen;
 Escape gives up. ✎ changes one of yours the same way, and the bin deletes it. They are kept with the project, and
 the one chosen is also what an agent runs when it names no command.
+
+Once something ran, the tab shows that run, with only the tests it ran. The **All Tests** bar above it opens the whole
+list, to run something else, and closes it again; ↻, at its end, opens it too, and running anything closes it.
 
 While a run goes on, the list marks each test as it ends, with those that failed first. Click a test to open it in
 a tab of the editor area: how it ended, what it printed, a link to the line where it failed, and a button that runs only

@@ -1,5 +1,6 @@
 //! What a page that lists a project's tests has of them: what is known of them all, the run
-//! shown, and its tests as far as the workspace told of them.
+//! shown, and its tests as far as the workspace told of them. Either all the tests found are
+//! open, or those of that run.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -22,6 +23,8 @@ pub struct TestList {
     found_at: Option<i64>,
     /// Whether the page had the tests found by itself, which it does once.
     found_unasked: bool,
+    /// Whether the user chose to see all the tests found, over those of a run.
+    all_chosen: bool,
     /// The run the user chose to see; `None` for the one that goes on, or the last.
     chosen: Option<TestRunId>,
     /// The run shown, and its tests as far as the workspace told of them.
@@ -76,6 +79,17 @@ impl TestList {
         Some(run.id) == self.shown
     }
 
+    /// Whether all the tests found are open, rather than those of the run shown.
+    pub fn all_are_open(&self) -> bool {
+        self.known.found().is_some() && (self.all_chosen || self.shown.is_none())
+    }
+
+    /// Open all the tests found, once there are some, or close them over those of the run shown.
+    pub fn open_all(&mut self, open: bool) {
+        self.all_chosen = open;
+        self.rebuild_rows();
+    }
+
     /// The runs to choose among: those that wait or run besides the one shown, then all those
     /// that ended, the latest first, so that each keeps its place when another is chosen. None
     /// that ended while the one shown is the only one.
@@ -89,9 +103,10 @@ impl TestList {
         (going_on, ended)
     }
 
-    /// Show the run `id`, or the one that goes on, else the last, for `None`.
+    /// Show the run `id`, or the one that goes on, else the last, for `None`, with its tests open.
     pub fn choose(&mut self, id: Option<TestRunId>) {
         self.chosen = id;
+        self.all_chosen = false;
         self.show_current();
     }
 
@@ -118,7 +133,10 @@ impl TestList {
 
     fn rebuild_rows(&mut self) {
         let running = self.run_shown().is_some_and(|run| run.state == TestRunState::Running);
-        self.rows = tree::rows(&self.found, &self.tests, running, &self.toggled);
+        self.rows = match self.all_are_open() {
+            true => tree::found_rows(&self.found, &self.toggled),
+            false => tree::run_rows(&self.tests, running, &self.toggled),
+        };
     }
 
     /// The run whose tests the list lacks, and how many it has of them.
@@ -195,7 +213,7 @@ mod tests {
     use code_code_core::plugin::{TestGroup, TestName, TestOutcome, TestSearchNeeds};
     use code_code_core::workspace::{FoundSummary, TestCounts, TestRow, TestRunEnd, TestRunState, TestRunSummary, TestSearchStatus};
 
-    use super::TestList;
+    use super::{Row, TestList};
 
     fn run(id: TestRunId, state: TestRunState, passed: usize) -> TestRunSummary {
         TestRunSummary {
@@ -251,6 +269,31 @@ mod tests {
         assert_eq!(listed(&list), [(third, true), (second, false), (first, false)]);
         list.choose(Some(second));
         assert_eq!(listed(&list), [(third, false), (second, true), (first, false)]);
+    }
+
+    #[test]
+    fn all_the_tests_found_open_over_the_run_when_asked_until_others_run() {
+        let found = FoundSummary { at_ms: 7, tests: 2, groups: 1, lacks_tests: false, runs_single_tests: true, runs_groups: true };
+        let search = TestSearchStatus { needs: TestSearchNeeds::Nothing, stage: None, failure: None, found: Some(found), output: None };
+        let id = TestRunId::next();
+        let mut list = TestList::default();
+        list.know(ProjectTests { search: Some(search.clone()), ..ProjectTests::default() });
+        list.take_found(vec![TestGroup { name: "core".into(), tests: vec!["adds".into(), "removes".into()] }], 7);
+        assert!(list.all_are_open(), "nothing ran yet");
+        let counted = |list: &TestList| list.rows().iter().map(|row| matches!(row, Row::Branch { count: 2, .. })).collect::<Vec<_>>();
+        assert_eq!(counted(&list), [true]);
+
+        list.know(ProjectTests { search: Some(search), runs: vec![run(id, TestRunState::Ended(TestRunEnd::Passed), 1)], ..ProjectTests::default() });
+        list.take_tests((id, 0), vec![passed("adds")]);
+        assert_eq!((list.all_are_open(), counted(&list)), (false, vec![false]), "only what ran is under the run");
+        list.open_all(true);
+        assert_eq!((list.all_are_open(), counted(&list)), (true, vec![true]));
+        assert_eq!(list.run_shown().map(|run| run.id), Some(id), "the run keeps its place");
+        list.choose(None);
+        assert!(!list.all_are_open());
+        list.open_all(true);
+        list.open_all(false);
+        assert_eq!(counted(&list), [false]);
     }
 
     #[test]

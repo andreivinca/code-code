@@ -7,28 +7,25 @@ use agent_chat_ui::theme::Palette;
 use code_code_chat::test_runs::TestRunState as Standing;
 use code_code_core::workspace::{CommandProgress, FoundSummary, TestSearchStage, TestSearchStatus};
 use code_code_touch_kit::{RoomyDropdownMenu as _, menu_entry};
-use code_code_view_ui::test_runs::{counted, find_label, finding, mark, nothing_known, place, place_to_choose, search_failed};
+use code_code_view_ui::test_runs::{ALL_TESTS, counted, find_label, finding, mark, nothing_known, place, place_to_choose, search_failed};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{TestsEvent, TestsPanel, note};
-use crate::ui::{buttons, panel_header};
+use super::{ALL_HEIGHT, TestsEvent, TestsPanel, note};
+use crate::ui::{buttons, panel_header, tree_row};
 
 impl TestsPanel {
-    /// Where the tests run and what runs them, in the panel's header, with what finds them again
-    /// once they were found.
+    /// Where the tests run and what runs them, in the panel's header.
     pub(super) fn render_controls(&self, cx: &mut Context<Self>) -> Div {
-        let find = self.list.known().found().is_some().then(|| self.render_find(cx)).flatten();
         panel_header::header(cx)
             .px_1()
             .gap_1()
             .text_sm()
             .child(div().min_w_0().overflow_hidden().child(self.render_machine(cx)))
             .child(div().flex_1())
-            .children(find)
             .child(self.render_run(cx))
     }
 
@@ -80,7 +77,10 @@ impl TestsPanel {
                 Some(_) => buttons::icon_button("stop-finding-tests", icon, "Stop", cx),
                 None => buttons::filled_button(Button::new("stop-finding-tests"), cx).icon(icon).label("Stop"),
             };
-            return Some(stop.on_click(cx.listener(|_, _, _, cx| cx.emit(TestsEvent::StopFinding))));
+            return Some(stop.on_click(cx.listener(|_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(TestsEvent::StopFinding);
+            })));
         }
         let label = find_label(search.needs);
         let find = match &search.found {
@@ -90,7 +90,10 @@ impl TestsPanel {
             }
             None => buttons::filled_button(Button::new("find-tests"), cx).icon(AssetIcon::Search).label(label),
         };
-        Some(find.on_click(cx.listener(|_, _, _, cx| cx.emit(TestsEvent::Find))))
+        Some(find.on_click(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.find(cx);
+        })))
     }
 
     /// How the search for the tests stands while it goes on, or why it did not find them all.
@@ -149,10 +152,27 @@ impl TestsPanel {
             )
     }
 
-    /// What heads the tests found while no run shows.
-    pub(super) fn render_found(&self, found: &FoundSummary, cx: &App) -> Div {
-        let told = div().id("tests-found").test_support().child(counted(found));
-        div().px_3().py_1p5().text_xs().text_color(cx.theme().muted_foreground).child(told)
+    /// The bar over the tests, which opens all those found in place of those of the run, or
+    /// closes them; what finds them again is at its end.
+    pub(super) fn render_all(&self, found: &FoundSummary, cx: &mut Context<Self>) -> Div {
+        let open = self.list.all_are_open();
+        let (muted, hover, border) = (cx.theme().muted_foreground, cx.theme().list_hover, cx.theme().border);
+        let bar = h_flex()
+            .id("all-tests")
+            .test_support()
+            .h(ALL_HEIGHT)
+            .pl_3()
+            .pr_2()
+            .gap_1p5()
+            .border_b_1()
+            .border_color(border)
+            .cursor_pointer()
+            .hover(|style| style.bg(hover))
+            .child(tree_row::disclosure(Some(open), muted))
+            .child(div().flex_none().text_sm().font_medium().child(ALL_TESTS))
+            .child(div().flex_1().min_w_0().truncate().text_right().text_xs().text_color(muted).child(counted(found)))
+            .children(self.render_find(cx));
+        div().child(bar.on_click(cx.listener(move |this, _, _, cx| this.open_all(!open, cx))))
     }
 
     /// What stands in place of the tests before any is known.

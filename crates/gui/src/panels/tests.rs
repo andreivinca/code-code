@@ -1,4 +1,4 @@
-//! The Tests panel: what tests the project, and the tests that were found; then
+//! The Tests panel: what tests the project, and a bar that opens all the tests that were found; then
 //! the project's test run that goes on, else the last one, with its tests, and the other runs
 //! under it. The workspace finds and runs them, where the project is; the panel asks it for
 //! the tests as they end. Clicking a test opens its details in a tab.
@@ -34,6 +34,9 @@ const OTHERS_HEIGHT: f32 = 0.4;
 /// The height of a row of the tests, and the room over the bar of a group.
 const ROW_HEIGHT: Pixels = px(28.);
 const BAR_GAP: Pixels = px(3.);
+
+/// The height of the bar that opens all the tests.
+const ALL_HEIGHT: Pixels = px(32.);
 
 /// The width of the circle around a run's mark.
 const BADGE_SIZE: Pixels = px(26.);
@@ -213,6 +216,19 @@ impl TestsPanel {
         cx.notify();
     }
 
+    /// Find the tests, and show them all.
+    fn find(&mut self, cx: &mut Context<Self>) {
+        self.open_all(true, cx);
+        cx.emit(TestsEvent::Find);
+    }
+
+    /// Show all the tests found, or those of the run when not `open`.
+    fn open_all(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.list.open_all(open);
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
     /// Run tests, and show that run once it is there.
     fn run(&mut self, asked: TestsAsked, cx: &mut Context<Self>) {
         self.list.choose(None);
@@ -290,10 +306,13 @@ impl TestsPanel {
             .child(action)
     }
 
-    /// The run whose tests show, on a card of the color of how it stands.
+    /// The run over the others, on a card of the color of how it stands. While all the tests are
+    /// open, it opens its own in their place.
     fn render_shown(&self, run: &TestRunSummary, cx: &mut Context<Self>) -> Div {
-        let fill = card_fill(summarized(run).progress.state, cx);
-        div().px_2().pt_2().pb_1().child(self.render_run_row(run, cx).id("test-run-shown").test_support().rounded_lg().bg(fill))
+        let (fill, all_are_open) = (card_fill(summarized(run).progress.state, cx), self.list.all_are_open());
+        let card = self.render_run_row(run, cx).id("test-run-shown").test_support().rounded_lg().bg(fill);
+        let card = card.when(all_are_open, |card| card.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.open_all(false, cx))));
+        div().flex_none().px_2().pt_2().pb_1().child(card)
     }
 
     /// The machine `run` runs on, and when it ended.
@@ -451,7 +470,7 @@ impl TestsPanel {
         self.render_run_row(run, cx)
             .border_b_1()
             .border_color(border)
-            .when(self.list.is_shown(run), |row| row.bg(active))
+            .when(self.list.is_shown(run) && !self.list.all_are_open(), |row| row.bg(active))
             .id(SharedString::from(format!("test-run-{id}")))
             .test_support()
             .cursor_pointer()
@@ -481,23 +500,22 @@ fn note(text: impl Into<SharedString>, cx: &App) -> Div {
 impl Render for TestsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tests = (!self.list.rows().is_empty()).then(|| self.render_tests(cx));
-        let heading = match self.list.run_shown() {
-            Some(run) => Some(self.render_shown(run, cx)),
-            None => self.list.known().found().map(|found| self.render_found(found, cx)),
-        };
+        let all = self.list.known().found().map(|found| self.render_all(found, cx));
         let border = cx.theme().border;
         // The first is under the header's line.
-        let sections = [self.render_first_find(cx), self.render_search(cx), heading];
+        let sections = [self.render_first_find(cx), self.render_search(cx), all];
         let sections = sections.into_iter().flatten().enumerate().map(|(ix, section)| section.flex_none().when(ix > 0, |section| section.border_t_1().border_color(border)));
         let panel = v_flex().size_full().track_focus(&self.focus).child(self.render_controls(cx)).children(sections);
         let Some(run) = self.list.run_shown() else {
-            let nothing = (self.list.known().found().is_none() && tests.is_none()).then(|| self.render_nothing_known(cx)).flatten();
+            let nothing = self.list.known().found().is_none().then(|| self.render_nothing_known(cx)).flatten();
             return panel.children(tests).children(nothing);
         };
-        // Tests that were found show from the start; what the command does meanwhile, over them.
-        let without = (!self.list.has_ended_tests()).then(|| self.render_without_tests(run, cx).flex_none());
         let filler = tests.is_none().then(|| div().flex_1());
-        let others = self.render_others(cx);
-        panel.children(without).children(tests).children(filler).children(others)
+        let (shown, others) = (self.render_shown(run, cx), self.render_others(cx));
+        if self.list.all_are_open() {
+            return panel.children(tests).children(filler).child(shown).children(others);
+        }
+        let without = (!self.list.has_ended_tests()).then(|| self.render_without_tests(run, cx).flex_none());
+        panel.child(shown).children(without).children(tests).children(filler).children(others)
     }
 }

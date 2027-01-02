@@ -14,11 +14,11 @@ use code_code_chat::test_runs::{TestRunState as Standing, TestsPage, ToolCall, c
 use code_code_core::events::TestRunId;
 use code_code_core::plugin::{TestName, TestOutcome};
 use code_code_core::state::TestCommandChange;
-use code_code_core::workspace::{CommandProgress, TestRow, TestRunState, TestRunSummary, TestSearchStage, TestSearchStatus, TestsAgain, TestsAsked};
+use code_code_core::workspace::{CommandProgress, FoundSummary, TestRow, TestRunState, TestRunSummary, TestSearchStage, TestSearchStatus, TestsAgain, TestsAsked};
 use code_code_remote_client::Session;
 use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu, pressable};
 use code_code_view_ui::buttons::{BUTTON_RADIUS, icon_button};
-use code_code_view_ui::test_runs::{Branch, Row, TestList, badge, card_fill, count, counted, find_label, finding, free_up_label, mark, nothing_known, place, place_to_choose, run_label, search_failed, test_mark, without_tests};
+use code_code_view_ui::test_runs::{ALL_TESTS, Branch, Row, TestList, badge, card_fill, count, counted, find_label, finding, free_up_label, mark, nothing_known, place, place_to_choose, run_label, search_failed, test_mark, without_tests};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -256,6 +256,19 @@ impl TestsView {
         cx.notify();
     }
 
+    /// Find the tests, and show them all.
+    fn find(&mut self, cx: &mut Context<Self>) {
+        self.open_all(true, cx);
+        self.change(Action::Find, cx);
+    }
+
+    /// Show all the tests found, or those of the run when not `open`.
+    fn open_all(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.list.open_all(open);
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
     /// Run tests, and show that run once it is there.
     fn run(&mut self, asked: TestsAsked, cx: &mut Context<Self>) {
         self.list.choose(None);
@@ -283,11 +296,8 @@ impl TestsView {
         cx.emit(Ask::TestOutput { machine: self.machine.read(cx).id().to_owned(), target: self.target.clone(), id, command });
     }
 
-    /// Where the tests run, then what finds them again once they were found and what runs them,
-    /// in one row as the desktop's.
+    /// Where the tests run, then what runs them, in one row as the desktop's.
     fn controls(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
-        let has_found = self.list.known().found().is_some();
-        let find = self.list.known().search.as_ref().filter(|_| has_found).map(|search| self.find_again(search, p, cx));
         h_flex()
             .flex_none()
             .pl_1()
@@ -297,7 +307,6 @@ impl TestsView {
             .border_b_1()
             .border_color(p.border)
             .child(h_flex().flex_1().min_w_0().child(self.chosen_machine(p, cx)))
-            .children(find)
             .child(self.run_buttons(p, cx))
     }
 
@@ -364,7 +373,7 @@ impl TestsView {
             return stop.on_click(cx.listener(|this, _, _, cx| this.change(Action::StopFinding, cx))).into_any_element();
         }
         let find = tool_button("find-tests", Icon::new(IconName::RotateCw), find_label(search.needs), p, cx);
-        find.disabled(self.changing.is_some()).on_click(cx.listener(|this, _, _, cx| this.change(Action::Find, cx))).into_any_element()
+        find.disabled(self.changing.is_some()).on_click(cx.listener(|this, _, _, cx| this.find(cx))).into_any_element()
     }
 
     /// The button that finds the tests, or stops that, until they were found.
@@ -374,7 +383,10 @@ impl TestsView {
             true => ("stop-finding-tests", Icon::new(IconName::Square).text_color(p.danger), "Stop", Action::StopFinding),
             false => ("find-tests", Icon::new(IconName::Search), find_label(search.needs), Action::Find),
         };
-        let button = ui::action(id, label, false, p).icon(icon).disabled(self.changing.is_some()).on_click(cx.listener(move |this, _, _, cx| this.change(action.clone(), cx)));
+        let button = ui::action(id, label, false, p).icon(icon).disabled(self.changing.is_some()).on_click(cx.listener(move |this, _, _, cx| match &action {
+            Action::Find => this.find(cx),
+            action => this.change(action.clone(), cx),
+        }));
         Some(h_flex().px(p.gutter).py_2().child(button))
     }
 
@@ -460,10 +472,29 @@ impl TestsView {
             .child(h_flex().flex_none().children(free_up).children(output).child(action.disabled(self.changing.is_some())))
     }
 
-    /// The run whose tests show, on a card of the color of how it stands.
+    /// The bar over the tests, which opens all those `found` in place of those of the run, or
+    /// closes them; what finds them again is at its end.
+    fn all(&self, found: &FoundSummary, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let open = self.list.all_are_open();
+        let find = self.list.known().search.as_ref().map(|search| self.find_again(search, p, cx));
+        let opens = h_flex()
+            .h(p.touch)
+            .pl(p.gutter)
+            .gap_2()
+            .child(ui::disclosure(Some(open), p))
+            .child(div().flex_none().font_medium().child(ALL_TESTS))
+            .child(ui::detail(counted(found), p.muted_foreground).flex_1().min_w_0().truncate().text_right());
+        let opens = pressable("all-tests", opens, p.touch, p.foreground, cx.listener(move |this, _, _, cx| this.open_all(!open, cx)));
+        h_flex().flex_none().pr_1().gap_1().border_b_1().border_color(p.border).child(div().flex_1().min_w_0().child(opens)).children(find)
+    }
+
+    /// The run over the others, on a card of the color of how it stands. While all the tests are
+    /// open, it opens its own in their place.
     fn shown(&self, run: &TestRunSummary, p: &Palette, cx: &mut Context<Self>) -> Div {
-        let fill = card_fill(summarized(run).progress.state, cx);
-        div().flex_none().px(p.gutter).py_2().child(self.run_row(run, p, cx).id("test-run-shown").test_support().pl_3().pr_1().rounded(CARD_RADIUS).bg(fill))
+        let (fill, all_are_open) = (card_fill(summarized(run).progress.state, cx), self.list.all_are_open());
+        let card = self.run_row(run, p, cx).id("test-run-shown").test_support().pl_3().pr_1().rounded(CARD_RADIUS).bg(fill);
+        let card = card.when(all_are_open, |card| card.on_click(cx.listener(|this, _, _, cx| this.open_all(false, cx))));
+        div().flex_none().px(p.gutter).py_2().child(card)
     }
 
     fn row(&self, ix: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -588,7 +619,7 @@ impl TestsView {
     /// A run of a list, over a line that parts it from the next; the one shown is marked.
     fn other(&self, run: &TestRunSummary, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let id = run.id;
-        let row = self.run_row(run, p, cx).border_b_1().border_color(p.border).when(self.list.is_shown(run), |row| row.bg(p.accent.opacity(SHOWN_OPACITY)));
+        let row = self.run_row(run, p, cx).border_b_1().border_color(p.border).when(self.list.is_shown(run) && !self.list.all_are_open(), |row| row.bg(p.accent.opacity(SHOWN_OPACITY)));
         pressable(SharedString::from(format!("test-run-{id}")), row, p.touch, p.foreground, cx.listener(move |this, _, _, cx| this.choose(id, cx)))
     }
 
@@ -617,16 +648,19 @@ impl Render for TestsView {
         let p = Palette::of(cx);
         let errors = [self.action_error.clone(), self.read_error.clone()].into_iter().flatten().map(|error| ui::note(error, p.danger, &p).id("tests-error").test_support());
         let page = v_flex().size_full().text_size(px(15.)).child(self.controls(&p, cx)).children(errors).children(self.first_find(&p, cx)).children(self.search(&p, cx));
+        let found = self.list.known().found();
+        let page = page.children(found.map(|found| self.all(found, &p, cx)));
         let rows = self.rows(cx);
         let Some(run) = self.list.run_shown() else {
-            let found = self.list.known().found();
-            let told = found.map(|found| ui::note(counted(found), p.muted_foreground, &p).id("tests-found").test_support());
-            let nothing = nothing_known(self.list.known().search.as_ref()).filter(|_| found.is_none() && rows.is_none()).map(|text| ui::note(text, p.muted_foreground, &p));
-            return page.children(told).children(rows).children(nothing);
+            let nothing = nothing_known(self.list.known().search.as_ref()).filter(|_| found.is_none()).map(|text| ui::note(text, p.muted_foreground, &p));
+            return page.children(rows).children(nothing);
         };
-        // Tests that were found show from the start; what the command does meanwhile, over them.
-        let without = (!self.list.has_ended_tests()).then(|| self.without_tests(run, &p, cx).flex_none());
         let filler = rows.is_none().then(|| div().flex_1());
-        page.child(self.shown(run, &p, cx)).children(without).children(rows).children(filler).children(self.others(&p, cx))
+        let (shown, others) = (self.shown(run, &p, cx), self.others(&p, cx));
+        if self.list.all_are_open() {
+            return page.children(rows).children(filler).child(shown).children(others);
+        }
+        let without = (!self.list.has_ended_tests()).then(|| self.without_tests(run, &p, cx).flex_none());
+        page.child(shown).children(without).children(rows).children(filler).children(others)
     }
 }
