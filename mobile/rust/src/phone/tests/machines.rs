@@ -161,6 +161,7 @@ fn the_first_connection_trusts_the_machine_and_the_home_shows_its_projects(cx: &
     fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
     let trusted = fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).profiles().machine(&fixture.profile.id).unwrap().fingerprint.clone());
     assert_eq!(trusted.as_deref(), Some(FINGERPRINT));
+    fixture.dismiss_banner(cx);
     fixture.tap(fixture.of_machine("lead-of-{id}"), cx);
     fixture.tap("chat-back", cx);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
@@ -340,7 +341,7 @@ fn a_machine_that_waits_to_be_approved_shows_its_link(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn back_returns_to_the_projects_where_pressed_twice_it_closes_the_app(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.wait("chat-back", false, cx);
     assert!(fixture.back(cx), "Back closed the app from a project");
@@ -420,6 +421,7 @@ fn the_phone_comes_back_to_the_project_the_user_was_in(cx: &mut TestAppContext) 
     let fixture = Fixture::at(cx, Layout::Phone, |machine| Place::Lead { machine, home: home.path().to_string_lossy().into_owned() });
     fixture.wait("chat-back", false, cx);
     assert!(!fixture.shows(&destination("changes"), cx), "the Lead has no changes of its own");
+    fixture.dismiss_banner(cx);
     fixture.tap("chat-back", cx);
     fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
     assert!(!fixture.shows(&fixture.of_machine("machine-{id}").into(), cx), "the Lead is not above its machine's list");

@@ -72,13 +72,18 @@ impl Fixture {
         Self::launch(cx, layout, fingerprint, password, last, |_| {})
     }
 
-    /// The scripted agent asks to commit in the background. Dismiss its banner
-    /// before testing navigation so it cannot intercept a tap on the app bar.
+    /// The trusted machine, on the projects, without the banner over the app bar.
     fn for_navigation(cx: &mut TestAppContext) -> Self {
         let fixture = Self::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
-        fixture.tap("request-dismiss", cx);
-        fixture.wait("request-open", true, cx);
+        fixture.dismiss_banner(cx);
         fixture
+    }
+
+    /// The scripted agent asks to commit in the background. Dismiss its banner
+    /// before testing navigation so it cannot intercept a tap on the app bar.
+    fn dismiss_banner(&self, cx: &mut TestAppContext) {
+        self.tap("request-dismiss", cx);
+        self.wait("request-open", true, cx);
     }
 
     /// As [`Fixture::start`], `prepare` having its way with the phone's folder
