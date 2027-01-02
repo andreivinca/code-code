@@ -202,11 +202,12 @@ async fn a_message_sent_again_at_the_same_time_is_taken_once() {
 async fn a_message_sent_again_is_known_after_the_host_restarts() {
     let mut kept = Kept::new(false).await;
     kept.deliver("said", Delivery::NextTurn).await;
-    kept.agent().await;
+    let agent = kept.agent().await;
     kept.deliver("queued", Delivery::Queue).await;
     kept.deliver("dropped", Delivery::Queue).await;
     let dropped = kept.core.with_store(|store| store.queue(&kept.id)).unwrap()[1].id;
     kept.core.handle(Request::Dequeue { thread_id: kept.id.clone(), id: dropped }).await.unwrap();
+    drop(agent);
 
     let kept = kept.restarted().await;
     for name in ["said", "queued", "dropped"] {

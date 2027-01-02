@@ -10,6 +10,7 @@ pub(crate) mod selection;
 mod settings;
 
 use std::collections::{HashMap, HashSet};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -409,10 +410,11 @@ impl Store {
 
     /// What the host answers to `body`, or why it does not.
     fn answer_to(&self, body: Request) -> impl Future<Output = Result<Response, ErrorBody>> + Send + use<> {
-        let client = self.client.clone();
+        // Holding the client, it would wait without end for one whose connection is gone.
+        let answer = self.client.as_ref().map(|client| -> Pin<Box<dyn Future<Output = _> + Send>> { Box::pin(client.request(body)) });
         async move {
-            match client {
-                Some(client) => client.request(body).await,
+            match answer {
+                Some(answer) => answer.await,
                 None => Err(ErrorBody::new(ErrorCode::Internal, "The chat's host is not connected")),
             }
         }
