@@ -68,7 +68,7 @@ pub fn rows(found: &[TestGroup], tests: &[TestRow], running: bool, toggled: &Has
     let mut packages = Packages::default();
     // Packages keep the order they were found in, so that they stay in place while they run.
     for group in found {
-        packages.named(&group.name).is_unknown = group.tests.is_empty() && tests.is_empty();
+        packages.named(&group.name).is_unknown = group.tests.is_empty();
     }
     let mut failed = Vec::new();
     for (ix, row) in tests.iter().enumerate() {
@@ -196,10 +196,16 @@ mod tests {
     }
 
     #[test]
-    fn a_file_whose_tests_are_not_known_shows_until_a_run_tells_them() {
+    fn a_file_whose_tests_are_not_known_shows_while_others_run() {
         let all = [found("core", &[]), found("returns.js", &[])];
         assert_eq!(rows(&all, &[], false, &HashSet::new()), [waiting("core", 0, false), waiting("returns.js", 0, false)]);
-        let wanted = [branch(Branch::Failed, 1, true), Row::Test(1), branch(Branch::Package("core".into()), 2, false), branch(Branch::Package("chat".into()), 1, false)];
+        let wanted = [
+            branch(Branch::Failed, 1, true),
+            Row::Test(1),
+            branch(Branch::Package("core".into()), 2, false),
+            waiting("returns.js", 0, false),
+            branch(Branch::Package("chat".into()), 1, false),
+        ];
         assert_eq!(rows(&all, &some_tests(), false, &HashSet::new()), wanted);
     }
 }

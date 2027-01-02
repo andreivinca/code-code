@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn a_page_finds_the_tests_by_itself_once_and_lists_each_search_s_own() {
         let search = TestSearchStatus { needs: TestSearchNeeds::Nothing, stage: None, failure: None, found: None, output: None };
-        let found = FoundSummary { at_ms: 7, tests: 1, groups: 1, runs_single_tests: true, runs_groups: false };
+        let found = FoundSummary { at_ms: 7, tests: 1, groups: 1, lacks_tests: false, runs_single_tests: true, runs_groups: false };
         let mut list = TestList::default();
         list.know(ProjectTests { search: Some(search.clone()), ..ProjectTests::default() });
         assert!(list.is_to_find() && !list.is_to_find());

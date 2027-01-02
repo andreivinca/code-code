@@ -46,7 +46,7 @@ impl Tool {
             Tool::FindTests => json!({
                 "name": name,
                 "title": "Find tests",
-                "description": "The project's tests, by package, class or file (group), without running them. They are found once, and again with refresh=true, e.g. after you added one. Finding them builds a Rust, .NET or Go project, once the test runs before it on this machine ended, and installs missing dependencies of a Node.js package. state is found, queued, searching or failed; failure says why not all were found. Jest and node --test name only the files, whose count is null; Go not the subtests. More than 200 tests are only counted by group: name a group or a match to read their names.",
+                "description": "The project's tests, by package, class or file (group), without running them. They are found once, and again with refresh=true, e.g. after you added one. Finding them builds a Rust, .NET or Go project, once the test runs before it on this machine ended, and installs missing dependencies of a Node.js package. state is found, queued, searching or failed; failure says why not all were found. Jest and node --test name only the files, whose count is null until a run told their tests; Go not the subtests. More than 200 tests are only counted by group: name a group or a match to read their names.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "group": { "type": "string", "description": "Only the tests of this group." },

@@ -631,7 +631,8 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 The **Tests** tab of the right panel lists the project's tests, by package, class or file, and runs them.
 Tests that need no build are found when the tab opens. For the others there is a button:
 **Build and Find Tests** for Rust, .NET and Go, **Install and Find Tests** for a Node.js package whose
-dependencies are missing. ↻ finds them again, after you wrote new ones. **Run Tests** runs them all, and
+dependencies are missing. With Jest and `node --test` only the files show until they run once; then their tests
+stay in the list. ↻ finds them again, after you wrote new ones. **Run Tests** runs them all, and
 **Run** on a row, which shows under the mouse, only that group or test.
 
 The arrow beside **Run Tests** lists the commands that can run them: first the project's usual one, then yours. Click one

@@ -331,7 +331,8 @@ ended and what it printed.
 
 `find_tests` asks the project's kind for its tests, whatever command runs them. For Rust, .NET and Go it builds
 them, so it waits for its turn among the runs. For Node.js it only installs the dependencies, when they are
-missing. Jest and `node --test` name only the test files, and Go no subtests: those are known once they run.
+missing. Jest and `node --test` name only the test files, and Go no subtests: those are known once they run. The tests
+of a file stay in the list from then on.
 
 ##### Test machines
 

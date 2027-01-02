@@ -360,13 +360,15 @@ impl TestsPanel {
                 let TestRow { test, outcome } = self.list.test(test).clone();
                 let is_opened = self.opened.as_ref() == Some(&test);
                 let TestName { group, name: test_name } = test;
+                let run = self.list.runs_found_tests().then(|| self.render_row_run(ix, group.clone(), Some(test_name.clone()), cx));
                 let line = line()
                     .pl(tree_row::indent(2))
                     .when(is_opened, |row| row.bg(active))
                     .child(test_mark(Some(outcome), Size::XSmall, cx))
                     .child(name(test_name).when(outcome == TestOutcome::Ignored, |name| name.text_color(muted)))
                     .when(outcome == TestOutcome::Failed, |row| row.child(said(group)))
-                    .when(outcome == TestOutcome::Ignored, |row| row.child(said("ignored".to_string())));
+                    .when(outcome == TestOutcome::Ignored, |row| row.child(said("ignored".to_string())))
+                    .children(run);
                 base.child(line).into_any_element()
             }
             Row::Found(group, test) => {

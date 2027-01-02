@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::output::{CommandOutput, TestOutput};
 use super::plain::plain_text;
 use super::process::{Heard, TestProcess};
+use super::report::TestRun;
+use super::told::{Scope, ToldTests};
 use super::{Workspace, wait_for_turn};
 use crate::events::TestRunId;
 use crate::plugin::{TestGroup, TestListReader, TestName, TestSearchBy, TestSearchNeeds};
@@ -25,6 +27,8 @@ const STOPPED: &str = "It was stopped.";
 #[derive(Default)]
 pub(super) struct TestFinder {
     found: Option<FoundTests>,
+    /// What the runs told of the tests that no search names.
+    told: ToldTests,
     /// Why the last search did not find them all.
     failure: Option<String>,
     under_way: Option<Search>,
@@ -41,6 +45,8 @@ struct SearchOutput {
 
 /// What a search found.
 struct FoundTests {
+    by_search: Vec<TestGroup>,
+    /// Those, with the tests that only runs told of.
     groups: Vec<TestGroup>,
     at_ms: i64,
 }
@@ -83,6 +89,9 @@ pub struct FoundSummary {
     /// How many tests have a name, and how many groups they and the others are in.
     pub tests: usize,
     pub groups: usize,
+    /// Whether some of the groups have tests that only running them tells.
+    #[serde(default)]
+    pub lacks_tests: bool,
     /// Whether the project's command can run one of the tests, or one of the groups, alone.
     pub runs_single_tests: bool,
     pub runs_groups: bool,
@@ -137,10 +146,33 @@ impl TestFinder {
         Some((TestOutput { id, command: output.command.clone(), printed: output.printed.printed() }, &output.printed))
     }
 
+    /// The last search found `groups`.
+    fn keep_found(&mut self, groups: Vec<TestGroup>) {
+        self.found = Some(FoundTests { groups: self.told.with(&groups), by_search: groups, at_ms: now_ms() });
+    }
+
+    /// Learn from `run`, which ended, the tests that no search names.
+    fn learn(&mut self, run: &TestRun) {
+        let Some(found) = self.found.as_mut().filter(|found| found.by_search.iter().any(|group| group.tests.is_empty())) else {
+            return;
+        };
+        self.told.learn(&run.scope_told(), &found.by_search, run.cases().iter().map(|case| &case.test));
+        let groups = self.told.with(&found.by_search);
+        if groups != found.groups {
+            // Those who show the list know another one by its time.
+            (found.groups, found.at_ms) = (groups, now_ms().max(found.at_ms + 1));
+        }
+    }
+
     /// Whether the search `id` goes on.
     fn goes_on(&self, id: TestRunId) -> bool {
         self.under_way.as_ref().is_some_and(|search| search.id == id)
     }
+}
+
+/// The time now, in milliseconds since the Unix epoch.
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_millis() as i64)
 }
 
 impl SearchOutput {
@@ -153,7 +185,8 @@ impl SearchOutput {
 }
 
 impl Workspace {
-    /// The tests the last search found; none before the first.
+    /// The tests the last search found, and those that the runs told of in the files it names no
+    /// tests of; none before the first.
     pub fn found_tests(&self) -> &[TestGroup] {
         self.test_runs.finder.found.as_ref().map(|found| found.groups.as_slice()).unwrap_or_default()
     }
@@ -179,6 +212,7 @@ impl Workspace {
             at_ms: found.at_ms,
             tests: found.groups.iter().map(|group| group.tests.len()).sum(),
             groups: found.groups.len(),
+            lacks_tests: found.groups.iter().any(|group| group.tests.is_empty()),
             runs_single_tests: named.is_some_and(|(group, test)| runs(Some(group), Some(test))),
             runs_groups: found.groups.first().is_some_and(|group| runs(Some(&group.name), None)),
         }
@@ -203,6 +237,23 @@ impl Workspace {
             }
         };
         only.ok_or_else(|| anyhow::anyhow!("code-code cannot run only some of the tests of `{command}`"))
+    }
+
+    /// Which of the project's tests `command` runs.
+    pub(super) fn scope_of(&self, command: &str) -> Scope {
+        if self.test_commands().iter().any(|all| all == command) {
+            return Scope::All;
+        }
+        let runs_only = |group: &&TestGroup| self.command_to_test(None, Some(&group.name), None).is_ok_and(|only| only == command);
+        let unnamed = self.found_tests().iter().filter(|group| group.tests.is_empty());
+        unnamed.into_iter().find(runs_only).map_or(Scope::Some, |group| Scope::Group(group.name.clone()))
+    }
+
+    /// Run `id` ended: learn from it the tests that no search names.
+    pub(super) fn learn_tests_of(&mut self, id: TestRunId) {
+        if let Some(run) = self.test_runs.runs.iter().find(|run| run.id() == id) {
+            self.test_runs.finder.learn(run);
+        }
     }
 
     /// Find the project's tests, unless a search for them goes on. One that builds saves the
@@ -286,8 +337,11 @@ impl Workspace {
         let finder = &mut self.test_runs.finder;
         finder.under_way = None;
         if failure.is_none() || !groups.is_empty() {
-            let at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_millis() as i64);
-            finder.found = Some(FoundTests { groups, at_ms });
+            let is_first = finder.found.is_none();
+            finder.keep_found(groups);
+            if is_first {
+                self.test_runs.runs.iter().filter(|run| run.end().is_some()).for_each(|run| finder.learn(run));
+            }
         }
         if let Some(failure) = &failure
             && let Some(output) = finder.output_mut(id)
@@ -437,6 +491,33 @@ mod tests {
         workspace.update(Workspace::stop_finding_tests);
         let status = workspace.read().test_search_status().unwrap();
         assert_eq!((status.stage, status.failure.as_deref(), status.found), (None, Some("It was stopped."), None));
+    }
+
+    #[test]
+    fn the_tests_of_a_file_that_only_runs_tell_stay_in_the_list() {
+        let ran = |name: &str, tests: &[&str]| vec![TestGroup { name: name.into(), tests: tests.iter().map(|test| test.to_string()).collect() }];
+        let run = |workspace: &Model<Workspace>, command: Option<&str>| {
+            let id = workspace.update(|w| w.run_tests(command)).unwrap();
+            until(workspace, |w| w.test_run(id).unwrap().end().is_some());
+        };
+        let workspace = listing("told-tests", "echo cart.js:", TestSearchNeeds::Nothing);
+        run(&workspace, None);
+        workspace.update(|w| w.find_tests()).unwrap();
+        until(&workspace, is_over);
+        assert_eq!(workspace.read().found_tests(), ran("sample", &["usual"]), "a run before the search told them");
+
+        assert!(!workspace.read().test_search_status().unwrap().found.unwrap().lacks_tests);
+
+        let found_at = || workspace.read().test_search_status().unwrap().found.unwrap().at_ms;
+        let before = found_at();
+        run(&workspace, Some("echo ok adds"));
+        assert_eq!(workspace.read().found_tests(), ran("sample", &["usual", "adds"]));
+        assert!(found_at() > before, "it is another list");
+        workspace.update(|w| w.find_tests()).unwrap();
+        until(&workspace, is_over);
+        assert_eq!(workspace.read().found_tests(), ran("sample", &["usual", "adds"]), "finding them again loses none");
+        run(&workspace, None);
+        assert_eq!(workspace.read().found_tests(), ran("sample", &["usual"]), "a run of all tells which there are");
     }
 
     #[test]

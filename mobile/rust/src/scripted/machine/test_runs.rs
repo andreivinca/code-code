@@ -98,7 +98,7 @@ impl ScriptedTests {
 
     fn known(&self) -> ProjectTests {
         let count = TESTS.iter().map(|(_, tests)| tests.len()).sum();
-        let found = self.has_found.then_some(FoundSummary { at_ms: AT_MS, tests: count, groups: TESTS.len(), runs_single_tests: true, runs_groups: true });
+        let found = self.has_found.then_some(FoundSummary { at_ms: AT_MS, tests: count, groups: TESTS.len(), lacks_tests: false, runs_single_tests: true, runs_groups: true });
         let search = TestSearchStatus { needs: TestSearchNeeds::Build, stage: None, failure: None, found, output: None };
         ProjectTests { commands: vec![COMMAND.into()], search: Some(search), ..self.tests.clone() }
     }

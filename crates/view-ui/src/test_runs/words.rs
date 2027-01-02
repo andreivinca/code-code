@@ -35,10 +35,11 @@ pub fn free_up_label(place: &str) -> String {
     format!("Free Up {place}: Delete Its Copy of the Project")
 }
 
-/// What the button says that runs the tests of the command chosen: how many, when they were
+/// What the button says that runs the tests of the command chosen: how many, when all were
 /// found and no other command was chosen.
 pub fn run_label(tests: &ProjectTests) -> String {
-    let count = tests.found().map(|found| found.tests).filter(|count| *count > 0 && tests.added.chosen.is_none());
+    let found = tests.found().filter(|found| !found.lacks_tests && tests.added.chosen.is_none());
+    let count = found.map(|found| found.tests).filter(|count| *count > 0);
     match count {
         Some(1) => "Run 1 Test".to_string(),
         Some(count) => format!("Run {count} Tests"),
@@ -78,6 +79,7 @@ pub fn counted(found: &FoundSummary) -> String {
         (0, 0) => "No tests were found".to_string(),
         (0, 1) => "1 test file, whose tests show as they run".to_string(),
         (0, files) => format!("{files} test files, whose tests show as they run"),
+        (tests, _) if found.lacks_tests => format!("{tests} tests, and files whose tests show as they run"),
         (1, _) => "1 test".to_string(),
         (tests, _) => format!("{tests} tests"),
     };

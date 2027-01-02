@@ -518,12 +518,14 @@ impl TestsView {
                 let TestRow { test, outcome } = self.list.test(test).clone();
                 let run = self.list.run_shown().map(|run| run.id);
                 let TestName { group, name: test_name } = test.clone();
+                let alone = self.list.runs_found_tests().then(|| test.clone());
                 base(1)
                     .child(test_mark(Some(outcome), Size::Small, cx))
                     .child(name(test_name).when(outcome == TestOutcome::Ignored, |name| name.text_color(p.muted_foreground)))
                     .when(outcome == TestOutcome::Failed, |row| row.child(said(group)))
                     .when(outcome == TestOutcome::Ignored, |row| row.child(said("ignored".to_string())))
                     .on_click(cx.listener(move |this, _, _, cx| this.open(run, test.clone(), cx)))
+                    .when_some(alone, |row, test| row.context_sheet(self.run_menu(test.group, Some(test.name), cx)))
                     .into_any_element()
             }
             Row::Found(group, test) => {

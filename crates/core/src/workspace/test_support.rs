@@ -134,7 +134,8 @@ impl TestReader for SampleReader {
     }
 }
 
-/// Reads the tests a [`SampleProject`] lists: a group and a name a line.
+/// Reads the tests a [`SampleProject`] lists: a group and a name a line, or a file, `FILE:`, whose
+/// tests are not known.
 #[derive(Default)]
 struct SampleListReader(TestGroups);
 
@@ -142,6 +143,8 @@ impl TestListReader for SampleListReader {
     fn read(&mut self, line: &str) {
         if let Some((group, test)) = line.split_once(' ') {
             self.0.add(group, test);
+        } else if let Some(file) = line.strip_suffix(':') {
+            self.0.group(file);
         }
     }
 

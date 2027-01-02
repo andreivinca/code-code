@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::events::TestRunId;
 use crate::plugin::{TestName, TestOutcome, TestPlace, TestReading};
 use crate::terminal::Exit;
+use super::told::Scope;
 use super::output::{CommandOutput, TestOutput};
 use super::search::CommandProgress;
 
@@ -132,6 +133,7 @@ pub struct TestRun {
     command: String,
     dir: PathBuf,
     on: Option<String>,
+    scope: Scope,
     state: TestRunState,
     cases: Vec<TestCase>,
     /// How many tests the command said it runs, as far as it did.
@@ -151,6 +153,7 @@ impl TestRun {
             command,
             dir,
             on: None,
+            scope: Scope::default(),
             state: TestRunState::Queued,
             cases: Vec::new(),
             expected: 0,
@@ -159,6 +162,19 @@ impl TestRun {
             took: None,
             before: 0,
             ended_at_ms: None,
+        }
+    }
+
+    /// It, of the tests of `scope`.
+    pub(super) fn of(self, scope: Scope) -> Self {
+        Self { scope, ..self }
+    }
+
+    /// Which of the project's tests it told of: not all it is of when it did not get to its end.
+    pub(super) fn scope_told(&self) -> Scope {
+        match self.end() {
+            Some(TestRunEnd::Passed | TestRunEnd::Failed(_)) => self.scope.clone(),
+            _ => Scope::Some,
         }
     }
 

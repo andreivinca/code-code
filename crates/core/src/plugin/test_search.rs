@@ -68,6 +68,10 @@ impl TestGroups {
         &mut self.0[ix]
     }
 
+    pub fn groups(&self) -> &[TestGroup] {
+        &self.0
+    }
+
     pub fn into_groups(self) -> Vec<TestGroup> {
         self.0
     }

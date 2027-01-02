@@ -9,6 +9,7 @@ mod process;
 mod report;
 mod search;
 mod there;
+mod told;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -355,8 +356,9 @@ impl Workspace {
         let project = self.project.as_ref().filter(|project| project.model().has_terminals()).ok_or_else(|| anyhow::anyhow!("There is no project of files to test here"))?;
         let command = self.test_command_or_chosen(command)?;
         let dir = project.dir().to_path_buf();
+        let scope = self.scope_of(&command);
         self.save_before_running()?;
-        Ok(TestRun::new(command, dir))
+        Ok(TestRun::new(command, dir).of(scope))
     }
 
     /// Keep `run`, which `active` carries out from now on; its id.
@@ -471,6 +473,7 @@ impl Workspace {
             self.test_runs.tell(id, || TestsHeard::Ended(end));
         }
         self.test_runs.active.retain(|active| active.id != id);
+        self.learn_tests_of(id);
         self.test_runs.forget_old();
         self.changed();
     }
